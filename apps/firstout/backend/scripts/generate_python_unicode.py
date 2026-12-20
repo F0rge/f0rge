@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
 """Extract Unicode 14 case folding and printability from CPython 3.11.
 
+This is an optional offline developer tool for regenerating the checked-in
+compatibility fixture. The Rust backend, packaged image and CI use the
+checked-in Rust table directly.
+
 From the backend: python3.11 scripts/generate_python_unicode.py [--check]
-The Unicode Character Database notice is in UNICODE_LICENSE.txt. These tables
-come from runtime method outputs. See https://docs.python.org/3.11/license.html
-for CPython's license.
+The Unicode Character Database notice is in UNICODE_LICENSE.txt. The tables
+come from the outputs of str.casefold() and str.isprintable(). See
+https://docs.python.org/3.11/license.html for CPython's license.
 """
 
 from __future__ import annotations
