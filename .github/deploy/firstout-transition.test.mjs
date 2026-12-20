@@ -28,6 +28,7 @@ function rehearsal({
   digestMismatch, noTransitionApproval, forbidActive, attempt = '1', retiredCandidate = false,
   latestAttempt, latestService = 'api', wrongRegistryCommit, webFrom = from, noOpPatch = false, head = to,
   retirementProof = 'exact', reportDigest = digest, indexed = [], tagsUnavailable = false,
+  frontendAfterFailure,
 } = {}) {
   const traces = [];
   const logs = [];
@@ -108,6 +109,9 @@ function rehearsal({
     if (query.includes('serviceInstance')) {
       if (query.includes('activeDeployments') && forbidActive) return { ok: false, status: 403, json: async () => ({}) };
       const response = reply({ serviceInstance: structuredClone(services[variables.service]) });
+      const latest = services.web.latestDeployment;
+      if (variables.service === 'web' && frontendAfterFailure && latest?.status === 'FAILED' && latest.id !== 'web-terminal')
+        latest.status = frontendAfterFailure;
       if (retiredId?.startsWith(variables.service + '-') && retireOnRead) {
         retireOnRead();
         retireOnRead = undefined;
@@ -455,18 +459,21 @@ test('rolling: a failed frontend retry restores the API even if the original alr
   }
 });
 
-test('rolling: an unresolved same-image frontend retry keeps the new API in place', async () => {
-  for (const status of ['DEPLOYING', 'CRASHED']) {
-    const sim = rehearsal({
-      from: RUST, webFrom: NEXT, to: NEXT, latestAttempt: 'FAILED', latestService: 'web',
-      pinnedFrom: true, noOpPatch: true,
-      outcome: (id) => id === 'web' ? status : 'SUCCESS',
+for (const reportDigest of [digest, child]) {
+  for (const status of ['DEPLOYING', 'CRASHED', 'FAILED']) {
+    test(`rolling: unresolved frontend retry (${reportDigest.name}, ${status}) permits no further mutations`, async () => {
+      const sim = rehearsal({
+        from: RUST, webFrom: NEXT, to: NEXT, latestAttempt: 'FAILED', latestService: 'web',
+        pinnedFrom: true, noOpPatch: true, indexed: [RUST, NEXT], reportDigest,
+        outcome: (id, _, kind) => id === 'web' && kind === 'redeploy' ? status : 'SUCCESS',
+        frontendAfterFailure: 'DEPLOYING',
+      });
+      await assert.rejects(sim.result, /recovery incomplete/);
+      assert.deepEqual(sim.traces.map(({ kind, id }) => [kind, id]), [['patch', 'api'], ['redeploy', 'web-terminal']]);
+      assert.deepEqual(sim.running('api'), [reportDigest('api', NEXT)]);
     });
-    await assert.rejects(sim.result, /recovery incomplete/);
-    assert.equal(sim.traces.filter(patch('api', RUST)).length, 0);
-    assert.deepEqual(sim.running('api'), [digest('api', NEXT)]);
   }
-});
+}
 
 test('rolling: a verified serving child does not imply the configured tag is pinned', async () => {
   const sim = rehearsal({ from: RUST, to: RUST, indexed: [RUST], reportDigest: child });

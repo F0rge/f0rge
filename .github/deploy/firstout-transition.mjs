@@ -307,11 +307,17 @@ export async function firstoutTransition({
         : live.some(({ id }) => id !== beforeId && id !== record.deployment.id);
       if (now.image !== beforeImage || unexpected || (now.deployment && now.deployment.id !== beforeId))
         throw new Error(`${record.service.name}: deployment changed or writer fence is no longer clear`);
+      // Recheck failed frontend attempts before either accepting the original
+      // or starting a replacement. A crash can still appear in the active set.
+      const failedFrontend = restore && record === web && record.candidate?.id === beforeId &&
+        FAILED.includes(record.candidate.status);
+      if (failedFrontend && now.deployment &&
+          (!FAILED.includes(now.deployment.status) || live.some(({ id }) => id === beforeId)))
+        throw new Error(`${record.service.name}: failed deployment ${beforeId} is still active or unsettled`);
       if (!now.deployment && !fenced) {
         // An empty latest pointer is meaningful only if we can prove the failed
         // frontend candidate is gone and the original healthy frontend survived.
-        if (now.deployment !== null || !restore || record !== web || record.candidate?.id !== beforeId ||
-            !FAILED.includes(record.candidate.status) || !originalActive(record, now))
+        if (now.deployment !== null || !failedFrontend || !originalActive(record, now))
           throw new Error(`${record.service.name}: cannot reconcile the retired deployment ${beforeId}`);
         const removed = await host.deployment(beforeId);
         if (removed?.id !== beforeId || removed.status !== 'REMOVED')
@@ -324,8 +330,7 @@ export async function firstoutTransition({
       // A retry can fail while the original frontend is still serving the
       // requested image. An identical patch would never create a new ID.
       const latest = now.deployment ?? record.candidate;
-      if (restore && record === web && record.candidate?.id === beforeId &&
-          FAILED.includes(latest.status) && record.current === commit &&
+      if (failedFrontend && record.current === commit &&
           record.target.digests.includes(record.observed) && record.target.digests.includes(latest.meta?.imageDigest) &&
           sameConfig(record.config, expected) && sameConfig(deploymentConfig(latest), expected) && originalActive(record, now)) {
         log(`${record.service.name}: verified original deployment ${record.deployment.id} after failed retry ${beforeId}`);
