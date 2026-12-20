@@ -45,6 +45,7 @@ use crate::{
         error::{Error, Result},
         mcp_catalogue::{BodyModel, Catalogue},
         mcp_route::{Route, RouteOutcome},
+        time::Timestamp,
     },
     input,
     state::AppState,
@@ -201,7 +202,7 @@ async fn endpoint(
             )
         });
     if req.method() != Method::POST {
-        return other_method(&req, modern);
+        return other_method(&req, &state, modern);
     }
     if !accepts(&req, "application/json", "application/*") {
         return if modern {
@@ -212,6 +213,11 @@ async fn endpoint(
                 "Not Acceptable: Client must accept application/json",
             )
         };
+    }
+    if modern && serde_json::from_slice::<&serde_json::value::RawValue>(&payload).is_err() {
+        return HttpResponse::BadRequest().json(json!({
+            "jsonrpc": "2.0", "id": null, "error": {"code": -32700, "message": "Parse error"},
+        }));
     }
 
     let registry = match registry() {
@@ -289,11 +295,7 @@ async fn endpoint(
 }
 
 fn transport_refusal(req: &HttpRequest, state: &AppState) -> Option<HttpResponse> {
-    let Ok(endpoint) = reqwest::Url::parse(&state.config().mcp_public_url) else {
-        return Some(HttpResponse::ServiceUnavailable().finish());
-    };
-    let origin = endpoint.origin().ascii_serialization();
-    let Some((_, expected_host)) = origin.split_once("://") else {
+    let Some((expected_host, origin)) = configured_authority(&state.config().mcp_public_url) else {
         return Some(HttpResponse::ServiceUnavailable().finish());
     };
     let host = req
@@ -334,6 +336,25 @@ fn transport_refusal(req: &HttpRequest, state: &AppState) -> Option<HttpResponse
     None
 }
 
+fn configured_authority(url: &str) -> Option<(&str, String)> {
+    let parsed = reqwest::Url::parse(url).ok()?;
+    let (_, remainder) = url.split_once("://")?;
+    let authority = remainder.strip_suffix("/mcp")?;
+    // URL canonicalization erases an explicit default port. The pin for Host and
+    // Origin is the configured authority, as used by Python's urlsplit().netloc.
+    let _: http::uri::Authority = authority.parse().ok()?;
+    let loopback = matches!(parsed.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
+    let valid = (parsed.scheme() == "https" || (parsed.scheme() == "http" && loopback))
+        && parsed.host_str().is_some()
+        && parsed.path() == "/mcp"
+        && parsed.username().is_empty()
+        && parsed.password().is_none()
+        && parsed.query().is_none()
+        && parsed.fragment().is_none()
+        && !authority.contains('@');
+    valid.then(|| (authority, format!("{}://{authority}", parsed.scheme())))
+}
+
 fn accepts(req: &HttpRequest, kind: &str, wildcard: &str) -> bool {
     req.headers()
         .get(header::ACCEPT)
@@ -354,7 +375,7 @@ fn rpc_error(status: StatusCode, message: &str) -> HttpResponse {
     }))
 }
 
-fn other_method(req: &HttpRequest, modern: bool) -> HttpResponse {
+fn other_method(req: &HttpRequest, state: &AppState, modern: bool) -> HttpResponse {
     if modern {
         return HttpResponse::MethodNotAllowed()
             .insert_header((header::ALLOW, "POST"))
@@ -364,12 +385,14 @@ fn other_method(req: &HttpRequest, modern: bool) -> HttpResponse {
         Method::GET if accepts(req, "text/event-stream", "text/*") => {
             // Legacy stateless clients can hold a standalone stream, but Firstout has no
             // server-initiated events to publish. The subscription ends with this response.
-            let keep_alive = stream::unfold((), |()| async {
+            let keep_alive = stream::unfold(state.ports().clock.clone(), |clock| async {
                 sleep(Duration::from_secs(15)).await;
-                Some((Ok::<_, io::Error>(web::Bytes::from_static(b": ping\r\n\r\n")), ()))
+                let timestamp = Timestamp::from(clock.now()).python_text();
+                let frame = web::Bytes::from(format!(": ping - {timestamp}+00:00\r\n\r\n"));
+                Some((Ok::<_, io::Error>(frame), clock))
             });
             HttpResponse::Ok()
-                .content_type("text/event-stream; charset=utf-8")
+                .content_type("text/event-stream")
                 .insert_header((header::CACHE_CONTROL, "no-cache, no-transform"))
                 .insert_header((header::CONNECTION, "keep-alive"))
                 .insert_header(("x-accel-buffering", "no"))
@@ -461,13 +484,41 @@ async fn dispatch_route(state: AppState, routes: &RouteService, call: &Invocatio
         Duration::from_secs(30),
         |req| async {
             let app = routes.get_or_init(|| InProcess::staff_routes(state)).await;
-            let response = app.call_as(call.actor.clone(), req).await.ok()?;
+            let response = match app.call_as(call.actor.clone(), req).await {
+                Ok(response) => response,
+                Err(_) => {
+                    route_diagnostic(route, "service_failed", None, None);
+                    return None;
+                }
+            };
             let status = response.status().as_u16();
-            let body = body::to_bytes(response.into_body()).await.ok()?;
+            let body = match body::to_bytes(response.into_body()).await {
+                Ok(body) => body,
+                Err(_) => {
+                    route_diagnostic(route, "response_failed", Some(status), None);
+                    return None;
+                }
+            };
             Some((status, body))
         },
     )
     .await
+}
+
+fn route_diagnostic(
+    route: &Route,
+    category: &'static str,
+    status: Option<u16>,
+    elapsed: Option<Duration>,
+) {
+    tracing::warn!(
+        stage = "mcp_dispatch",
+        category,
+        method = route.method,
+        route = route.path,
+        status,
+        elapsed_ms = elapsed.map(|duration| duration.as_millis() as u64),
+    );
 }
 
 async fn run_route<F>(
@@ -484,6 +535,7 @@ where
         Ok(uri) => uri,
         Err(field) => return RouteOutcome::unsafe_path(&field),
     };
+    let started = Instant::now();
     let request = async {
         let method = route.method.parse::<Method>().ok()?;
         let mut req = actix_web::test::TestRequest::default()
@@ -495,11 +547,18 @@ where
             req = req.set_json(body);
         }
         let (status, body) = send(req.to_request()).await?;
+        if status >= 500 {
+            route_diagnostic(route, "route_failed", Some(status), Some(started.elapsed()));
+        }
         Some(route.interpret(status, &body))
     };
     match timeout(limit, request).await {
         Ok(Some(outcome)) => outcome,
-        _ => route.no_answer(),
+        Ok(None) => route.no_answer(),
+        Err(_) => {
+            route_diagnostic(route, "route_timeout", None, Some(started.elapsed()));
+            route.no_answer()
+        }
     }
 }
 
@@ -537,6 +596,15 @@ struct Firstout {
     modern: bool,
 }
 
+fn server_meta() -> MetaObject {
+    let mut meta = MetaObject::default();
+    meta.insert(
+        "io.modelcontextprotocol/serverInfo".to_owned(),
+        json!({"name":"Firstout","version":""}),
+    );
+    meta
+}
+
 impl ServerHandler for Firstout {
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(capabilities(false))
@@ -569,12 +637,7 @@ impl ServerHandler for Firstout {
         let mut result = ListToolsResult::with_all_items(self.registry.tools.clone());
         if self.modern {
             result = result.with_cache_scope(CacheScope::Private).with_ttl_ms(0);
-            let mut meta = MetaObject::default();
-            meta.insert(
-                "io.modelcontextprotocol/serverInfo".to_owned(),
-                json!({"name":"Firstout","version":""}),
-            );
-            result.meta = Some(meta);
+            result.meta = Some(server_meta());
         }
         Ok(result)
     }
@@ -593,6 +656,7 @@ impl ServerHandler for Firstout {
         let mut result = ListResourcesResult::with_all_items(vec![resource]);
         if self.modern {
             result = result.with_cache_scope(CacheScope::Private).with_ttl_ms(0);
+            result.meta = Some(server_meta());
         }
         Ok(result)
     }
@@ -612,7 +676,12 @@ impl ServerHandler for Firstout {
         .await
         .map_err(|error| McpError::internal_error(safe_detail(error), None))?;
         let content = ResourceContents::text(text, ACTIONS_URI);
-        Ok(ReadResourceResult::new(vec![content]).into())
+        let mut result = ReadResourceResult::new(vec![content]);
+        if self.modern {
+            result = result.with_cache_scope(CacheScope::Private).with_ttl_ms(0);
+            result.meta = Some(server_meta());
+        }
+        Ok(result.into())
     }
 
     async fn call_tool(
@@ -622,7 +691,7 @@ impl ServerHandler for Firstout {
     ) -> Result<CallToolResponse, McpError> {
         let name = request.name.as_ref();
         let arguments = Value::Object(request.arguments.unwrap_or_default());
-        let answer = match self.tool(name, arguments).await {
+        let mut answer = match self.tool(name, arguments).await {
             Ok(ToolAnswer::Completed(value)) => {
                 let mut answer = CallToolResult::structured(value);
                 if let Some(value) = &answer.structured_content
@@ -644,6 +713,9 @@ impl ServerHandler for Firstout {
                 "Firstout could not complete this action. Try again later.",
             )]),
         };
+        if self.modern {
+            answer.meta = Some(server_meta());
+        }
         Ok(answer.into())
     }
 
@@ -852,15 +924,19 @@ impl Firstout {
         let outcome = outcome
             .await
             .map_err(|_| "Firstout could not route this action".to_owned())?;
-        let on_store_failure = call
-            .route()
-            .map_err(safe_detail)?
-            .no_answer()
-            .error
-            .unwrap_or_default();
+        let route = call.route().map_err(safe_detail)?.clone();
+        let started = Instant::now();
         transact(self.state.clone(), team, move |tx| call.finish(tx, outcome))
             .await
-            .map_err(|_| on_store_failure)
+            .map_err(|_| {
+                route_diagnostic(
+                    &route,
+                    "receipt_store_failed",
+                    None,
+                    Some(started.elapsed()),
+                );
+                route.no_answer().error.unwrap_or_default()
+            })
     }
 }
 
@@ -1032,5 +1108,62 @@ mod tests {
             assert_eq!(outcome.status, None);
             assert_eq!(outcome.error, route.no_answer().error);
         }
+    }
+
+    #[actix_web::test]
+    async fn dispatch_diagnostics_keep_status_and_template_without_request_data() {
+        use std::{io::Write, sync::Mutex};
+        use tracing::instrument::WithSubscriber;
+        use tracing_subscriber::{Layer, filter::filter_fn, layer::SubscriberExt};
+
+        #[derive(Clone, Default)]
+        struct Log(Arc<Mutex<Vec<u8>>>);
+        impl Write for Log {
+            fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+                self.0.lock().unwrap().write(data)
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        let log = Log::default();
+        let writer = log.clone();
+        let subscriber = tracing_subscriber::registry().with(
+            tracing_subscriber::fmt::layer()
+                .json()
+                .with_writer(move || writer.clone())
+                .with_filter(filter_fn(|metadata| {
+                    metadata.target() != "rmcp" && !metadata.target().starts_with("rmcp::")
+                })),
+        );
+        let route = Route {
+            method: "PUT".into(),
+            path: "/api/v1/suppliers/{supplier_id}".into(),
+            path_fields: vec!["supplier_id".into()],
+            query_fields: Vec::new(),
+        };
+        let parsed = json!({"supplier_id": "fixture-resource-sentinel"});
+        let body = json!({"name": "fixture-argument-sentinel"});
+        run_route(
+            &route,
+            &parsed,
+            Some(&body),
+            Duration::from_secs(1),
+            |_| async {
+                tracing::trace!(target: "rmcp::service", "fixture-credential-sentinel");
+                Some((500, web::Bytes::from_static(b"fixture-response-sentinel")))
+            },
+        )
+        .with_subscriber(subscriber)
+        .await;
+        let bytes = log.0.lock().unwrap();
+        let line = std::str::from_utf8(&bytes).unwrap();
+        assert!(!line.contains("sentinel"), "{line}");
+        let event: Value = serde_json::from_str(line).unwrap();
+        assert_eq!(event["fields"]["stage"], "mcp_dispatch");
+        assert_eq!(event["fields"]["category"], "route_failed");
+        assert_eq!(event["fields"]["route"], route.path);
+        assert!(event["fields"]["elapsed_ms"].is_u64(), "{event}");
+        assert!(event["fields"].get("status").is_some(), "{event}");
     }
 }

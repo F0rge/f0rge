@@ -608,6 +608,90 @@ async fn test_same_request_id_in_parallel_makes_one_record_and_holds_no_lock() {
 }
 
 #[actix_web::test]
+async fn test_disconnected_write_replays_without_leaking_its_actor() {
+    use actix_web::HttpServer;
+    use std::io::Write;
+
+    let it = connection().await;
+    let app = &it.app;
+    let issued = mcp::issue(&it.staff, "Disconnect fixture", 30)
+        .await
+        .expect(201);
+    let secret = text(&issued["secret"]);
+    let mcp = Mcp::new(app.anonymous(), secret);
+    let state = app.state().clone();
+    let server = HttpServer::new(move || firstout_backend::app::create(state.clone()))
+        .workers(1)
+        .disable_signals()
+        .bind(("127.0.0.1", 0))
+        .unwrap();
+    let address = server.addrs()[0];
+    let running = server.run();
+    let handle = running.handle();
+    let worker = actix_web::rt::spawn(running);
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(3))
+        .build()
+        .unwrap();
+    let anon = || {
+        client
+            .get(format!("http://{address}/api/v1/auth/me"))
+            .header("Host", "localhost:8003")
+    };
+
+    let mut route = pause_inserts(app, "suppliers");
+    let change = supplier("Disconnected write fixture");
+    let call = json!({"jsonrpc":"2.0","id":9,"method":"tools/call","params":{
+        "name":"run_write","arguments": change,
+    }})
+    .to_string();
+    let headers = format!(
+        "POST /mcp HTTP/1.1\r\nHost: localhost:8003\r\nAuthorization: Bearer {}\r\nAccept: application/json\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n",
+        secret,
+        call.len()
+    );
+    let mut socket =
+        std::net::TcpStream::connect_timeout(&address, Duration::from_secs(3)).unwrap();
+    socket
+        .set_write_timeout(Some(Duration::from_secs(3)))
+        .unwrap();
+    socket
+        .write_all(format!("{headers}{call}").as_bytes())
+        .unwrap();
+
+    route.wait_for_waiting(1).await;
+    assert_eq!(it.operation(&change)["result"]["state"], "started");
+    assert_eq!(anon().send().await.unwrap().status(), 401);
+    drop(socket);
+    assert_eq!(anon().send().await.unwrap().status(), 401);
+    route.release();
+
+    actix_web::rt::time::timeout(Duration::from_secs(5), async {
+        while it.suppliers("Disconnected write fixture") == 0 {
+            actix_web::rt::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    remove_trigger(app);
+    assert_eq!(anon().send().await.unwrap().status(), 401);
+    let replay = mcp.write(&change).await;
+    assert!(
+        matches!(text(&replay["status"]), "completed" | "unknown"),
+        "{replay}"
+    );
+    assert_eq!(
+        mcp.lookup(&change["request_id"]).await["operation_id"],
+        replay["operation_id"]
+    );
+    assert_eq!(it.supplier_statements().0, 1);
+    assert_eq!(it.suppliers("Disconnected write fixture"), 1);
+    handle.stop(false).await;
+    worker.await.unwrap().unwrap();
+}
+
+#[actix_web::test]
 async fn test_unknown_body_keys_are_refused_before_the_route_runs() {
     let it = connection().await;
     let mcp = &it.mcp;
