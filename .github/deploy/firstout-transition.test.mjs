@@ -353,6 +353,14 @@ test('rolling: terminal failed latest does not displace the healthy Rust origin'
   assert.deepEqual(sim.running('api'), [digest('api', 'd'.repeat(40))]);
 });
 
+test('rolling: independently attributed Rust frontend from an older commit can converge with the API', async () => {
+  const sim = rehearsal({ from: RUST, webFrom: 'd'.repeat(40), to: NEXT });
+  await sim.result;
+  assert.equal(sim.traces.filter(stop).length, 0);
+  assert.deepEqual(sim.running('api'), [digest('api', NEXT)]);
+  assert.deepEqual(sim.running('web'), [digest('web', NEXT)]);
+});
+
 test('rolling: pending latest and a mixed-runtime origin pair are refused', async () => {
   for (const options of [{ latestAttempt: 'DEPLOYING' }, { webFrom: PY }]) {
     const sim = rehearsal({ from: RUST, to: NEXT, ...options });

@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
 
 const workflow = readFileSync(new URL('../workflows/cd.yml', import.meta.url), 'utf8');
@@ -48,4 +50,25 @@ test('automatic Firstout CD selects image digests from the current CI attempt', 
   assert.doesNotMatch(workflow, /run-id:/);
   assert.match(workflow, /cat release-images\/firstout-backend/);
   assert.match(workflow, /cat release-images\/firstout-frontend/);
+});
+
+test('Firstout CD exports only the recorded CI digest pair', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'firstout-cd-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const files = join(dir, 'release-images');
+  mkdirSync(files);
+  const api = 'sha256:' + 'd'.repeat(64);
+  const frontend = 'sha256:' + 'e'.repeat(64);
+  writeFileSync(join(files, 'firstout-backend'), api + '\n');
+  writeFileSync(join(files, 'firstout-frontend'), frontend + '\n');
+  const script = workflow.match(/name: Select Firstout Rust image digests\n[^]*?\s+run: \|\n((?: {10}.+\n)+)/)[1];
+  const output = join(dir, 'github-env');
+  const run = () => spawnSync('bash', ['--noprofile', '--norc', '-eo', 'pipefail', '-c', script], {
+    cwd: dir, env: { PATH: process.env.PATH, GITHUB_EVENT_NAME: 'push', GITHUB_ENV: output },
+  }).status;
+  assert.equal(run(), 0);
+  assert.equal(readFileSync(output, 'utf8'), `FIRSTOUT_API_DIGEST=${api}\nFIRSTOUT_FRONTEND_DIGEST=${frontend}\n`);
+  writeFileSync(join(files, 'firstout-frontend'), frontend + '\nFIRSTOUT_API_DIGEST=arbitrary\n');
+  assert.equal(run(), 1);
+  assert.equal(readFileSync(output, 'utf8'), `FIRSTOUT_API_DIGEST=${api}\nFIRSTOUT_FRONTEND_DIGEST=${frontend}\n`);
 });
