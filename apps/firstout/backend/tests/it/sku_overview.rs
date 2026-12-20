@@ -215,6 +215,75 @@ fn quantity(value: &Value) -> f64 {
 }
 
 #[actix_web::test]
+async fn known_zero_and_large_costs_match_on_detail_and_overview() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let location = app.location_id(&owner, "Kramerville").await;
+    for (reference, quantity, cost, expected) in [
+        ("KNOWN-ZERO", "1.0000", "0.0000", "0.0000"),
+        (
+            "LARGE-AVERAGE",
+            "2000000000.0011",
+            "99999999999.9999",
+            "99999999999.99990000000000000",
+        ),
+    ] {
+        let item = sku(reference).create(&owner).await;
+        insert(
+            &app,
+            "location_stock",
+            json!({
+                "sku_id": item["id"], "location_id": location, "on_hand": quantity, "unit_cost_zar": cost,
+            }),
+        );
+        let path = sku_path(&item);
+        assert_eq!(
+            owner.get(&path).await.expect(200)["average_unit_cost_zar"],
+            expected
+        );
+        let overview = owner.get(&format!("{path}/overview")).await.expect(200);
+        assert_eq!(overview["stock"]["unit_cost_zar"], expected);
+    }
+}
+
+#[actix_web::test]
+async fn test_small_weighted_cost_keeps_python_significant_digits() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let item = sku("TINY-AVERAGE").create(&owner).await;
+    for (name, quantity, cost) in [("Kramerville", 1, "0.0100"), ("Bedfordview", 2, "0.0200")] {
+        let location = app.location_id(&owner, name).await;
+        insert(
+            &app,
+            "location_stock",
+            json!({
+                "sku_id": item["id"], "location_id": location, "on_hand": quantity, "unit_cost_zar": cost,
+            }),
+        );
+    }
+    let path = sku_path(&item);
+    let overview = format!("{path}/overview");
+    let expected = "0.01666666666666666666666666667";
+    assert_eq!(
+        owner.get(&path).await.expect(200)["average_unit_cost_zar"],
+        expected
+    );
+    assert_eq!(
+        owner.get(&overview).await.expect(200)["stock"]["unit_cost_zar"],
+        expected
+    );
+    let warehouse = app.staff("tiny-cost@example.com", "warehouse").await;
+    assert_eq!(
+        warehouse.get(&path).await.expect(200)["average_unit_cost_zar"],
+        Value::Null
+    );
+    assert_eq!(
+        warehouse.get(&overview).await.expect(200)["stock"]["unit_cost_zar"],
+        Value::Null
+    );
+}
+
+#[actix_web::test]
 async fn test_overview_next_arrival_without_a_derivable_date() {
     let app = TestApp::new().await;
     let owner = app.owner().await;

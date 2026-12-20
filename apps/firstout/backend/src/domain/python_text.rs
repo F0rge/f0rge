@@ -2,7 +2,8 @@
 
 use std::fmt::Write;
 
-use serde_json::Value;
+use serde::de::Error as _;
+use serde_json::{Number, value::RawValue};
 
 use super::canonical_json::number_text;
 
@@ -35,46 +36,93 @@ pub fn casefold(text: &str) -> String {
 
 /// Python's `str` of a value loaded from a legacy document column. Strings are returned
 /// verbatim at the top level and quoted only inside lists and dictionaries.
-pub(crate) fn json_column_text(value: Value) -> String {
-    if let Value::String(text) = value {
-        return text;
+pub(crate) fn json_column_text(value: &RawValue) -> Result<String, serde_json::Error> {
+    if value.get().starts_with('"') {
+        return serde_json::from_str(value.get());
     }
     let mut text = String::new();
-    write_repr(&mut text, &value);
-    text
+    let mut raw = value.get();
+    let mut depth = 0;
+    while let Some(&next) = raw.as_bytes().first() {
+        let consumed = match next {
+            b'[' | b'{' => {
+                depth += 1;
+                if depth > 512 {
+                    return Err(serde_json::Error::custom(
+                        "archive JSON nesting limit exceeded",
+                    ));
+                }
+                text.push(char::from(next));
+                1
+            }
+            b']' | b'}' => {
+                depth -= 1;
+                text.push(char::from(next));
+                1
+            }
+            b',' => {
+                text.push_str(", ");
+                1
+            }
+            b':' => {
+                text.push_str(": ");
+                1
+            }
+            b' ' | b'\r' | b'\n' | b'\t' => 1,
+            b'"' => {
+                let end = quoted_end(raw.as_bytes())
+                    .ok_or_else(|| serde_json::Error::custom("unterminated archive JSON string"))?;
+                let decoded = serde_json::from_str::<String>(&raw[..end])?;
+                write_quoted(&mut text, &decoded);
+                end
+            }
+            _ => {
+                let end = raw
+                    .bytes()
+                    .position(|byte| {
+                        matches!(byte, b',' | b']' | b'}' | b' ' | b'\r' | b'\n' | b'\t')
+                    })
+                    .unwrap_or(raw.len());
+                write_atom(&mut text, &raw[..end])?;
+                end
+            }
+        };
+        raw = &raw[consumed..];
+    }
+    Ok(text)
 }
 
-fn write_repr(out: &mut String, value: &Value) {
-    match value {
-        Value::Null => out.push_str("None"),
-        Value::Bool(flag) => out.push_str(if *flag { "True" } else { "False" }),
-        Value::Number(number) => out.push_str(&number_text(number)),
-        Value::String(text) => write_quoted(out, text),
-        Value::Array(values) => {
-            out.push('[');
-            for (index, item) in values.iter().enumerate() {
-                separate(out, index);
-                write_repr(out, item);
-            }
-            out.push(']');
-        }
-        Value::Object(fields) => {
-            out.push('{');
-            for (index, (key, item)) in fields.iter().enumerate() {
-                separate(out, index);
-                write_quoted(out, key);
-                out.push_str(": ");
-                write_repr(out, item);
-            }
-            out.push('}');
+/// Walk the already validated token stream once. This keeps JSONB member order and integer
+/// tokens, and needs no recursive reads of nested lists or dictionaries.
+fn quoted_end(bytes: &[u8]) -> Option<usize> {
+    let mut index = 1;
+    while let Some(byte) = bytes.get(index) {
+        match byte {
+            b'\\' => index += 2,
+            b'"' => return Some(index + 1),
+            _ => index += 1,
         }
     }
+    None
 }
 
-fn separate(out: &mut String, index: usize) {
-    if index != 0 {
-        out.push_str(", ");
+fn write_atom(out: &mut String, raw: &str) -> Result<(), serde_json::Error> {
+    match raw {
+        "null" => out.push_str("None"),
+        "true" => out.push_str("True"),
+        "false" => out.push_str("False"),
+        "-0" => out.push('0'),
+        value if value.contains(['.', 'e', 'E']) => {
+            let float: f64 = value.parse().map_err(serde_json::Error::custom)?;
+            match Number::from_f64(float) {
+                Some(number) => out.push_str(&number_text(&number)),
+                None if float.is_sign_negative() => out.push_str("-inf"),
+                None => out.push_str("inf"),
+            }
+        }
+        value => out.push_str(value),
     }
+    Ok(())
 }
 
 fn write_quoted(out: &mut String, text: &str) {
@@ -133,10 +181,26 @@ mod tests {
     #[test]
     fn json_column_text_matches_python_container_repr() {
         let value = json!({"'": [null, "Café 'd'", "\u{a0}\n", true, 1e-5, "🪑"]});
+        let value = RawValue::from_string(value.to_string()).unwrap();
         assert_eq!(
-            json_column_text(value),
+            json_column_text(&value).unwrap(),
             r#"{"'": [None, "Café 'd'", '\xa0\n', True, 1e-05, '🪑']}"#
         );
-        assert_eq!(json_column_text(json!("Café\n")), "Café\n");
+        let top_level = RawValue::from_string(json!("Café\n").to_string()).unwrap();
+        assert_eq!(json_column_text(&top_level).unwrap(), "Café\n");
+    }
+    #[test]
+    fn archive_deep_legacy_json_keeps_python_repr_within_a_bounded_depth() {
+        let nested = |depth: usize| {
+            format!(
+                "{}18446744073709551616{}",
+                "[".repeat(depth),
+                "]".repeat(depth)
+            )
+        };
+        let raw = RawValue::from_string(nested(300)).unwrap();
+        assert_eq!(json_column_text(&raw).unwrap(), nested(300));
+        let raw = RawValue::from_string(nested(513)).unwrap();
+        assert!(json_column_text(&raw).is_err());
     }
 }

@@ -77,7 +77,7 @@ impl ResponseError for Error {
             Self::Invalid(issues) => answer.json(json!({"detail": issues})),
             Self::Internal(cause) => {
                 tracing::error!(
-                    error_class = internal_failure_class(cause.as_ref()),
+                    error_class = &*internal_failure_class(cause.as_ref()),
                     "unhandled error"
                 );
                 answer

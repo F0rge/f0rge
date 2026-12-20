@@ -7,6 +7,7 @@ pub mod db;
 pub mod documents;
 pub mod http;
 pub mod images;
+mod images_tiff;
 pub mod passwords;
 pub mod pdf;
 pub mod storage;

@@ -1,20 +1,26 @@
 //! Allowlisted fields for error logs. Error messages and sources can contain request data.
 
-use std::error::Error;
+use std::{borrow::Cow, error::Error};
 
 use diesel::result::{DatabaseErrorKind as Kind, Error as Diesel};
 
-pub(crate) fn internal_failure_class(mut cause: &(dyn Error + 'static)) -> &'static str {
+use crate::application::ports::ImageFailure;
+
+pub(crate) fn internal_failure_class(mut cause: &(dyn Error + 'static)) -> Cow<'static, str> {
     for _ in 0..8 {
         if let Some(error) = cause.downcast_ref::<Diesel>() {
-            return database_failure_class(error);
+            return database_failure_class(error).into();
+        }
+        // Its two fields are fixed names, never text from the picture.
+        if let Some(error) = cause.downcast_ref::<ImageFailure>() {
+            return error.to_string().into();
         }
         let Some(source) = cause.source() else {
             break;
         };
         cause = source;
     }
-    "internal"
+    "internal".into()
 }
 
 pub(crate) fn database_failure_class(error: &Diesel) -> &'static str {

@@ -67,7 +67,7 @@ fn state_for(config: Config, fakes: &Fakes, url: &str, log: StatementLog) -> App
         sessions: Arc::new(ClerkSessions::new(&config, clerk::key_source())),
         identity: fakes.clerk.clone(),
         storage: fakes.storage.clone(),
-        images: Arc::new(JpegImageProcessor),
+        images: Arc::new(JpegImageProcessor::default()),
         printer: Arc::new(PdfDocumentPrinter),
         documents: fakes.documents.clone(),
     };
