@@ -616,6 +616,7 @@ async fn streamable_http_preserves_the_configured_authority_through_loopback() {
         ("https", "api.firstout.test:9443", "api.firstout.test"),
         ("https", "api.firstout.test", "api.firstout.test:443"),
         ("http", "localhost:80", "localhost"),
+        ("http", "[::1]:80", "[::1]"),
     ] {
         let mut config = app.state().config().clone();
         let origin = format!("{scheme}://{authority}");

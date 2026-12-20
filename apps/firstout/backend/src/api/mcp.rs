@@ -295,7 +295,7 @@ async fn endpoint(
 }
 
 fn transport_refusal(req: &HttpRequest, state: &AppState) -> Option<HttpResponse> {
-    let Some((expected_host, origin)) = configured_authority(&state.config().mcp_public_url) else {
+    let Some((expected_host, origin)) = state.config().mcp_authority() else {
         return Some(HttpResponse::ServiceUnavailable().finish());
     };
     let host = req
@@ -334,25 +334,6 @@ fn transport_refusal(req: &HttpRequest, state: &AppState) -> Option<HttpResponse
         }
     }
     None
-}
-
-fn configured_authority(url: &str) -> Option<(&str, String)> {
-    let parsed = reqwest::Url::parse(url).ok()?;
-    let (_, remainder) = url.split_once("://")?;
-    let authority = remainder.strip_suffix("/mcp")?;
-    // URL canonicalization erases an explicit default port. The pin for Host and
-    // Origin is the configured authority, as used by Python's urlsplit().netloc.
-    let _: http::uri::Authority = authority.parse().ok()?;
-    let loopback = matches!(parsed.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
-    let valid = (parsed.scheme() == "https" || (parsed.scheme() == "http" && loopback))
-        && parsed.host_str().is_some()
-        && parsed.path() == "/mcp"
-        && parsed.username().is_empty()
-        && parsed.password().is_none()
-        && parsed.query().is_none()
-        && parsed.fragment().is_none()
-        && !authority.contains('@');
-    valid.then(|| (authority, format!("{}://{authority}", parsed.scheme())))
 }
 
 fn accepts(req: &HttpRequest, kind: &str, wildcard: &str) -> bool {

@@ -283,22 +283,33 @@ impl Config {
                 )));
             }
         }
-        let secure = reqwest::Url::parse(&self.mcp_public_url).is_ok_and(|url| {
-            let loopback = matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
-            (url.scheme() == "https" || (url.scheme() == "http" && loopback))
-                && url.host_str().is_some()
-                && url.path() == "/mcp"
-                && url.username().is_empty()
-                && url.password().is_none()
-                && url.query().is_none()
-                && url.fragment().is_none()
-        });
-        if !secure {
+        if self.mcp_authority().is_none() {
             return Err(ConfigError(
                 "MCP_PUBLIC_URL must be the public HTTPS /mcp URL or a loopback HTTP URL".into(),
             ));
         }
         Ok(())
+    }
+
+    /// Validate the literal /mcp URL and preserve the configured HTTP authority.
+    pub(crate) fn mcp_authority(&self) -> Option<(&str, String)> {
+        let url = &self.mcp_public_url;
+        let parsed = reqwest::Url::parse(url).ok()?;
+        let (_, remainder) = url.split_once("://")?;
+        let authority = remainder.strip_suffix("/mcp")?;
+        let _: http::uri::Authority = authority.parse().ok()?;
+        let loopback = matches!(parsed.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
+        let valid = (parsed.scheme() == "https" || (parsed.scheme() == "http" && loopback))
+            && parsed.host_str().is_some()
+            && parsed.path() == "/mcp"
+            && parsed.username().is_empty()
+            && parsed.password().is_none()
+            && parsed.query().is_none()
+            && parsed.fragment().is_none()
+            && !authority.contains('@');
+        // URL canonicalization erases an explicit default port. Python's URL split
+        // keeps it in the configured Host and Origin values.
+        valid.then(|| (authority, format!("{}://{authority}", parsed.scheme())))
     }
 
     /// Signs workspace selections, and derives the MCP token key when that has none.
@@ -437,10 +448,21 @@ mod tests {
             "https://api.firstout.co.za/",
             "https://u@x.co/mcp",
             "https://x.co/mcp?a=1",
+            "https://api.firstout.co.za/unused/../mcp",
+            "https://[::1/mcp",
+            "https://api.firstout.co.za:outside/mcp",
         ] {
             assert!(read(&[("MCP_PUBLIC_URL", url)]).is_err(), "{url}");
         }
         assert!(read(&[("MCP_PUBLIC_URL", "http://localhost:8003/mcp")]).is_ok());
+        for url in [
+            "https://api.firstout.co.za/mcp",
+            "https://api.firstout.co.za:443/mcp",
+            "https://api.firstout.co.za:9443/mcp",
+            "http://[::1]:80/mcp",
+        ] {
+            assert!(read(&[("MCP_PUBLIC_URL", url)]).is_ok(), "{url}");
+        }
     }
 
     #[test]
