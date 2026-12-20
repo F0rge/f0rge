@@ -120,6 +120,7 @@ mod purchase_orders;
 mod quote_conversion;
 mod quotes;
 mod record_workspace;
+mod record_workspace_checkpoints;
 mod record_workspace_index;
 mod record_workspace_precision;
 mod record_workspace_reports;
