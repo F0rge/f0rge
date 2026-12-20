@@ -53,7 +53,7 @@ pub(super) fn document_optional_bodies(document: &mut OpenApi) {
             .and_then(|path| path.post.as_mut())
             .and_then(|operation| operation.request_body.as_mut());
         if let Some(RefOr::T(body)) = body
-            && let Some(content) = body.content.get_mut("application/json")
+            && let Some(RefOr::T(content)) = body.content.get_mut("application/json")
         {
             let mut reference = Ref::from_schema_name(model);
             reference.default = Some(json!({}));
