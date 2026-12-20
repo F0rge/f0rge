@@ -6,7 +6,7 @@ use std::{
 };
 
 use jsonschema::{Validator, error::ValidationErrorKind};
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Value, json, value::RawValue};
 
 use super::mcp_route::Route;
 use crate::domain::{
@@ -23,6 +23,15 @@ type Handler = (
 );
 const HANDLERS: &[Handler] = include!(concat!(env!("OUT_DIR"), "/mcp_handlers.rs"));
 
+pub struct BodyInput {
+    pub schema: Value,
+    pub receipt: Value,
+}
+
+pub type BodyParser = fn(&Value, Option<&RawValue>) -> Result<BodyInput, String>;
+pub type BodyModel = (&'static str, &'static str, &'static str, BodyParser);
+pub type ParameterParser = fn(&Value, &Value) -> Option<Value>;
+
 pub struct Action {
     pub name: String,
     pub tab: String,
@@ -33,6 +42,8 @@ pub struct Action {
     related_tabs: Vec<String>,
     schema: Value,
     validator: Validator,
+    body_parser: Option<BodyParser>,
+    parameter_parser: Option<ParameterParser>,
 }
 
 impl Action {
@@ -65,6 +76,8 @@ impl Action {
             related_tabs: definition.related_tabs,
             schema: definition.schema,
             validator,
+            body_parser: None,
+            parameter_parser: None,
         })
     }
 
@@ -73,7 +86,32 @@ impl Action {
     }
 
     pub fn validate(&self, arguments: &Value) -> Result<Value, String> {
+        self.validate_with_body(arguments, None)
+    }
+
+    pub fn validate_with_body(
+        &self,
+        arguments: &Value,
+        raw_body: Option<&RawValue>,
+    ) -> Result<Value, String> {
         let mut arguments = arguments.clone();
+        let mut receipt_body = None;
+        if self.route.is_some()
+            && let Some(fields) = arguments.as_object_mut()
+        {
+            if let Some(parse) = self.parameter_parser {
+                for (name, value) in fields.iter_mut().filter(|(name, _)| *name != "body") {
+                    coerce_parameter(&self.schema, &self.schema["properties"][name], value, parse);
+                }
+            }
+            if let Some(parse) = self.body_parser
+                && let Some(body) = fields.get_mut("body").filter(|body| !body.is_null())
+            {
+                let parsed = parse(body, raw_body)?;
+                *body = parsed.schema;
+                receipt_body = Some(parsed.receipt);
+            }
+        }
         if self.route.is_none()
             && self.schema["properties"].get("query").is_some()
             && let Some(query) = arguments["query"].as_str()
@@ -93,6 +131,9 @@ impl Action {
             .take(5)
             .collect();
         if faults.is_empty() {
+            if let Some(body) = receipt_body {
+                arguments["body"] = body;
+            }
             if let Some(route) = &self.route
                 && let Some(fields) = arguments.as_object_mut()
             {
@@ -137,8 +178,43 @@ pub struct Catalogue {
 
 impl Catalogue {
     /// Build from the OpenAPI collected during actual Actix route registration.
-    pub fn from_openapi(document: &Value) -> Result<Self> {
+    fn from_openapi(document: &Value) -> Result<Self> {
         Self::build(document, HANDLERS, handwritten()?)
+    }
+
+    pub fn from_openapi_with_inputs(
+        document: &Value,
+        models: &[BodyModel],
+        parameter_parser: ParameterParser,
+    ) -> Result<Self> {
+        let mut catalogue = Self::from_openapi(document)?;
+        for action in catalogue.actions.values_mut() {
+            let action = Arc::get_mut(action)
+                .ok_or_else(|| Error::internal("MCP action registered twice"))?;
+            let Some(route) = &action.route else { continue };
+            action.parameter_parser = Some(parameter_parser);
+            if action.schema["properties"].get("body").is_none() {
+                continue;
+            }
+            let method = route.method.to_ascii_lowercase();
+            let handler = handler_name(
+                &method,
+                &route.path,
+                &document["paths"][&route.path][&method],
+            )?;
+            let mut matching = models.iter().filter(|(verb, uri, name, _)| {
+                *verb == method && *uri == route.path && *name == handler
+            });
+            let Some((_, _, _, parser)) = matching.next().filter(|_| matching.next().is_none())
+            else {
+                return Err(Error::internal(format!(
+                    "MCP cannot find a typed body for {} {}",
+                    route.method, route.path
+                )));
+            };
+            action.body_parser = Some(*parser);
+        }
+        Ok(catalogue)
     }
 
     fn build(document: &Value, handlers: &[Handler], handwritten: Vec<Definition>) -> Result<Self> {
@@ -752,6 +828,9 @@ fn format_issue(error: jsonschema::ValidationError<'_>) -> Vec<String> {
         ValidationErrorKind::Format { format } if format == "date" => {
             vec![format!("{place} (date_from_datetime_parsing)")]
         }
+        ValidationErrorKind::Type { .. } if place == "body" => {
+            vec!["body (model_type)".into()]
+        }
         other => {
             let code = match other {
                 ValidationErrorKind::MinLength { .. } => "string_too_short",
@@ -767,6 +846,30 @@ fn format_issue(error: jsonschema::ValidationError<'_>) -> Vec<String> {
             };
             vec![format!("{place} ({code})")]
         }
+    }
+}
+
+fn coerce_parameter(root: &Value, schema: &Value, value: &mut Value, parse: ParameterParser) {
+    if let Some(target) = schema["$ref"]
+        .as_str()
+        .and_then(|target| target.strip_prefix('#'))
+        .and_then(|target| root.pointer(target))
+    {
+        coerce_parameter(root, target, value, parse);
+    } else if let Some(items) = value.as_array_mut() {
+        for item in items {
+            coerce_parameter(root, &schema["items"], item, parse);
+        }
+    } else if let Some(variants) = schema["anyOf"].as_array() {
+        let mut non_null = variants.iter().filter(|item| item["type"] != "null");
+        if !value.is_null()
+            && let Some(variant) = non_null.next()
+            && non_null.next().is_none()
+        {
+            coerce_parameter(root, variant, value, parse);
+        }
+    } else if let Some(parsed) = parse(schema, value) {
+        *value = parsed;
     }
 }
 

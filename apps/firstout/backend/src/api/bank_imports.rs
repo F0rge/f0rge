@@ -233,32 +233,19 @@ impl FromInput for ExpectedTargets {
         reader: &mut Reader,
         rule: &dyn Fn(Self) -> std::result::Result<Self, Fault>,
     ) -> Option<Self> {
-        let Some(fields) = value.as_object() else {
-            reader.refuse(
-                value,
-                Fault::new("dict_type", "Input should be a valid dictionary"),
-            );
-            return None;
-        };
-        let mut targets = HashMap::new();
-        for (key, value) in fields {
-            let item = reader.within(key.as_str(), |reader| {
-                let id = reader.within("[key]", |reader| {
-                    Uuid::read(&Value::String(key.clone()), reader, &Ok)
-                });
-                let target = AutoMatchExpectedTarget::read(value, reader, &Ok);
-                Some((id?, target?))
-            });
-            if let Some((id, target)) = item {
-                targets.insert(
-                    id,
+        let targets: HashMap<_, _> = reader
+            .uuid_entries::<AutoMatchExpectedTarget>(value)?
+            .into_iter()
+            .map(|(key, amount)| {
+                (
+                    key,
                     AutoMatchTarget {
-                        kind: target.kind,
-                        document_id: target.document_id,
+                        kind: amount.kind,
+                        document_id: amount.document_id,
                     },
-                );
-            }
-        }
+                )
+            })
+            .collect();
         match rule(Self(targets)) {
             Ok(targets) => Some(targets),
             Err(fault) => {

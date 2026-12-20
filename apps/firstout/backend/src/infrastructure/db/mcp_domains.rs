@@ -15,6 +15,26 @@ use super::{
 };
 use crate::domain::{journals::JournalScope, page::PageParams};
 
+// Pydantic emits six fractional digits for a nonzero microsecond, and none otherwise.
+// Both to_char calls return SQL NULL for an absent timestamp.
+macro_rules! legacy_timestamp {
+    ($column:literal) => {
+        concat!(
+            "CASE WHEN date_trunc('second', ",
+            $column,
+            ") = ",
+            $column,
+            " THEN to_char(",
+            $column,
+            ", 'YYYY-MM-DD\"T\"HH24:MI:SS')",
+            " ELSE to_char(",
+            $column,
+            ", 'YYYY-MM-DD\"T\"HH24:MI:SS.US') END AS ",
+            $column
+        )
+    };
+}
+
 #[derive(QueryableByName)]
 struct JsonRow {
     #[diesel(sql_type = Jsonb)]
@@ -58,7 +78,12 @@ pub fn directory(
         ),
         "stocktakes_find" => (
             "stocktakes",
-            "id, status, location_id, started_at, completed_at",
+            concat!(
+                "id, status, location_id, ",
+                legacy_timestamp!("started_at"),
+                ", ",
+                legacy_timestamp!("completed_at"),
+            ),
             "status::text",
             "TRUE",
             "status, id",
@@ -400,8 +425,12 @@ pub fn journals(
         })
 }
 
-const TRANSFER: &str =
-    "id, transfer_number, status, from_location_id, to_location_id, dispatched_at, received_at";
+const TRANSFER: &str = concat!(
+    "id, transfer_number, status, from_location_id, to_location_id, ",
+    legacy_timestamp!("dispatched_at"),
+    ", ",
+    legacy_timestamp!("received_at"),
+);
 
 pub fn transfers(
     conn: &mut PgConnection,

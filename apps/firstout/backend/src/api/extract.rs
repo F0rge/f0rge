@@ -204,6 +204,16 @@ fn parse_body(body: &[u8], is_json: bool) -> Result<DecodedBody> {
     Ok(DecodedBody { value, wide })
 }
 
+/// Run the ordinary exact JSON decoder before collecting the MCP receipt values.
+pub(super) fn mcp_decoded_model<T: FromInput<Inner = T>>(
+    raw: &[u8],
+) -> Result<super::input::CapturedInput> {
+    let body = parse_body(raw, true)?;
+    let mut reader = Reader::capturing(json!({"body": body.value}));
+    let parsed = reader.with_body(body.wide, |reader| T::read(&body.value, reader, &Ok));
+    reader.serialized(parsed)
+}
+
 /// The whole body, for routes that check a signature over it.
 pub async fn read_body(mut payload: Payload) -> Result<Bytes> {
     let mut body = actix_web::web::BytesMut::new();

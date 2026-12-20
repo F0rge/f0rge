@@ -1,10 +1,11 @@
 //! Streamable HTTP adapter for the official Rust MCP SDK.
 
 use std::{
+    collections::BTreeMap,
     io,
     rc::Rc,
     sync::{Arc, OnceLock},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use actix_web::{
@@ -27,7 +28,7 @@ use rmcp::{
         tower::{StreamableHttpServerConfig, StreamableHttpService},
     },
 };
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Value, json, value::RawValue};
 use tokio::sync::{mpsc, oneshot};
 use uuid::Uuid;
 
@@ -43,8 +44,9 @@ use crate::{
     },
     domain::{
         error::{Error, Result},
-        mcp_catalogue::Catalogue,
+        mcp_catalogue::{BodyInput, BodyModel, Catalogue},
         mcp_route::{Route, RouteOutcome},
+        time::Timestamp,
     },
     input,
     state::AppState,
@@ -52,6 +54,7 @@ use crate::{
 
 const ACTIONS_URI: &str = "firstout://actions";
 const MAX_REQUEST: usize = 64 * 1024;
+const PROVIDER_BUDGET: Duration = Duration::from_secs(5);
 const INSTRUCTIONS: &str = concat!(
     "Firstout is a furniture retailer's back office: catalogue, stock, warehouse, sales, till ",
     "and books. Work in three steps. 1) find_actions with a task or a sidebar tab returns up ",
@@ -73,13 +76,88 @@ struct Registry {
     tools: Vec<Tool>,
 }
 
+const BODY_MODELS: &[BodyModel] = include!(concat!(env!("OUT_DIR"), "/mcp_body_models.rs"));
+
+fn parse_parameter(schema: &Value, input: &Value) -> Option<Value> {
+    fn scalar<T: FromInput<Inner = T>>(input: &Value) -> Option<Value> {
+        let mut reader = Reader::capturing(input.clone());
+        let value = T::read(input, &mut reader, &Ok);
+        reader.serialized(value).ok().map(|value| value.schema)
+    }
+    match (schema["type"].as_str(), schema["format"].as_str()) {
+        (Some("integer"), _) => scalar::<i64>(input),
+        (Some("boolean"), _) => scalar::<bool>(input),
+        (Some("string"), Some("date")) => scalar::<chrono::NaiveDate>(input),
+        (Some("string"), Some("uuid")) => scalar::<Uuid>(input),
+        _ => None,
+    }
+}
+
+fn parse_body<T: FromInput<Inner = T>>(
+    body: &Value,
+    raw: Option<&RawValue>,
+) -> Result<BodyInput, String> {
+    let captured = if let Some(raw) = raw {
+        super::extract::mcp_decoded_model::<T>(raw.get().as_bytes())
+    } else {
+        let mut reader = Reader::capturing(json!({"body": body}));
+        let model = reader.within("body", |reader| T::read(body, reader, &Ok));
+        reader.serialized(model)
+    };
+    match captured {
+        Ok(mut parsed) => Ok(BodyInput {
+            schema: parsed.schema["body"].take(),
+            receipt: parsed.receipt["body"].take(),
+        }),
+        Err(Error::Invalid(issues)) => {
+            let faults = issues
+                .iter()
+                .take(5)
+                .map(|issue| {
+                    let path = issue
+                        .loc
+                        .iter()
+                        .map(|part| {
+                            part.as_str()
+                                .map_or_else(|| part.to_string(), str::to_owned)
+                        })
+                        .collect::<Vec<_>>()
+                        .join(".");
+                    format!("{path} ({})", issue.kind)
+                })
+                .collect::<Vec<_>>();
+            Err(format!("Invalid arguments: {}", faults.join(", ")))
+        }
+        Err(_) => Err("Invalid arguments: body (model_type)".into()),
+    }
+}
+
+/// Retain the exact, bounded JSON for a generated route's body before the SDK
+/// reads arguments as Values. A JSON null remains distinguishable from omission.
+fn raw_argument_body(payload: &[u8]) -> Option<Arc<RawValue>> {
+    fn member<'a>(input: &'a [u8], key: &str) -> Option<&'a RawValue> {
+        // Decode member names and keep the last occurrence, like the SDK JSON
+        // map and Python. Borrow the selected value without decoding its tokens.
+        let mut map: BTreeMap<String, &RawValue> = serde_json::from_slice(input).ok()?;
+        map.remove(key)
+    }
+
+    let params = member(payload, "params")?;
+    let tool = member(params.get().as_bytes(), "arguments")?;
+    let action = member(tool.get().as_bytes(), "arguments")?;
+    let body = member(action.get().as_bytes(), "body")?;
+    Some(Arc::from(body.to_owned()))
+}
+
 fn registry() -> Result<&'static Registry> {
     static REGISTRY: OnceLock<Result<Registry, String>> = OnceLock::new();
     REGISTRY
         .get_or_init(|| {
             let document =
                 serde_json::to_value(app::openapi()).map_err(|error| error.to_string())?;
-            let actions = Catalogue::from_openapi(&document).map_err(|error| error.to_string())?;
+            let actions =
+                Catalogue::from_openapi_with_inputs(&document, BODY_MODELS, parse_parameter)
+                    .map_err(|error| error.to_string())?;
             let tools = serde_json::from_str(include_str!("mcp_tools.json"))
                 .map_err(|error| error.to_string())?;
             Ok(Registry { actions, tools })
@@ -122,12 +200,22 @@ async fn endpoint(
     };
     let access = match authenticate(&req, &state).await {
         Ok(Some(access)) => Arc::new(access),
-        Ok(None) => return HttpResponse::Unauthorized()
-            .insert_header((header::WWW_AUTHENTICATE, r#"Bearer error="invalid_token", error_description="Authentication required""#))
-            .json(json!({"error":"invalid_token","error_description":"Authentication required"})),
-        Err(_) => return HttpResponse::ServiceUnavailable()
-            .insert_header((header::CACHE_CONTROL, "no-store"))
-            .json(json!({"error":"temporarily_unavailable","error_description":"MCP authentication is unavailable"})),
+        Ok(None) => {
+            return HttpResponse::Unauthorized()
+                .insert_header((
+                    header::WWW_AUTHENTICATE,
+                    r#"Bearer error="invalid_token", error_description="Authentication required""#,
+                ))
+                .json(
+                    json!({"error":"invalid_token","error_description":"Authentication required"}),
+                );
+        }
+        Err(_) => {
+            tracing::warn!(stage = "mcp_authentication", category = "unavailable");
+            return HttpResponse::ServiceUnavailable()
+                .insert_header((header::CACHE_CONTROL, "no-store"))
+                .json(json!({"error":"temporarily_unavailable","error_description":"MCP authentication is unavailable"}));
+        }
     };
     if let Some(response) = transport_refusal(&req, &state) {
         return response;
@@ -143,7 +231,7 @@ async fn endpoint(
             )
         });
     if req.method() != Method::POST {
-        return other_method(&req, modern);
+        return other_method(&req, &state, modern);
     }
     if !accepts(&req, "application/json", "application/*") {
         return if modern {
@@ -154,6 +242,11 @@ async fn endpoint(
                 "Not Acceptable: Client must accept application/json",
             )
         };
+    }
+    if modern && serde_json::from_slice::<&serde_json::value::RawValue>(&payload).is_err() {
+        return HttpResponse::BadRequest().json(json!({
+            "jsonrpc": "2.0", "id": null, "error": {"code": -32700, "message": "Parse error"},
+        }));
     }
 
     let registry = match registry() {
@@ -170,6 +263,7 @@ async fn endpoint(
         access,
         dispatch,
         modern,
+        raw_body: raw_argument_body(&payload),
     };
     // Host, origin and the Python JSON-only Accept negotiation were checked above. The
     // SDK handles both JSON-RPC dialects and emits the Streamable HTTP response.
@@ -200,8 +294,13 @@ async fn endpoint(
     let response = service.handle(request);
     let run_route = async {
         if let Some(request) = requests.recv().await {
-            let outcome =
-                dispatch_route(state.get_ref().clone(), &routes, &request.invocation).await;
+            let outcome = dispatch_route(
+                state.get_ref().clone(),
+                &routes,
+                &request.invocation,
+                request.raw_body.as_deref(),
+            )
+            .await;
             let _ = request.response.send(outcome);
         }
     };
@@ -231,11 +330,7 @@ async fn endpoint(
 }
 
 fn transport_refusal(req: &HttpRequest, state: &AppState) -> Option<HttpResponse> {
-    let Ok(endpoint) = reqwest::Url::parse(&state.config().mcp_public_url) else {
-        return Some(HttpResponse::ServiceUnavailable().finish());
-    };
-    let origin = endpoint.origin().ascii_serialization();
-    let Some((_, expected_host)) = origin.split_once("://") else {
+    let Some((expected_host, origin)) = state.config().mcp_authority() else {
         return Some(HttpResponse::ServiceUnavailable().finish());
     };
     let host = req
@@ -296,7 +391,7 @@ fn rpc_error(status: StatusCode, message: &str) -> HttpResponse {
     }))
 }
 
-fn other_method(req: &HttpRequest, modern: bool) -> HttpResponse {
+fn other_method(req: &HttpRequest, state: &AppState, modern: bool) -> HttpResponse {
     if modern {
         return HttpResponse::MethodNotAllowed()
             .insert_header((header::ALLOW, "POST"))
@@ -306,12 +401,14 @@ fn other_method(req: &HttpRequest, modern: bool) -> HttpResponse {
         Method::GET if accepts(req, "text/event-stream", "text/*") => {
             // Legacy stateless clients can hold a standalone stream, but Firstout has no
             // server-initiated events to publish. The subscription ends with this response.
-            let keep_alive = stream::unfold((), |()| async {
+            let keep_alive = stream::unfold(state.ports().clock.clone(), |clock| async {
                 sleep(Duration::from_secs(15)).await;
-                Some((Ok::<_, io::Error>(web::Bytes::from_static(b": ping\r\n\r\n")), ()))
+                let timestamp = Timestamp::from(clock.now()).python_text();
+                let frame = web::Bytes::from(format!(": ping - {timestamp}+00:00\r\n\r\n"));
+                Some((Ok::<_, io::Error>(frame), clock))
             });
             HttpResponse::Ok()
-                .content_type("text/event-stream; charset=utf-8")
+                .content_type("text/event-stream")
                 .insert_header((header::CACHE_CONTROL, "no-cache, no-transform"))
                 .insert_header((header::CONNECTION, "keep-alive"))
                 .insert_header(("x-accel-buffering", "no"))
@@ -343,13 +440,7 @@ async fn authenticate(req: &HttpRequest, state: &AppState) -> Result<Option<Acce
     if state.config().clerk_secret_key.is_empty() {
         return Err(Error::unavailable("MCP authentication is unavailable"));
     }
-    let provider = state.ports().identity.clone();
-    let (subject, organisation) = identity.clone();
-    let provider_check = web::block(move || provider.staff_access_active(&subject, &organisation));
-    let active = timeout(Duration::from_secs(5), provider_check)
-        .await
-        .map_err(Error::internal)?
-        .map_err(Error::internal)??;
+    let active = clerk_active(state, &identity.0, &identity.1).await?;
     if !active {
         return Ok(None);
     }
@@ -361,6 +452,26 @@ async fn authenticate(req: &HttpRequest, state: &AppState) -> Result<Option<Acce
         }))
     })
     .await
+}
+
+async fn clerk_active(state: &AppState, subject: &str, organisation: &str) -> Result<bool> {
+    let unavailable = || Error::unavailable("MCP authentication is unavailable");
+    let started = Instant::now();
+    let check = state
+        .ports()
+        .identity
+        .mcp_staff_access_active(subject, organisation);
+    let category = match timeout(PROVIDER_BUDGET, check).await {
+        Ok(Ok(active)) => return Ok(active),
+        Ok(Err(_)) => "provider_unavailable",
+        Err(_) => "provider_timeout",
+    };
+    tracing::warn!(
+        stage = "mcp_authentication",
+        category,
+        elapsed_ms = started.elapsed().as_millis() as u64
+    );
+    Err(unavailable())
 }
 
 async fn transact<T: Send + 'static>(
@@ -376,32 +487,66 @@ async fn transact<T: Send + 'static>(
 struct Dispatch {
     invocation: Arc<Invocation>,
     response: oneshot::Sender<RouteOutcome>,
+    raw_body: Option<Arc<RawValue>>,
 }
 
-async fn dispatch_route(state: AppState, routes: &RouteService, call: &Invocation) -> RouteOutcome {
+async fn dispatch_route(
+    state: AppState,
+    routes: &RouteService,
+    call: &Invocation,
+    raw_body: Option<&RawValue>,
+) -> RouteOutcome {
     let Ok(route) = call.route() else {
         return RouteOutcome::unsafe_path("route");
     };
     run_route(
         route,
         &call.parsed,
-        call.body.as_ref(),
+        raw_body,
         Duration::from_secs(30),
         |req| async {
             let app = routes.get_or_init(|| InProcess::staff_routes(state)).await;
-            let response = app.call_as(call.actor.clone(), req).await.ok()?;
+            let response = match app.call_as(call.actor.clone(), req).await {
+                Ok(response) => response,
+                Err(_) => {
+                    route_diagnostic(route, "service_failed", None, None);
+                    return None;
+                }
+            };
             let status = response.status().as_u16();
-            let body = body::to_bytes(response.into_body()).await.ok()?;
+            let body = match body::to_bytes(response.into_body()).await {
+                Ok(body) => body,
+                Err(_) => {
+                    route_diagnostic(route, "response_failed", Some(status), None);
+                    return None;
+                }
+            };
             Some((status, body))
         },
     )
     .await
 }
 
+fn route_diagnostic(
+    route: &Route,
+    category: &'static str,
+    status: Option<u16>,
+    elapsed: Option<Duration>,
+) {
+    tracing::warn!(
+        stage = "mcp_dispatch",
+        category,
+        method = route.method,
+        route = route.path,
+        status,
+        elapsed_ms = elapsed.map(|duration| duration.as_millis() as u64),
+    );
+}
+
 async fn run_route<F>(
     route: &Route,
     parsed: &Value,
-    body: Option<&Value>,
+    body: Option<&RawValue>,
     limit: Duration,
     send: impl FnOnce(actix_http::Request) -> F,
 ) -> RouteOutcome
@@ -412,22 +557,32 @@ where
         Ok(uri) => uri,
         Err(field) => return RouteOutcome::unsafe_path(&field),
     };
+    let started = Instant::now();
     let request = async {
         let method = route.method.parse::<Method>().ok()?;
         let mut req = actix_web::test::TestRequest::default()
             .method(method)
             .uri(&uri);
         if let Some(body) = body
-            && !body.is_null()
+            && body.get() != "null"
         {
-            req = req.set_json(body);
+            req = req
+                .insert_header((header::CONTENT_TYPE, "application/json"))
+                .set_payload(web::Bytes::copy_from_slice(body.get().as_bytes()));
         }
         let (status, body) = send(req.to_request()).await?;
+        if status >= 500 {
+            route_diagnostic(route, "route_failed", Some(status), Some(started.elapsed()));
+        }
         Some(route.interpret(status, &body))
     };
     match timeout(limit, request).await {
         Ok(Some(outcome)) => outcome,
-        _ => route.no_answer(),
+        Ok(None) => route.no_answer(),
+        Err(_) => {
+            route_diagnostic(route, "route_timeout", None, Some(started.elapsed()));
+            route.no_answer()
+        }
     }
 }
 
@@ -463,6 +618,16 @@ struct Firstout {
     access: Arc<Access>,
     dispatch: mpsc::Sender<Dispatch>,
     modern: bool,
+    raw_body: Option<Arc<RawValue>>,
+}
+
+fn server_meta() -> MetaObject {
+    let mut meta = MetaObject::default();
+    meta.insert(
+        "io.modelcontextprotocol/serverInfo".to_owned(),
+        json!({"name":"Firstout","version":""}),
+    );
+    meta
 }
 
 impl ServerHandler for Firstout {
@@ -497,12 +662,7 @@ impl ServerHandler for Firstout {
         let mut result = ListToolsResult::with_all_items(self.registry.tools.clone());
         if self.modern {
             result = result.with_cache_scope(CacheScope::Private).with_ttl_ms(0);
-            let mut meta = MetaObject::default();
-            meta.insert(
-                "io.modelcontextprotocol/serverInfo".to_owned(),
-                json!({"name":"Firstout","version":""}),
-            );
-            result.meta = Some(meta);
+            result.meta = Some(server_meta());
         }
         Ok(result)
     }
@@ -521,6 +681,7 @@ impl ServerHandler for Firstout {
         let mut result = ListResourcesResult::with_all_items(vec![resource]);
         if self.modern {
             result = result.with_cache_scope(CacheScope::Private).with_ttl_ms(0);
+            result.meta = Some(server_meta());
         }
         Ok(result)
     }
@@ -540,7 +701,12 @@ impl ServerHandler for Firstout {
         .await
         .map_err(|error| McpError::internal_error(safe_detail(error), None))?;
         let content = ResourceContents::text(text, ACTIONS_URI);
-        Ok(ReadResourceResult::new(vec![content]).into())
+        let mut result = ReadResourceResult::new(vec![content]);
+        if self.modern {
+            result = result.with_cache_scope(CacheScope::Private).with_ttl_ms(0);
+            result.meta = Some(server_meta());
+        }
+        Ok(result.into())
     }
 
     async fn call_tool(
@@ -550,7 +716,7 @@ impl ServerHandler for Firstout {
     ) -> Result<CallToolResponse, McpError> {
         let name = request.name.as_ref();
         let arguments = Value::Object(request.arguments.unwrap_or_default());
-        let answer = match self.tool(name, arguments).await {
+        let mut answer = match self.tool(name, arguments).await {
             Ok(ToolAnswer::Completed(value)) => {
                 let mut answer = CallToolResult::structured(value);
                 if let Some(value) = &answer.structured_content
@@ -572,6 +738,9 @@ impl ServerHandler for Firstout {
                 "Firstout could not complete this action. Try again later.",
             )]),
         };
+        if self.modern {
+            answer.meta = Some(server_meta());
+        }
         Ok(answer.into())
     }
 
@@ -772,8 +941,19 @@ impl Firstout {
                     let ReadRequest { action, arguments } = decode(name, &arguments)?;
                     (action, arguments, None)
                 };
+                let raw_body = self.raw_body.clone();
+                if arguments.contains_key("body") != raw_body.is_some() {
+                    return Err("Invalid arguments: body (json_invalid)".into());
+                }
                 transact(state, team, move |tx| {
-                    access.execute(tx, &registry.actions, &action, Value::Object(arguments), id)
+                    access.execute(
+                        tx,
+                        &registry.actions,
+                        &action,
+                        Value::Object(arguments),
+                        id,
+                        raw_body.as_deref(),
+                    )
                 })
                 .await
             }
@@ -789,27 +969,235 @@ impl Firstout {
             .send(Dispatch {
                 invocation: Arc::clone(&call),
                 response,
+                raw_body: self.raw_body.clone(),
             })
             .await
             .map_err(|_| "Firstout could not route this action".to_owned())?;
         let outcome = outcome
             .await
             .map_err(|_| "Firstout could not route this action".to_owned())?;
-        let on_store_failure = call
-            .route()
-            .map_err(safe_detail)?
-            .no_answer()
-            .error
-            .unwrap_or_default();
+        let route = call.route().map_err(safe_detail)?.clone();
+        let started = Instant::now();
         transact(self.state.clone(), team, move |tx| call.finish(tx, outcome))
             .await
-            .map_err(|_| on_store_failure)
+            .map_err(|_| {
+                route_diagnostic(
+                    &route,
+                    "receipt_store_failed",
+                    None,
+                    Some(started.elapsed()),
+                );
+                route.no_answer().error.unwrap_or_default()
+            })
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn body_decoder_must_match_the_registered_method_path_and_handler() {
+        let document = serde_json::to_value(app::openapi()).unwrap();
+        let mut models = BODY_MODELS.to_vec();
+        let transfer = models
+            .iter_mut()
+            .find(|(method, path, handler, _)| {
+                (*method, *path, *handler) == ("post", "/api/v1/transfers", "create_transfer")
+            })
+            .unwrap();
+        transfer.2 = "another_transfer_handler";
+        let error = Catalogue::from_openapi_with_inputs(&document, &models, parse_parameter)
+            .err()
+            .expect("stale body decoder must fail startup");
+        assert!(
+            error
+                .to_string()
+                .contains("MCP cannot find a typed body for POST /api/v1/transfers")
+        );
+    }
+
+    #[test]
+    fn typed_body_distinguishes_fields_with_identical_openapi_shapes() {
+        use crate::api::{input::StrictInt, skus::SkuBomLineWrite, transfers::TransferLineCreate};
+        use utoipa::PartialSchema;
+
+        let strict = serde_json::to_value(StrictInt::schema_ref()).unwrap();
+        let lax = serde_json::to_value(i64::schema_ref()).unwrap();
+        assert_eq!(strict, lax);
+        assert_eq!(
+            parse_body::<i64>(&json!("10"), None).unwrap().receipt,
+            json!(10)
+        );
+        assert_eq!(
+            parse_body::<StrictInt>(&json!("10"), None).err().as_deref(),
+            Some("Invalid arguments: body (int_type)"),
+        );
+
+        let quantity = serde_json::to_value(TransferLineCreate::schema()).unwrap();
+        let decimal = serde_json::to_value(SkuBomLineWrite::schema()).unwrap();
+        assert_eq!(quantity["properties"]["qty"], decimal["properties"]["qty"]);
+        let id = Uuid::nil();
+        let quantity =
+            parse_body::<TransferLineCreate>(&json!({"sku_id": id, "qty": "1"}), None).unwrap();
+        let decimal =
+            parse_body::<SkuBomLineWrite>(&json!({"component_sku_id": id, "qty": 1}), None)
+                .unwrap();
+        assert_eq!(quantity.receipt["qty"].to_string(), "1.0");
+        assert_eq!(decimal.receipt["qty"], "1");
+    }
+
+    #[test]
+    fn price_receipts_keep_python_decimal_scientific_text_and_scale() {
+        let action = registry()
+            .unwrap()
+            .actions
+            .get("upsert_price_list_item")
+            .unwrap();
+        let id = Uuid::nil();
+        for (price, expected) in [
+            (json!("1e2"), "1E+2"),
+            (json!("100.00"), "100.00"),
+            (json!("10.50"), "10.50"),
+            (json!(0.0000001), "1E-7"),
+            (json!("0.00000010"), "1.0E-7"),
+        ] {
+            let arguments =
+                json!({"price_list_id": id, "body": {"sku_id": id, "unit_ex_vat": price}});
+            let parsed = action.validate(&arguments).unwrap();
+            assert_eq!(parsed["body"]["unit_ex_vat"], expected, "{price}");
+        }
+    }
+
+    #[test]
+    fn typed_map_keys_and_values_are_canonical_in_generated_receipts() {
+        use crate::domain::mcp_operations::route_arguments;
+
+        let id = Uuid::parse_str("abcdef01-abcd-4030-8000-0123456789ab").unwrap();
+        let canonical = id.to_string();
+        let uppercase = canonical.to_uppercase();
+        let other = Uuid::nil();
+        for (action, field, body, original, equivalent, changed) in [
+            (
+                "create_reorder_draft_po",
+                "factory_unit_amounts",
+                json!({"sku_ids":[id]}),
+                json!({"supplier_id":other,"amount":"1e2"}),
+                json!({"supplier_id":other,"amount":"1E+2"}),
+                json!({"supplier_id":other,"amount":"2e2"}),
+            ),
+            (
+                "confirm_auto_match",
+                "expected_targets",
+                json!({"line_ids":[id]}),
+                json!({"kind":"invoice","document_id":uppercase}),
+                json!({"kind":"invoice","document_id":id}),
+                json!({"kind":"invoice","document_id":other}),
+            ),
+            (
+                "create_held_sale",
+                "linked_pick_ids",
+                json!({"id":other,"location_id":other,"lines":[{"sku_id":id,"qty":1}]}),
+                json!(uppercase),
+                json!(id),
+                json!(other),
+            ),
+        ] {
+            let action = registry().unwrap().actions.get(action).unwrap();
+            let parse = |key: &str, value| {
+                let mut body = body.clone();
+                body[field] = json!({ (key): value });
+                action.validate(&json!({"body":body})).unwrap()
+            };
+            let first = parse(&uppercase, original);
+            assert_eq!(
+                first["body"][field],
+                json!({ (&canonical): equivalent }),
+                "{}",
+                action.name
+            );
+            assert_eq!(
+                route_arguments(&first, &[]),
+                route_arguments(&parse(&canonical, equivalent), &[])
+            );
+            assert_ne!(
+                route_arguments(&first, &[]),
+                route_arguments(&parse(&canonical, changed), &[])
+            );
+        }
+    }
+
+    #[test]
+    fn valid_uuid_aliases_match_route_order_and_distinct_keys_can_be_reordered() {
+        use crate::domain::mcp_operations::route_arguments;
+
+        let action = registry()
+            .unwrap()
+            .actions
+            .get("create_reorder_draft_po")
+            .unwrap();
+        let lower = "abcdef01-abcd-4030-8000-0123456789ab";
+        let upper = lower.to_uppercase();
+        let other = "00000000-0000-4000-8000-000000000001";
+        let project = |values: [(&str, i32); 2]| {
+            let properties: serde_json::Map<_, _> = values
+                .into_iter()
+                .map(|(key, price)| (key.to_owned(), json!({"supplier_id":other,"amount":price})))
+                .collect();
+            action
+                .validate(&json!({"body":{
+                    "sku_ids":[lower],"factory_unit_amounts": properties,
+                }}))
+                .unwrap()
+        };
+        let last_ten = project([(&upper, 20), (lower, 10)]);
+        let last_twenty = project([(lower, 10), (&upper, 20)]);
+        assert_eq!(
+            last_ten["body"]["factory_unit_amounts"][lower]["amount"],
+            "10"
+        );
+        assert_eq!(
+            last_twenty["body"]["factory_unit_amounts"][lower]["amount"],
+            "20"
+        );
+        assert_ne!(
+            route_arguments(&last_ten, &[]),
+            route_arguments(&last_twenty, &[])
+        );
+        let first = project([(lower, 10), (other, 20)]);
+        let reordered = project([(other, 20), (lower, 10)]);
+        assert_eq!(
+            route_arguments(&first, &[]),
+            route_arguments(&reordered, &[])
+        );
+    }
+
+    #[test]
+    fn delivery_docs_keep_nonnullable_defaulted_body_and_nullable_run_control() {
+        let document = serde_json::to_value(app::openapi()).unwrap();
+        for (suffix, model) in [("pack", "DeliveryPack"), ("complete", "DeliveryComplete")] {
+            let path = format!("/api/v1/deliveries/{{delivery_id}}/{suffix}");
+            let body = &document["paths"][path]["post"]["requestBody"];
+            assert_ne!(body["required"], true, "{suffix}");
+            let schema = &body["content"]["application/json"]["schema"];
+            assert_eq!(
+                schema,
+                &json!({
+                    "$ref": format!("#/components/schemas/{model}"),
+                    "default": {},
+                })
+            );
+        }
+        let run = registry()
+            .unwrap()
+            .actions
+            .get("run_repeating_invoice")
+            .unwrap();
+        assert!(
+            run.validate(&json!({"schedule_id": Uuid::nil(), "body": null}))
+                .is_ok()
+        );
+    }
 
     #[actix_web::test]
     async fn test_a_parameter_value_cannot_change_which_route_is_called() {
@@ -906,5 +1294,113 @@ mod tests {
             assert_eq!(outcome.status, None);
             assert_eq!(outcome.error, route.no_answer().error);
         }
+    }
+
+    #[actix_web::test]
+    async fn dispatch_preserves_exact_json_number_tokens_from_the_mcp_envelope() {
+        use actix_web::{App, test};
+
+        let payload = br#"{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"run_write","arguments":{"action":"fixture","arguments":{"body":{"amount":1.1475999999999999e2,"count":18446744073709551617,"zero":-0.00}}}}}"#;
+        let raw = raw_argument_body(payload).unwrap();
+        let exact = r#"{"amount":1.1475999999999999e2,"count":18446744073709551617,"zero":-0.00}"#;
+        assert_eq!(raw.get(), exact);
+        let explicit = br#"{"params":{"arguments":{"arguments":{"body":null}}}}"#;
+        let absent = br#"{"params":{"arguments":{"arguments":{}}}}"#;
+        assert_eq!(raw_argument_body(explicit).unwrap().get(), "null");
+        assert!(raw_argument_body(absent).is_none());
+        let app = test::init_service(App::new().route(
+            "/fixture",
+            web::post().to(|body: web::Bytes| async move {
+                HttpResponse::Ok().json(json!({"raw": std::str::from_utf8(&body).unwrap()}))
+            }),
+        ))
+        .await;
+        let route = Route {
+            method: "POST".into(),
+            path: "/fixture".into(),
+            path_fields: Vec::new(),
+            query_fields: Vec::new(),
+        };
+        let outcome = run_route(
+            &route,
+            &json!({}),
+            Some(&raw),
+            Duration::from_secs(1),
+            |request| async {
+                let response = test::call_service(&app, request).await;
+                Some((response.status().as_u16(), test::read_body(response).await))
+            },
+        )
+        .await;
+        assert_eq!(outcome.result.unwrap()["raw"], exact);
+    }
+
+    #[test]
+    fn raw_mcp_body_uses_the_last_decoded_member_even_with_an_escape() {
+        let valid_first = br#"{"params":{"arguments":{"arguments":{"body":{"qty":1},"b\u006fdy":{"qty":18446744073709551617}}}}}"#;
+        let valid_last = br#"{"params":{"arguments":{"arguments":{"b\u006fdy":{"qty":18446744073709551617},"body":{"qty":1}}}}}"#;
+        assert_eq!(
+            raw_argument_body(valid_first).unwrap().get(),
+            r#"{"qty":18446744073709551617}"#,
+        );
+        assert_eq!(raw_argument_body(valid_last).unwrap().get(), r#"{"qty":1}"#);
+    }
+
+    #[actix_web::test]
+    async fn dispatch_diagnostics_keep_status_and_template_without_request_data() {
+        use std::{io::Write, sync::Mutex};
+        use tracing::instrument::WithSubscriber;
+        use tracing_subscriber::{Layer, filter::filter_fn, layer::SubscriberExt};
+
+        #[derive(Clone, Default)]
+        struct Log(Arc<Mutex<Vec<u8>>>);
+        impl Write for Log {
+            fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+                self.0.lock().unwrap().write(data)
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        let log = Log::default();
+        let writer = log.clone();
+        let subscriber = tracing_subscriber::registry().with(
+            tracing_subscriber::fmt::layer()
+                .json()
+                .with_writer(move || writer.clone())
+                .with_filter(filter_fn(|metadata| {
+                    metadata.target() != "rmcp" && !metadata.target().starts_with("rmcp::")
+                })),
+        );
+        let route = Route {
+            method: "PUT".into(),
+            path: "/api/v1/suppliers/{supplier_id}".into(),
+            path_fields: vec!["supplier_id".into()],
+            query_fields: Vec::new(),
+        };
+        let parsed = json!({"supplier_id": "fixture-resource-sentinel"});
+        let body =
+            serde_json::value::to_raw_value(&json!({"name": "fixture-argument-sentinel"})).unwrap();
+        run_route(
+            &route,
+            &parsed,
+            Some(&body),
+            Duration::from_secs(1),
+            |_| async {
+                tracing::trace!(target: "rmcp::service", "fixture-credential-sentinel");
+                Some((500, web::Bytes::from_static(b"fixture-response-sentinel")))
+            },
+        )
+        .with_subscriber(subscriber)
+        .await;
+        let bytes = log.0.lock().unwrap();
+        let line = std::str::from_utf8(&bytes).unwrap();
+        assert!(!line.contains("sentinel"), "{line}");
+        let event: Value = serde_json::from_str(line).unwrap();
+        assert_eq!(event["fields"]["stage"], "mcp_dispatch");
+        assert_eq!(event["fields"]["category"], "route_failed");
+        assert_eq!(event["fields"]["route"], route.path);
+        assert!(event["fields"]["elapsed_ms"].is_u64(), "{event}");
+        assert!(event["fields"].get("status").is_some(), "{event}");
     }
 }

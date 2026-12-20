@@ -1,6 +1,8 @@
 use crate::domain::text_enum::TextEnum;
 use actix_web::{get, patch, post};
 use chrono::NaiveDate;
+use serde_json::json;
+use utoipa::openapi::{OpenApi, Ref, RefOr};
 use utoipa_actix_web::service_config::ServiceConfig;
 use uuid::Uuid;
 
@@ -32,6 +34,32 @@ pub fn configure(cfg: &mut ServiceConfig<'_>) {
         .service(patch_delivery_tracking)
         .service(complete_delivery)
         .service(cancel_delivery);
+}
+
+/// FastAPI describes the omitted-body default as an empty object, without a null branch.
+/// The ordinary extractor still lets HTTP clients send JSON null as an absent body.
+pub(super) fn document_optional_bodies(document: &mut OpenApi) {
+    for (path, model) in [
+        ("/api/v1/deliveries/{delivery_id}/pack", "DeliveryPack"),
+        (
+            "/api/v1/deliveries/{delivery_id}/complete",
+            "DeliveryComplete",
+        ),
+    ] {
+        let body = document
+            .paths
+            .paths
+            .get_mut(path)
+            .and_then(|path| path.post.as_mut())
+            .and_then(|operation| operation.request_body.as_mut());
+        if let Some(RefOr::T(body)) = body
+            && let Some(RefOr::T(content)) = body.content.get_mut("application/json")
+        {
+            let mut reference = Ref::from_schema_name(model);
+            reference.default = Some(json!({}));
+            content.schema = Some(reference.into());
+        }
+    }
 }
 
 input! {

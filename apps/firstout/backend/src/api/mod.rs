@@ -177,6 +177,7 @@ pub fn openapi_base() -> OpenApi {
 /// model is required, because the server always sends it; request models keep their optional
 /// fields. And an operation ID is the function name, the path and the method.
 pub fn finish_document(mut document: OpenApi) -> OpenApi {
+    deliveries::document_optional_bodies(&mut document);
     repeating_invoices::document_run_body(&mut document);
     till::document_sale_discount_default(&mut document);
     vat201::document_request_constraints(&mut document);

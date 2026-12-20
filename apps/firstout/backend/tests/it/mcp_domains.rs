@@ -119,6 +119,47 @@ fn searches(offered: &BTreeMap<String, Value>) -> Vec<&String> {
 }
 
 #[actix_web::test]
+async fn test_transfer_and_stocktake_wire_timestamps_match_legacy() {
+    let app = TestApp::with_config(mcp::settings).await;
+    let owner = app.owner().await;
+    let (mcp, _) = mcp::connect(&app, &owner).await;
+    let from = app.location_id(&owner, "Kramerville").await;
+    let to = app.location_id(&owner, "Bedfordview").await;
+    let transfer = draft(&app, &app.team_id().to_string(), &from, &to);
+    app.sql(
+        "UPDATE transfers SET dispatched_at = '2026-01-02 03:04:05.120000' WHERE id = $1::uuid",
+        &[&transfer],
+    );
+    let list = mcp.read("transfers_find", json!({"query": STAMP})).await;
+    let detail = mcp
+        .read("transfers_get", json!({"transfer_id": transfer}))
+        .await;
+    for row in [&list["items"][0], &detail] {
+        assert_eq!(row["dispatched_at"], "2026-01-02T03:04:05.120000");
+        assert_eq!(row.get("received_at"), Some(&Value::Null));
+    }
+
+    let created = owner
+        .post("/api/v1/stocktakes", json!({"location_id": from}))
+        .await
+        .expect(201);
+    let stocktake = id_of(&created);
+    app.sql(
+        "UPDATE stocktakes SET started_at = '2026-01-02 03:04:05', completed_at = '2026-01-03 04:05:06.010000' WHERE id = $1::uuid",
+        &[stocktake],
+    );
+    let list = mcp.read("stocktakes_find", json!({})).await;
+    let row = list["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == stocktake)
+        .unwrap();
+    assert_eq!(row["started_at"], "2026-01-02T03:04:05");
+    assert_eq!(row["completed_at"], "2026-01-03T04:05:06.010000");
+}
+
+#[actix_web::test]
 async fn test_scoped_read_catalogue_and_safe_transfer_line_pagination() {
     let app = TestApp::with_config(mcp::settings).await;
     let owner = app.owner().await;

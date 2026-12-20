@@ -58,14 +58,96 @@ impl Fault {
 /// Where the reader is, and what it has found wrong so far.
 #[derive(Debug, Default)]
 pub struct Reader {
-    location: Vec<Value>,
-    issues: Vec<Issue>,
     /// The time of the request, where `extract::At` gives one to a rule that needs it.
     pub now: DateTime<Utc>,
+    location: Vec<Value>,
+    issues: Vec<Issue>,
     wide_integers: Option<WideIntegers>,
+    serialized: Option<CapturedInput>,
+}
+
+#[derive(Debug)]
+pub(super) struct CapturedInput {
+    pub(super) schema: Value,
+    pub(super) receipt: Value,
 }
 
 impl Reader {
+    /// MCP records only present fields, using the same typed decoder as the API.
+    pub(super) fn capturing(input: Value) -> Self {
+        Self {
+            serialized: Some(CapturedInput {
+                schema: input.clone(),
+                receipt: input,
+            }),
+            ..Self::default()
+        }
+    }
+
+    pub(super) fn serialized<T>(mut self, model: Option<T>) -> Result<CapturedInput> {
+        let serialized = self.serialized.take();
+        self.finish(model.zip(serialized).map(|(_, value)| value))
+    }
+
+    pub(super) fn capture_null(&mut self) {
+        self.capture(&Value::Null, &Value::Null);
+    }
+
+    fn capture<T: McpScalar>(&mut self, value: &T, original: &Value) {
+        self.capture_form(value, || value.mcp_receipt(original));
+    }
+
+    fn capture_form<T: McpScalar>(&mut self, value: &T, receipt: impl FnOnce() -> Value) {
+        if let Some(captured) = self.serialized.as_mut() {
+            if let Some(slot) = captured_slot(&mut captured.schema, &self.location) {
+                *slot = value.mcp_json();
+            }
+            if let Some(slot) = captured_slot(&mut captured.receipt, &self.location) {
+                *slot = receipt();
+            }
+        }
+    }
+
+    /// Keep diagnostic paths in the caller's spelling. Rename the captured keys
+    /// after every value has been read so differently spelt aliases stay last-wins.
+    pub(super) fn uuid_entries<T: FromInput>(&mut self, value: &Value) -> Option<Vec<(Uuid, T)>> {
+        let Some(object) = value.as_object() else {
+            self.refuse(
+                value,
+                Fault::new("dict_type", "Input should be a valid dictionary"),
+            );
+            return None;
+        };
+        let mut entries = Vec::with_capacity(object.len());
+        for (raw_key, value) in object {
+            let item = self.within(raw_key.as_str(), |reader| {
+                let key = reader.within("[key]", |reader| Uuid::read(&json!(raw_key), reader, &Ok));
+                let item = T::read(value, reader, &Ok);
+                Some((key?, item?))
+            });
+            entries.extend(item);
+        }
+        if entries.len() != object.len() {
+            return None;
+        }
+        if let Some(captured) = self.serialized.as_mut() {
+            for map in [&mut captured.schema, &mut captured.receipt] {
+                if let Some(fields) =
+                    captured_slot(map, &self.location).and_then(Value::as_object_mut)
+                {
+                    let original = std::mem::take(fields);
+                    fields.extend(
+                        original
+                            .into_values()
+                            .zip(&entries)
+                            .map(|(value, (key, _))| (key.to_string(), value)),
+                    );
+                }
+            }
+        }
+        Some(entries)
+    }
+
     pub(super) fn with_body<T>(
         &mut self,
         integers: Option<WideIntegers>,
@@ -217,6 +299,13 @@ impl Reader {
         self.issues.len()
     }
 
+    /// MCP closes every supplied model before a typed UUID map can merge aliases.
+    pub fn forbid_mcp_extra(&mut self, parent: &Map<String, Value>, known: &[&str]) {
+        if self.serialized.is_some() {
+            self.forbid_extra(parent, known);
+        }
+    }
+
     /// Takes over another reader's faults after `adjust` has had a look at each.
     pub fn absorb(&mut self, other: Self, adjust: impl Fn(&mut Issue)) {
         let start = self.issues.len();
@@ -247,6 +336,19 @@ impl Reader {
             _ => Err(Error::Invalid(self.issues)),
         }
     }
+}
+
+fn captured_slot<'a>(mut slot: &'a mut Value, location: &[Value]) -> Option<&'a mut Value> {
+    for key in location {
+        slot = match key {
+            Value::String(key) => slot.get_mut(key),
+            Value::Number(index) => index
+                .as_u64()
+                .and_then(|index| slot.get_mut(index as usize)),
+            _ => None,
+        }?;
+    }
+    Some(slot)
 }
 
 pub type SchemaRef = openapi::RefOr<openapi::Schema>;
@@ -470,10 +572,69 @@ macro_rules! number {
                 let parsed = integer.map_or(Ok(()), |number| check_numeric_bounds(number, constraints))
                     .and_then(|()| parse(value, integer))
                     .and_then(|number| scalars::fit(number, rule));
-                reader.take(value, parsed)
+                let parsed = reader.take(value, parsed)?;
+                reader.capture(&parsed, value);
+                Some(parsed)
             }
         }
     )+};
+}
+
+// Most leaves already serialize in the form Pydantic uses in JSON mode.
+trait McpScalar {
+    fn mcp_json(&self) -> Value;
+
+    fn mcp_receipt(&self, _original: &Value) -> Value {
+        self.mcp_json()
+    }
+}
+
+macro_rules! serialized_leaf {
+    ($($kind:ty),+ $(,)?) => {$(
+        impl McpScalar for $kind {
+            fn mcp_json(&self) -> Value { json!(self) }
+        }
+    )+};
+}
+
+serialized_leaf!(
+    String, bool, i32, i64, f64, Quantity, Uuid, NaiveDate,
+    Map<String, Value>, Value,
+);
+
+impl McpScalar for Decimal {
+    fn mcp_json(&self) -> Value {
+        json!(self)
+    }
+}
+
+impl McpScalar for StrictInt {
+    fn mcp_json(&self) -> Value {
+        json!(self.0)
+    }
+}
+
+impl McpScalar for Email {
+    fn mcp_json(&self) -> Value {
+        json!(self.0)
+    }
+}
+
+impl McpScalar for DateInput {
+    fn mcp_json(&self) -> Value {
+        use crate::domain::time::Timestamp;
+        match self {
+            Self::Naive(date) => json!(Timestamp::from(*date)),
+            Self::Aware(date) if date.offset().local_minus_utc() == 0 => {
+                json!(format!("{}Z", Timestamp::from(date.naive_local())))
+            }
+            Self::Aware(date) => json!(format!(
+                "{}{}",
+                Timestamp::from(date.naive_local()),
+                date.offset()
+            )),
+        }
+    }
 }
 
 fn simple(kind: Type, format: Option<&str>) -> SchemaRef {
@@ -593,7 +754,7 @@ fn check_numeric_bounds<T: Number + Copy>(
 }
 
 macro_rules! decimal_input {
-    ($name:ty, $schema:expr, $precision:expr, $wrap:expr) => {
+    ($name:ty, $schema:expr, $precision:expr, $wrap:expr, $receipt:expr) => {
         impl FromInput for $name {
             type Inner = Self;
 
@@ -619,23 +780,38 @@ macro_rules! decimal_input {
                 constraints: &[Option<InputConstraint>],
                 rule: &dyn Fn(Self) -> Result<Self, Fault>,
             ) -> Option<Self> {
-                let parsed = reader
-                    .decimal(value)
-                    .and_then(|exact| fit_decimal(&exact, $precision, constraints))
-                    .map($wrap)
-                    .and_then(rule);
-                reader.take(value, parsed)
+                let parsed = reader.decimal(value).and_then(|exact| {
+                    let fitted = fit_decimal(&exact, $precision, constraints)?;
+                    let typed = rule(($wrap)(fitted))?;
+                    Ok((typed, exact))
+                });
+                let (typed, exact) = reader.take(value, parsed)?;
+                reader.capture_form(&typed, || ($receipt)(&typed, &exact));
+                Some(typed)
             }
         }
     };
 }
 
-decimal_input!(Decimal, decimal_schema(), None, std::convert::identity);
+decimal_input!(
+    Decimal,
+    decimal_schema(),
+    None,
+    std::convert::identity,
+    |_: &Decimal, exact: &scalars::ExactDecimal| json!(exact.spelling())
+);
 decimal_input!(
     Quantity,
     quantity_schema(),
     Some((QUANTITY_DIGITS, QUANTITY_PLACES)),
-    Quantity
+    Quantity,
+    |quantity: &Quantity, exact: &scalars::ExactDecimal| {
+        if quantity.0.is_zero() && exact.spelling().starts_with('-') {
+            json!(-0.0)
+        } else {
+            json!(quantity)
+        }
+    }
 );
 
 /// A decimal needed both for arithmetic and for a mutation response that echoes its spelling.
@@ -673,7 +849,9 @@ impl FromInput for SpelledDecimal {
                 text: exact.spelling(),
             })
         });
-        reader.take(value, parsed)
+        let parsed = reader.take(value, parsed)?;
+        reader.capture_form(&parsed.value, || json!(parsed.text));
+        Some(parsed)
     }
 }
 
@@ -1408,7 +1586,9 @@ macro_rules! input {
     (@options $reader:ident, $fields:ident, $known:expr, strict $($rest:tt)*) => {
         $reader.forbid_extra($fields, &$known);
     };
-    (@options $($rest:tt)*) => {};
+    (@options $reader:ident, $fields:ident, $known:expr, $($rest:tt)*) => {
+        $reader.forbid_mcp_extra($fields, &$known);
+    };
     (@check $reader:ident, $value:ident, $model:ident, strict $($rest:tt)*) => {
         $crate::input!(@check $reader, $value, $model, $($rest)*);
     };

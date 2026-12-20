@@ -158,11 +158,16 @@ async fn warn_when_slow(
     req: ServiceRequest,
     next: Next<impl MessageBody>,
 ) -> Result<ServiceResponse<impl MessageBody>, ActixError> {
-    let (method, path, started) = (req.method().clone(), req.path().to_owned(), Instant::now());
+    let (method, started) = (req.method().clone(), Instant::now());
     let result = next.call(req).await;
     let elapsed = started.elapsed();
     if elapsed >= threshold {
         let status = result.as_ref().map_or(500, |res| res.status().as_u16());
+        let template = result
+            .as_ref()
+            .ok()
+            .and_then(|res| res.request().match_pattern());
+        let path = template.as_deref().unwrap_or("<unmatched route>");
         tracing::warn!(
             target: "app.http",
             "Slow request {method} {path} status={status} duration={:.3}s",
@@ -261,17 +266,24 @@ mod tests {
         let _guard = tracing::subscriber::set_default(subscriber);
         let app = test::init_service(
             App::new()
-                .route("/api/v1/inventory", web::get().to(HttpResponse::Ok))
+                .route(
+                    "/api/v1/inventory/{record_id}",
+                    web::get().to(HttpResponse::Ok),
+                )
                 .wrap(from_fn(|req, next| {
                     warn_when_slow(Duration::ZERO, req, next)
                 })),
         )
         .await;
-        let req = test::TestRequest::with_uri("/api/v1/inventory").to_request();
+        let req = test::TestRequest::with_uri("/api/v1/inventory/slow-path-private-fixture-id")
+            .to_request();
         assert_eq!(test::call_service(&app, req).await.status(), 200);
         let log = String::from_utf8(captured.0.lock().unwrap().clone()).unwrap();
         assert!(
-            log.contains("WARN") && log.contains("Slow request GET /api/v1/inventory status=200"),
+            log.contains("WARN")
+                && log.contains("Slow request GET /api/v1/inventory/{record_id} status=200")
+                && log.contains("duration=")
+                && !log.contains("slow-path-private-fixture-id"),
             "{log}"
         );
     }
