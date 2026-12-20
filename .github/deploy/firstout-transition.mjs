@@ -96,6 +96,11 @@ function deploymentConfig(deployment) {
   };
 }
 
+function sameConfig(actual, expected) {
+  return actual.startCommand === expected.startCommand && actual.healthcheckPath === expected.healthcheckPath &&
+    JSON.stringify(actual.preDeployCommand) === JSON.stringify(expected.preDeployCommand);
+}
+
 function active(state) {
   if (!Array.isArray(state.active)) throw new Error('Railway did not report active deployments');
   // A stopped flag on a deployment is not proof its containers have exited.
@@ -109,13 +114,13 @@ function healthy(state, deployment) {
     live[0].deploymentStopped === false;
 }
 
-function sourceCommit(service, image) {
+function imageSource(service, image) {
   const prefix = `${service.repository}:`;
   const source = image?.startsWith(prefix) ? image.slice(prefix.length) : '';
   const [commit, digest] = source.split('@');
   if (!SHA.test(commit) || (source.includes('@') && (!DIGEST.test(digest ?? '') || source !== `${commit}@${digest}`)))
     throw new Error(`${service.name} is not configured with an attributable commit image`);
-  return commit;
+  return { commit, digest };
 }
 
 export async function firstoutTransition({
@@ -146,39 +151,41 @@ export async function firstoutTransition({
     } catch { /* use a bounded, public diagnostic */ }
     throw new Error(`Cannot establish Linux amd64 image provenance for ${reference}`);
   };
-  const identify = async (service, digest, expected) => {
-    if (!DIGEST.test(digest ?? '')) throw new Error(`${service.name}: deployment has no attributable digest`);
-    const artifact = await inspect(`${service.repository}@${digest}`);
-    if (!artifact.digests.includes(digest) || (expected && artifact.commit !== expected))
+  const identify = async (service, pin, expected, observed = pin) => {
+    if (!DIGEST.test(pin ?? '') || !DIGEST.test(observed ?? ''))
+      throw new Error(`${service.name}: deployment has no attributable digest`);
+    const artifact = await inspect(`${service.repository}@${pin}`);
+    if (!artifact.digests.includes(pin) || !artifact.digests.includes(observed) || (expected && artifact.commit !== expected))
       throw new Error(`${service.name}: registry digest and source revision do not match`);
-    return artifact.commit;
+    return { ...artifact, image: `${service.repository}:${artifact.commit}@${pin}` };
   };
   const snapshot = async (service) => {
     const id = ids.get(service.name);
     const state = await host.inspect(id);
-    const live = active(state);
-    const [deployment] = live;
-    if (!healthy(state, deployment) || !state.deployment ||
-        (state.deployment.id !== deployment.id && !SETTLED.includes(state.deployment.status)))
+    const [deployment] = active(state);
+    const latest = state.deployment;
+    if (!healthy(state, deployment) || !latest ||
+        (latest.id !== deployment.id && !SETTLED.includes(latest.status)))
       throw new Error(`${service.name}: cannot prove a single healthy running deployment and settled latest attempt`);
     const observed = deployment.meta?.imageDigest;
-    const current = await identify(service, observed);
-    const configured = sourceCommit(service, state.image);
-    const desiredDigest = state.deployment.meta?.imageDigest;
-    if (state.image.includes('@') && !state.image.endsWith(`@${desiredDigest}`))
-      throw new Error(`${service.name}: configured source pin differs from the latest deployment digest`);
+    const configured = imageSource(service, state.image);
+    const desiredDigest = latest.meta?.imageDigest;
+    if (!DIGEST.test(desiredDigest ?? ''))
+      throw new Error(`${service.name}: latest deployment has no attributable digest`);
+    // The configured index proves only itself and its selected amd64 manifest.
+    // When latest is a different attempt, prove the older active artifact on its own.
+    const desired = await identify(service, configured.digest ?? desiredDigest, configured.commit, desiredDigest);
+    const original = latest.id === deployment.id
+      ? desired
+      : await identify(service, observed);
+    if (!original.digests.includes(observed))
+      throw new Error(`${service.name}: configured source does not identify the active deployment`);
+    const current = original.commit;
     const origin = revision(current);
-    if (state.deployment.id === deployment.id) {
-      if (configured !== current || observed !== desiredDigest)
-        throw new Error(`${service.name}: configured source does not identify the active deployment`);
-    } else {
-      await identify(service, desiredDigest, configured);
-      if (origin.runtime !== 'rust' || revision(configured).runtime !== 'rust')
-        throw new Error(`${service.name}: cannot attribute an inactive latest deployment to the same runtime`);
-    }
-    const pinned = `${service.repository}:${current}@${observed}`;
+    if (latest.id !== deployment.id && (origin.runtime !== 'rust' || revision(desired.commit).runtime !== 'rust'))
+      throw new Error(`${service.name}: cannot attribute an inactive latest deployment to the same runtime`);
     const config = deploymentConfig(deployment);
-    return { id, service, current, state, deployment, observed, pinned, config, origin };
+    return { id, service, current, state, deployment, observed, original, desired, config, origin };
   };
 
   const backend = await snapshot(api);
@@ -205,13 +212,13 @@ export async function firstoutTransition({
   const approved = [env.FIRSTOUT_PYTHON_API_DIGEST, env.FIRSTOUT_PYTHON_FRONTEND_DIGEST];
   const destinationDigests = recoverFrom ? approved : [env.FIRSTOUT_API_DIGEST, env.FIRSTOUT_FRONTEND_DIGEST];
   for (const [index, record] of [backend, web].entries()) {
-    if (crossing && (!DIGEST.test(approved[index] ?? '') || (!recoverFrom && record.observed !== approved[index])))
-      throw new Error(`${record.service.name}: Python artifact differs from the approved digest`);
+    if (crossing && !DIGEST.test(approved[index] ?? ''))
+      throw new Error(`${record.service.name}: missing approved Python digest`);
+    if (crossing && !recoverFrom)
+      await identify(record.service, approved[index], record.current, record.observed);
     const digest = destinationDigests[index];
     if (!DIGEST.test(digest ?? '')) throw new Error(`${record.service.name}: missing approved release digest`);
-    await identify(record.service, digest, commit);
-    record.target = `${record.service.repository}:${commit}@${digest}`;
-    record.targetDigest = digest;
+    record.target = await identify(record.service, digest, commit);
   }
 
   if (recoverFrom) {
@@ -282,27 +289,53 @@ export async function firstoutTransition({
     }
   }
 
-  async function activate(record, { image, digest, config, restore = false, beforeId, beforeImage }) {
-    const apiWriter = record === backend;
-    let requested;
+  async function activate(record, { artifact, config, restore = false, beforeId, beforeImage }) {
+    const { image, digests } = artifact;
+    const fenced = crossing && record === backend;
+    const suppressMigration = restore || Boolean(recoverFrom);
+    const expected = {
+      startCommand: config.startCommand ?? null,
+      healthcheckPath: config.healthcheckPath,
+      preDeployCommand: !suppressMigration && record.service.preDeployCommand ? [record.service.preDeployCommand] : [],
+    };
     for (let attempt = 1; attempt <= ATTEMPTS; attempt += 1) {
       // Re-read before each possible mutation, including after a definite rate-limit rejection.
       const now = await read(record);
       const live = active(now);
-      const fenced = apiWriter && crossing;
       const unexpected = fenced
         ? now.replicas !== 1 || live.length > 0 || record.fencedId !== beforeId
         : live.some(({ id }) => id !== beforeId && id !== record.deployment.id);
-      if (now.image !== beforeImage || (now.deployment ? now.deployment.id !== beforeId : !fenced) || unexpected)
+      if (now.image !== beforeImage || unexpected || (now.deployment && now.deployment.id !== beforeId))
         throw new Error(`${record.service.name}: deployment changed or writer fence is no longer clear`);
-      const samePinned = restore && now.image === image && beforeId === record.deployment.id &&
-        record.config.startCommand === (config.startCommand ?? null) && record.config.preDeployCommand.length === 0;
+      if (!now.deployment && !fenced) {
+        // An empty latest pointer is meaningful only if we can prove the failed
+        // frontend candidate is gone and the original healthy frontend survived.
+        if (now.deployment !== null || !restore || record !== web || record.candidate?.id !== beforeId ||
+            !FAILED.includes(record.candidate.status) || !originalActive(record, now))
+          throw new Error(`${record.service.name}: cannot reconcile the retired deployment ${beforeId}`);
+        const removed = await host.deployment(beforeId);
+        if (removed?.id !== beforeId || removed.status !== 'REMOVED')
+          throw new Error(`${record.service.name}: cannot confirm removal of frontend deployment ${beforeId}`);
+        const confirmed = await read(record);
+        if (confirmed.deployment !== null || confirmed.image !== beforeImage || !originalActive(record, confirmed))
+          throw new Error(`${record.service.name}: frontend changed after confirming removal of ${beforeId}`);
+      }
+
+      // Patching identical settings does not start a deployment. Retry only a
+      // proven failed rolling target, or the exact original with migrations off.
+      const retryFailed = !restore && !crossing && now.image === image && SETTLED.includes(now.deployment?.status);
+      if (retryFailed && !digests.includes(now.deployment.meta?.imageDigest))
+        throw new Error(`${record.service.name}: cannot prove the failed target ${beforeId}`);
+      const redeploy = now.image === image && (retryFailed
+        ? sameConfig(deploymentConfig(now.deployment), expected)
+        : restore && beforeId === record.deployment.id && sameConfig(record.config, expected));
       record.startUncertain = true;
       let observedId;
+      let requested;
       try {
-        requested = samePinned
+        requested = redeploy
           ? await host.redeploy(beforeId)
-          : await host.patchImage(record.id, { ...record.service, ...config }, image, restore || Boolean(recoverFrom), true);
+          : await host.patchImage(record.id, { ...record.service, ...config }, image, suppressMigration, true);
       } catch (error) {
         if (error.rejected) {
           record.startUncertain = false;
@@ -314,7 +347,7 @@ export async function firstoutTransition({
       const seen = await poll(timeout, async () => {
         const state = await host.inspect(record.id).catch(() => undefined);
         const deployment = state?.deployment;
-        if (!deployment || deployment.id === beforeId || state.image !== image || (samePinned && requested && requested !== deployment.id)) return;
+        if (!deployment || deployment.id === beforeId || state.image !== image || (redeploy && requested && requested !== deployment.id)) return;
         if (observedId && observedId !== deployment.id) {
           record.startUncertain = true;
           return { failed: true };
@@ -327,10 +360,8 @@ export async function firstoutTransition({
         if (!healthy(state, deployment)) return;
         record.pending = false;
         const deployed = deploymentConfig(deployment);
-        record.foreign = deployment.meta?.imageDigest !== digest;
-        if (record.foreign || deployed.startCommand !== (config.startCommand ?? null) ||
-            deployed.healthcheckPath !== config.healthcheckPath ||
-            JSON.stringify(deployed.preDeployCommand) !== JSON.stringify(!restore && !recoverFrom && record.service.preDeployCommand ? [record.service.preDeployCommand] : []))
+        record.foreign = !digests.includes(deployment.meta?.imageDigest) || !digests.includes(active(state)[0].meta?.imageDigest);
+        if (record.foreign || !sameConfig(deployed, expected))
           return { failed: true };
         return { deployment };
       });
@@ -351,7 +382,7 @@ export async function firstoutTransition({
       return;
     }
     const beforeId = record.candidate?.id ?? record.state.deployment.id;
-    const expectedImage = record.candidate ? record.target : record.state.image;
+    const expectedImage = record.candidate ? record.target.image : record.state.image;
     if ((state.deployment && state.deployment.id !== beforeId) || state.image !== expectedImage ||
         active(state).some(({ id }) => id !== beforeId && (fenced || id !== record.deployment.id)))
       throw new Error('unexpected deployment or configured image; previous image was not restarted');
@@ -360,15 +391,19 @@ export async function firstoutTransition({
     const config = fenced && origin.runtime === 'rust' && record.candidate
       ? { ...record.config, startCommand: RUST_START }
       : record.config;
-    await activate(record, { image: record.pinned, digest: record.observed, config, restore: true, beforeId, beforeImage: expectedImage });
+    await activate(record, { artifact: record.original, config, restore: true, beforeId, beforeImage: expectedImage });
+  }
+
+  function originalActive(record, state) {
+    const [live] = active(state);
+    return live?.id === record.deployment.id && record.original.digests.includes(live.meta?.imageDigest) &&
+      healthy(state, live) && sameConfig(deploymentConfig(live), record.config);
   }
 
   function unchanged(record, state) {
-    const [live] = active(state);
     return state.image === record.state.image && state.deployment?.id === record.state.deployment.id &&
       state.deployment.status === record.state.deployment.status &&
-      state.deployment.meta?.imageDigest === record.state.deployment.meta?.imageDigest &&
-      live?.id === record.deployment.id && live.meta?.imageDigest === record.observed && healthy(state, live);
+      record.desired.digests.includes(state.deployment.meta?.imageDigest) && originalActive(record, state);
   }
 
   let frontendUncertain = false;
@@ -378,9 +413,9 @@ export async function firstoutTransition({
       if (!unchanged(record, await read(record)))
         throw new Error(`${record.service.name}: deployment changed after preflight`);
       if (record === web) frontendUncertain = false;
-      if (!crossing && record.current === commit && record.observed === record.targetDigest &&
+      if (!crossing && record.current === commit && record.target.digests.includes(record.observed) &&
           record.state.deployment.id === record.deployment.id) {
-        log(`${record.service.name}: verified previous deployment ${record.deployment.id} already on ${record.target}`);
+        log(`${record.service.name}: verified previous deployment ${record.deployment.id} already on ${record.target.image}`);
         continue;
       }
       touched.push(record);
@@ -391,7 +426,7 @@ export async function firstoutTransition({
       const config = record === backend
         ? { ...api, startCommand: recoverFrom ? PYTHON_START : crossing ? RUST_START : record.config.startCommand }
         : frontend;
-      await activate(record, { image: record.target, digest: record.targetDigest, config, beforeId: record.state.deployment.id, beforeImage: record.state.image });
+      await activate(record, { artifact: record.target, config, beforeId: record.state.deployment.id, beforeImage: record.state.image });
     }
   } catch (error) {
     log(`Firstout release failed: ${error.message}`);

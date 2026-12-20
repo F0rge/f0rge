@@ -16,17 +16,22 @@ const pythonStart = 'uv run --no-sync uvicorn app.main:app --host 0.0.0.0 --port
 const webStart = 'node apps/firstout/frontend/server.js';
 const image = (id, commit) => `ghcr.io/f0rge/${project[id]}:${commit}`;
 const digest = (id, commit) => 'sha256:' + (id === 'api' ? '1' : '2') + commit + '0'.repeat(23);
+const child = (id, commit) => digest(id, commit).slice(0, -1) + '1';
 const ref = (id, commit) => `${image(id, commit)}@${digest(id, commit)}`;
 const reply = (data, status = 200) => ({ ok: status < 400, status, json: async () => ({ data }) });
 
 function rehearsal({
   from = PY, to = RUST, recoverFrom = '', refName = 'refs/heads/main', event = recoverFrom ? 'workflow_dispatch' : 'push',
   fault = () => undefined, outcome = () => 'SUCCESS', missing, ready = {}, activeMismatch,
-  approved = PY, apiReplicas = 1, pinnedFrom = false, priorMigrations = [], legacyPolicy = BASELINE, digestMismatch, noTransitionApproval, forbidActive, attempt = '1', retiredCandidate = false,
-  latestAttempt, wrongRegistryCommit, webFrom = from,
+  approved = PY, apiReplicas = 1, pinnedFrom = false, priorMigrations = [], legacyPolicy = BASELINE,
+  digestMismatch, noTransitionApproval, forbidActive, attempt = '1', retiredCandidate = false,
+  latestAttempt, wrongRegistryCommit, webFrom = from, noOpPatch = false, head = to,
+  retirementProof = 'exact', reportDigest = digest, indexed = [], tagsUnavailable = false,
 } = {}) {
   const traces = [];
   const logs = [];
+  const exactReads = [];
+  const lookups = [];
   const records = new Map();
   let next = 0;
   let maxWriters = 0;
@@ -36,7 +41,7 @@ function rehearsal({
     const healthcheckPath = id === 'api' ? '/api/v1/ready' : '/healthz';
     const deploy = { startCommand, healthcheckPath, preDeployCommand: id === 'api' ? priorMigrations : [] };
     if (id === 'api' && priorMigrations === 'omit') delete deploy.preDeployCommand;
-    const deployment = { id: `${id}-old`, status: 'SUCCESS', deploymentStopped: false, meta: { imageDigest: digest(id, commit), serviceManifest: { deploy } } };
+    const deployment = { id: `${id}-old`, status: 'SUCCESS', deploymentStopped: false, meta: { imageDigest: reportDigest(id, commit), serviceManifest: { deploy } } };
     records.set(deployment.id, deployment);
     return [id, { numReplicas: id === 'api' ? apiReplicas : 1, source: { image: pinnedFrom ? ref(id, commit) : image(id, commit) }, deploy, latestDeployment: deployment, activeDeployments: [deployment] }];
   }));
@@ -44,10 +49,12 @@ function rehearsal({
   const launch = (id, config, kind) => {
     const service = services[id];
     const commit = config.source.image.match(/:([a-f0-9]{40})(?:@|$)/)[1];
+    if (kind === 'patch' && noOpPatch && service.source.image === config.source.image &&
+        JSON.stringify(service.deploy) === JSON.stringify(config.deploy)) return service.latestDeployment;
     const status = outcome(id, commit, kind);
     const deployment = {
       id: `${id}-${++next}`, status, deploymentStopped: false,
-      meta: { imageDigest: digest(id, commit), serviceManifest: { deploy: config.deploy } },
+      meta: { imageDigest: reportDigest(id, commit), serviceManifest: { deploy: config.deploy } },
     };
     records.set(deployment.id, deployment);
     service.source = config.source;
@@ -59,20 +66,25 @@ function rehearsal({
       maxWriters = Math.max(maxWriters, present('api').length);
     }
     if (status === 'SUCCESS') service.activeDeployments = [deployment];
-    if (retiredCandidate && id === 'api' && commit === to && status === 'FAILED') {
+    if ((retiredCandidate === id || (retiredCandidate === true && id === 'api')) && commit === to && status === 'FAILED') {
       retireOnRead = () => {
         deployment.status = 'REMOVED';
         service.latestDeployment = null;
+        if (retirementProof === 'foreign-active') service.activeDeployments[0].id = 'foreign-web';
       };
+      retiredId = deployment.id;
     }
     return deployment;
   };
   let retireOnRead;
+  let retiredId;
   if (latestAttempt) {
+    const deploy = noOpPatch ? { preDeployCommand: ['/app/release'], startCommand: null, healthcheckPath: '/api/v1/ready' } : services.api.deploy;
     const deployment = {
       id: 'api-terminal', status: latestAttempt, deploymentStopped: false,
-      meta: { imageDigest: digest('api', NEXT), serviceManifest: { deploy: services.api.deploy } },
+      meta: { imageDigest: reportDigest('api', NEXT), serviceManifest: { deploy } },
     };
+    services.api.deploy = deploy;
     services.api.source.image = ref('api', NEXT);
     services.api.latestDeployment = deployment;
     records.set(deployment.id, deployment);
@@ -92,14 +104,20 @@ function rehearsal({
     if (query.includes('serviceInstance')) {
       if (query.includes('activeDeployments') && forbidActive) return { ok: false, status: 403, json: async () => ({}) };
       const response = reply({ serviceInstance: structuredClone(services[variables.service]) });
-      if (variables.service === 'api' && retireOnRead) {
+      if (retiredId?.startsWith(variables.service + '-') && retireOnRead) {
         retireOnRead();
         retireOnRead = undefined;
       }
       return response;
     }
     if (query.includes('deploymentEvents')) return reply({ deploymentEvents: { edges: [] } });
-    if (query.includes('deployment(id:')) return reply({ deployment: structuredClone(records.get(variables.id)) });
+    if (query.includes('deployment(id:')) {
+      exactReads.push(variables.id);
+      if (variables.id === retiredId && retirementProof === 'missing') return reply({ deployment: null });
+      if (variables.id === retiredId && retirementProof === 'different-id')
+        return reply({ deployment: { id: 'different-id', status: 'REMOVED' } });
+      return reply({ deployment: structuredClone(records.get(variables.id)) });
+    }
     let mutation;
     let apply;
     if (/deployment(?:Stop|Remove)\(/.test(query)) {
@@ -124,7 +142,7 @@ function rehearsal({
       mutation = { kind: 'redeploy', id: variables.id };
       apply = () => {
         const current = services[id];
-        return reply({ deploymentRedeploy: launch(id, current, 'redeploy') });
+        return reply({ deploymentRedeploy: launch(id, { source: current.source, deploy: records.get(variables.id).meta.serviceManifest.deploy }, 'redeploy') });
       };
     } else {
       assert.match(query, /environmentPatchCommit/);
@@ -149,7 +167,7 @@ function rehearsal({
   const result = deploy({
     app: 'firstout', commit: to, recoverFrom, root: new URL('../..', import.meta.url).pathname,
     env: {
-      RAILWAY_TOKEN: 'synthetic', GITHUB_REF: refName, GITHUB_EVENT_NAME: event, GITHUB_SHA: to, GITHUB_RUN_ATTEMPT: attempt,
+      RAILWAY_TOKEN: 'synthetic', GITHUB_REF: refName, GITHUB_EVENT_NAME: event, GITHUB_SHA: head, GITHUB_RUN_ATTEMPT: attempt,
       FIRSTOUT_PYTHON_RECOVERY_COMMIT: approved, FIRSTOUT_PYTHON_API_DIGEST: digest('api', PY),
       FIRSTOUT_PYTHON_FRONTEND_DIGEST: digest('web', PY),
       FIRSTOUT_API_DIGEST: digest('api', to), FIRSTOUT_FRONTEND_DIGEST: digest('web', to),
@@ -158,17 +176,22 @@ function rehearsal({
     revision: Object.assign((commit) => ({ runtime: commit === PY ? 'python' : 'rust', schema: legacyPolicy }),
       { isCutover: (commit) => commit === to && !noTransitionApproval }),
     inspectImage: (reference) => {
+      lookups.push(reference);
+      if (tagsUnavailable && !reference.includes('@')) throw new Error('tag unavailable');
       if (reference === missing || missing?.includes('@') && reference.endsWith('@' + missing.split('@')[1])) throw new Error('missing image');
       const id = reference.includes('backend') ? 'api' : 'web';
       const pin = reference.split('@')[1];
       const commit = pin?.slice(8, 48) ?? reference.match(/:([a-f0-9]{40})$/)[1];
-      return { digests: [digest(id, commit)], commit: wrongRegistryCommit ?? commit };
+      const rootDigest = digest(id, commit);
+      const childDigest = child(id, commit);
+      const digests = indexed.includes(commit) ? [childDigest, rootDigest] : [rootDigest];
+      return { digests: pin === childDigest && indexed.includes(commit) ? [childDigest] : digests, commit: wrongRegistryCommit ?? commit };
     },
     fetch: simulate,
     sleep: async () => deferred.splice(0).forEach((fn) => fn()),
     log: (line) => logs.push(line),
   });
-  return { result, traces, logs, running: (id) => present(id).map((d) => d.meta.imageDigest), maxWriters: () => maxWriters };
+  return { result, traces, logs, exactReads, lookups, running: (id) => present(id).map((d) => d.meta.imageDigest), maxWriters: () => maxWriters };
 }
 
 const stop = (m) => m.kind === 'stop';
@@ -339,6 +362,100 @@ test('transition: exact retired candidate permits recovery with no latest deploy
   assert.equal(sim.traces.filter(stop).length, 1);
 });
 
+for (const from of [PY, RUST]) {
+  const to = from === PY ? RUST : PY;
+  const direction = from === PY ? 'Python to Rust' : 'Rust to Python';
+  const base = { from, to, recoverFrom: from === RUST ? RUST : '', pinnedFrom: true };
+
+  test(`transition: ${direction} restores the pair after exact frontend retirement`, async () => {
+    const sim = rehearsal({
+      ...base, retiredCandidate: 'web', indexed: [from], tagsUnavailable: true,
+      reportDigest: (id, commit) => commit === from ? child(id, commit) : digest(id, commit),
+      outcome: (id, commit) => id === 'web' && commit === to ? 'FAILED' : 'SUCCESS',
+    });
+    await assert.rejects(sim.result, /previous deployments verified/);
+    assert.ok(sim.exactReads.includes('web-2'));
+    assert.deepEqual(sim.running('api'), [child('api', from)]);
+    assert.deepEqual(sim.running('web'), [child('web', from)]);
+    assert.deepEqual(sim.traces.filter((m) => patch('api', from)(m) || patch('web', from)(m)).map((m) => [m.source.image, m.deploy.preDeployCommand]), [
+      [ref('web', from), []], [ref('api', from), []],
+    ]);
+    assert.equal(sim.maxWriters(), 1);
+  });
+
+  test(`transition: ${direction} holds the API if frontend retirement is unproved`, async () => {
+    for (const retirementProof of ['missing', 'different-id', 'foreign-active']) {
+      const sim = rehearsal({
+        ...base, retirementProof, retiredCandidate: 'web',
+        outcome: (id, commit) => id === 'web' && commit === to ? 'FAILED' : 'SUCCESS',
+      });
+      await assert.rejects(sim.result, /recovery incomplete/);
+      assert.equal(sim.traces.filter(patch('api', from)).length, 0);
+      assert.equal(sim.traces.filter(patch('web', from)).length, 0);
+      assert.deepEqual(sim.running('api'), [digest('api', to)]);
+      assert.equal(sim.maxWriters(), 1);
+    }
+  });
+
+  test(`transition: ${direction} can start an approved index when Railway reports the selected child`, async () => {
+    const sim = rehearsal({ ...base, indexed: [to], tagsUnavailable: true,
+      reportDigest: (id, commit) => commit === to ? child(id, commit) : digest(id, commit),
+    });
+    await sim.result;
+    assert.deepEqual(sim.running('api'), [child('api', to)]);
+    assert.deepEqual(sim.running('web'), [child('web', to)]);
+    assert.deepEqual(sim.traces.filter(({ kind }) => kind === 'patch').map(({ source }) => source.image), [ref('api', to), ref('web', to)]);
+    assert.ok(sim.lookups.every((lookup) => lookup.includes('@')));
+    assert.equal(sim.maxWriters(), 1);
+  });
+}
+
+test('rolling: retry a terminal failed exact target once and bind the new deployment after a lost reply', async () => {
+  const sim = rehearsal({
+    from: RUST, to: NEXT, latestAttempt: 'FAILED', noOpPatch: true, indexed: [NEXT],
+    reportDigest: (id, commit) => commit === NEXT ? child(id, commit) : digest(id, commit),
+    fault: (m) => m.kind === 'redeploy' && 'lost',
+  });
+  await sim.result;
+  assert.deepEqual(sim.traces, [{ kind: 'redeploy', id: 'api-terminal' }, sim.traces.find(patch('web', NEXT))]);
+  assert.deepEqual(sim.running('api'), [child('api', NEXT)]);
+  assert.deepEqual(sim.running('web'), [child('web', NEXT)]);
+});
+
+test('rolling: a failed frontend after deliberate retry restores both snapshots with migrations suppressed', async () => {
+  const sim = rehearsal({
+    from: RUST, to: NEXT, latestAttempt: 'FAILED', noOpPatch: true, priorMigrations: ['/app/release'],
+    outcome: (id, commit) => id === 'web' && commit === NEXT ? 'FAILED' : 'SUCCESS',
+  });
+  await assert.rejects(sim.result, /previous deployments verified/);
+  assert.equal(sim.traces.filter((m) => m.kind === 'redeploy').length, 1);
+  assert.deepEqual(sim.traces.findLast(patch('api', RUST)).deploy.preDeployCommand, []);
+  assert.deepEqual(sim.traces.findLast(patch('web', RUST)).deploy.preDeployCommand, []);
+  assert.deepEqual(sim.running('api'), [digest('api', RUST)]);
+  assert.deepEqual(sim.running('web'), [digest('web', RUST)]);
+});
+
+test('rolling: unbound retry does not repeat the redeploy or claim the old pair was restored', async () => {
+  const sim = rehearsal({ from: RUST, to: NEXT, latestAttempt: 'FAILED', noOpPatch: true,
+    fault: (m) => m.kind === 'redeploy' && 'unknown' });
+  await assert.rejects(sim.result, /recovery incomplete/);
+  assert.deepEqual(sim.traces, [{ kind: 'redeploy', id: 'api-terminal' }]);
+  assert.deepEqual(sim.running('api'), [digest('api', RUST)]);
+});
+
+test('transition: a foreign observed digest cannot be attributed to an active index by a matching SHA alone', async () => {
+  const sim = rehearsal({ from: RUST, to: PY, recoverFrom: RUST, pinnedFrom: true, indexed: [RUST],
+    reportDigest: (id, commit) => commit === RUST ? digest(id, commit).slice(0, -1) + '2' : digest(id, commit) });
+  await assert.rejects(sim.result, /registry digest and source revision do not match/);
+  assert.deepEqual(sim.traces, []);
+});
+
+test('rolling: an immutable direct target with an unrelated reported digest cannot be called healthy', async () => {
+  const sim = rehearsal({ from: RUST, to: NEXT, reportDigest: (id, commit) => commit === NEXT ? child(id, commit) : digest(id, commit) });
+  await assert.rejects(sim.result, /recovery incomplete/);
+  assert.equal(sim.traces.filter(patch('web', NEXT)).length, 0);
+});
+
 test('transition: omitted migration setting on an already pinned snapshot uses the known-good redeploy', async () => {
   const sim = rehearsal({ pinnedFrom: true, priorMigrations: 'omit', fault: (m) => patch('api', RUST)(m) && 'refused' });
   await assert.rejects(sim.result, /previous deployments verified/);
@@ -376,6 +493,30 @@ test('transition: later pushes and reruns cannot recross after restoration; a ne
     assert.deepEqual(sim.traces, []);
   }
   await rehearsal({ pinnedFrom: true }).result;
+});
+
+test('transition: a pending cutover replaced in CI or CD cannot pass on the next push', async () => {
+  for (const stage of ['CI', 'CD']) {
+    // At either stage a newer push takes the pending slot and keeps the
+    // already-reviewed generation. A fresh generation is its own push.
+    const queued = rehearsal({ to: NEXT, noTransitionApproval: true });
+    await assert.rejects(queued.result, /reviewed cutover/, stage);
+    assert.deepEqual(queued.traces, []);
+    const wrongHead = rehearsal({ to: RUST, head: NEXT });
+    await assert.rejects(wrongHead.result, /reviewed cutover/, stage);
+    assert.deepEqual(wrongHead.traces, []);
+    const reauthorized = rehearsal({ to: 'd'.repeat(40) });
+    await reauthorized.result;
+    assert.equal(reauthorized.maxWriters(), 1);
+  }
+});
+
+test('rolling: a full ordinary rerun with a fresh artifact pair can release on attempt two', async () => {
+  const sim = rehearsal({ from: RUST, to: NEXT, attempt: '2', noTransitionApproval: true });
+  await sim.result;
+  assert.equal(sim.traces.filter(stop).length, 0);
+  assert.deepEqual(sim.running('api'), [digest('api', NEXT)]);
+  assert.deepEqual(sim.running('web'), [digest('web', NEXT)]);
 });
 
 test('transition: approved Python digests survive Python tag loss', async () => {
