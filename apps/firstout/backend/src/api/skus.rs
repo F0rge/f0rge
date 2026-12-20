@@ -17,7 +17,9 @@ use super::{
     },
     reply::{Reply, created, no_content, ok},
     session::{Staff, blocking},
-    stored_files::{StoredImage, admit_photo_read, photo_form, stored_image_admitted},
+    stored_files::{
+        StoredImage, admit_photo_read, photo_decoder, photo_form, stored_image_admitted,
+    },
 };
 use crate::{
     application::{
@@ -686,9 +688,9 @@ async fn upload_sku_photo(
     sku_id: Path<Uuid>,
     payload: actix_web::web::Payload,
 ) -> Reply {
-    let (decoder, form) =
+    let (upload, form) =
         photo_form::<SkuPhotoForm>(&request, payload, Require::CATALOGUE_MUTATE).await?;
-    let (id, data, decoder) = staff
+    let (id, data, upload) = staff
         .run(
             Require::CATALOGUE_MUTATE,
             (sku_id, form),
@@ -701,15 +703,18 @@ async fn upload_sku_photo(
                 if data.is_empty() {
                     return Err(Error::validation("Photo file is required"));
                 }
-                Ok((id, data, decoder))
+                Ok((id, data, upload))
             },
         )
         .await?;
-    let (jpeg, decoder) = blocking(move || {
-        let jpeg = decoder.resize(&data, UPLOAD_LONGEST_EDGE).map_err(|_| {
-            Error::validation("That file isn't a readable image. Use a JPEG, PNG, or WebP.")
-        })?;
-        Ok((jpeg, decoder))
+    let decoder = photo_decoder(&request).await?;
+    let (jpeg, upload) = blocking(move || {
+        let jpeg = decoder
+            .resize_with_reserve(&data, UPLOAD_LONGEST_EDGE, data.capacity() - data.len())
+            .map_err(|_| {
+                Error::validation("That file isn't a readable image. Use a JPEG, PNG, or WebP.")
+            })?;
+        Ok((jpeg, upload))
     })
     .await?;
     // Permissions and archive/gallery state can change while the body is being decoded.
@@ -719,7 +724,7 @@ async fn upload_sku_photo(
             Require::CATALOGUE_MUTATE,
             move |tx| skus::lock_photo_upload(tx, id),
             move |tx, sku| {
-                let _admitted = decoder;
+                let _admitted = upload;
                 skus::save_photo(tx, sku, &jpeg)
             },
         )

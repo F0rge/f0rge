@@ -707,6 +707,10 @@ async fn test_upload_releases_database_and_rechecks_gallery_after_decode() {
     }
 
     impl ImageProcessor for PausedProcessor {
+        fn is_busy(&self) -> bool {
+            self.real.is_busy()
+        }
+
         fn try_start(&self) -> Option<Box<dyn ImageJob>> {
             Some(Box::new(PausedJob {
                 real: self.real.try_start()?,
@@ -720,12 +724,17 @@ async fn test_upload_releases_database_and_rechecks_gallery_after_decode() {
     }
 
     impl ImageJob for PausedJob {
-        fn resize(&self, image: &[u8], edge: u32) -> Result<Vec<u8>, ImageFailure> {
+        fn resize_with_reserve(
+            &self,
+            image: &[u8],
+            edge: u32,
+            reserved: usize,
+        ) -> Result<Vec<u8>, ImageFailure> {
             if let Some(gate) = self.gate.lock().unwrap().take() {
                 let _ = gate.entered.send(());
                 let _ = gate.resume.recv_timeout(Duration::from_secs(8));
             }
-            self.real.resize(image, edge)
+            self.real.resize_with_reserve(image, edge, reserved)
         }
     }
 
@@ -1124,6 +1133,13 @@ async fn test_slow_photo_body_leaves_the_only_database_connection_free() {
     let token = app.token_for("owner@example.com").sign();
     let client = Client::new(server.clone()).with_bearer(&token);
     let url = format!("{}/photo", create_sku(&client).await);
+    let other_sku = sku_path(&sku("PH-SLOW").create(&client).await);
+    let original = Bucket::new(&app).put("during-upload.jpg", &jpeg(320, 160, GREY));
+    set_key(&app, &client, &other_sku, "photo_storage_key", &original).await;
+    let legacy_sku = sku_path(&sku("PH-LEGACY").create(&client).await);
+    let legacy = Bucket::new(&app).put("legacy-during-upload.jpg", LEGACY_24MP);
+    set_key(&app, &client, &legacy_sku, "photo_storage_key", &legacy).await;
+    let legacy_thumb = format!("{legacy_sku}/photo?size=thumb");
     let request = || {
         TestRequest::post()
             .uri(&url)
@@ -1153,10 +1169,29 @@ async fn test_slow_photo_body_leaves_the_only_database_connection_free() {
             .await
             .unwrap()
             .unwrap();
-        assert!(state.ports().images.try_start().is_none());
+        let cold = tokio::time::timeout(
+            Duration::from_secs(2),
+            client.get(&format!("{other_sku}/photo?size=thumb")),
+        )
+        .await;
+        let overlap = client.get(&legacy_thumb).await;
+        let image = jpeg(20, 20, GREY);
+        let second = client
+            .request(Method::POST, &format!("{other_sku}/photo"))
+            .multipart(&[], &[("photo", "other.jpg", "image/jpeg", &image)])
+            .send()
+            .await;
         let ordinary =
             tokio::time::timeout(Duration::from_secs(2), client.get("/api/v1/auth/me")).await;
         release.send(()).unwrap();
+        let cold = cold.expect("cold thumbnail must finish before the body is released");
+        assert_eq!(cold.status(), 200, "{}", cold.text());
+        assert_eq!(dimensions(cold.bytes()), (160, 80));
+        assert_eq!(overlap.status(), 503, "{}", overlap.text());
+        assert_eq!(overlap.header("cache-control"), Some("no-store"));
+        assert_eq!(overlap.header("retry-after"), Some("1"));
+        assert_eq!(second.status(), 503, "{}", second.text());
+        assert_eq!(second.header("cache-control"), Some("no-store"));
         ordinary
     };
     let (uploaded, ordinary) =
@@ -1164,4 +1199,8 @@ async fn test_slow_photo_body_leaves_the_only_database_connection_free() {
     assert_eq!(ordinary.unwrap().status(), 200);
     assert_eq!(uploaded.unwrap().status(), 422);
     assert!(state.ports().images.try_start().is_some());
+    let legacy = client.get(&legacy_thumb).await;
+    assert_eq!(legacy.status(), 200, "{}", legacy.text());
+    assert_eq!(dimensions(legacy.bytes()), (160, 107));
+    upload(&client, url.trim_end_matches("/photo"), &jpeg(20, 20, GREY)).await;
 }

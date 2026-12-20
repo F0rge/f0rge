@@ -38,7 +38,7 @@ use crate::{
 };
 
 const UPLOAD_TIME: Duration = Duration::from_secs(30);
-const COLD_COPY_WAIT: Duration = Duration::from_secs(10);
+const DECODE_WAIT: Duration = Duration::from_secs(10);
 
 fn photos_busy() -> Error {
     Error::unavailable("Photo processing is busy. Try again.")
@@ -55,20 +55,33 @@ pub(super) async fn photo_form<T: 'static>(
     req: &HttpRequest,
     payload: web::Payload,
     require: Require,
-) -> Result<(Box<dyn ImageJob>, Form<T>)> {
+) -> Result<(OwnedSemaphorePermit, Form<T>)> {
     Staff::extract(req)
         .await?
         .run(require, (), |_, ()| Ok(()))
         .await?;
-    let decoder = app_state(req)?
-        .ports()
-        .images
-        .try_start()
-        .ok_or_else(photos_busy)?;
+    let state = app_state(req)?;
+    let upload = state.try_photo_upload().ok_or_else(photos_busy)?;
+    if state.ports().images.is_busy() {
+        return Err(photos_busy());
+    }
     let form = tokio::time::timeout(UPLOAD_TIME, Form::collect_photo(req, payload.into_inner()))
         .await
         .map_err(|_| Error::validation("Photo upload timed out"))??;
-    Ok((decoder, form))
+    Ok((upload, form))
+}
+
+pub(super) async fn photo_decoder(req: &HttpRequest) -> Result<Box<dyn ImageJob>> {
+    let state = app_state(req)?;
+    let images = &*state.ports().images;
+    if let Some(decoder) = images.try_start() {
+        return Ok(decoder);
+    }
+    tokio::time::timeout(DECODE_WAIT, images.start())
+        .await
+        .ok()
+        .flatten()
+        .ok_or_else(photos_busy)
 }
 
 /// Bytes streamed as a file in the OpenAPI response.
@@ -150,6 +163,7 @@ pub(super) async fn stored_image_admitted(
             .content_type("image/jpeg")
             .body(data)),
         Copy::Missing => Err(Error::not_found(image.not_found)),
+        Copy::Busy => Err(photos_busy()),
         Copy::Unreadable => Ok(HttpResponse::InternalServerError()
             .insert_header((CACHE_CONTROL, "no-store"))
             .json(json!({"detail": "Stored photo could not be resized"}))),
@@ -175,15 +189,18 @@ async fn small_copy(
         return Ok(Copy::Made(copy));
     }
     let cold = state.try_cold_photo().ok_or_else(photos_busy)?;
-    let decoder = tokio::time::timeout(COLD_COPY_WAIT, state.ports().images.start())
+    let decoder = tokio::time::timeout(DECODE_WAIT, state.ports().images.start())
         .await
         .ok()
         .flatten()
         .ok_or_else(photos_busy)?;
+    // Sample after acquiring the decoder. A new upload that races with this check
+    // sees the occupied decoder and leaves before polling its body.
+    let upload_active = state.photo_upload_active();
     let storage = state.ports().storage.clone();
     blocking(move || {
         let (_request, _cold) = (admitted, cold);
-        make_copy(&*storage, decoder, tenant, &key, size)
+        make_copy(&*storage, decoder, tenant, &key, size, upload_active)
     })
     .await
 }

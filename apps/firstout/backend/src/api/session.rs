@@ -84,19 +84,27 @@ impl Staff {
         lock: impl FnOnce(&mut Tx<'_>) -> Result<L> + Send + 'static,
         write: impl FnOnce(&mut Tx<'_>, L) -> Result<T> + Send + 'static,
     ) -> Result<T> {
-        blocking(move || {
-            let credential = self.caller?.verify(&self.state)?;
-            self.state.tx(None, |tx| {
-                let staff = staff_access::enter(tx, &credential)?;
-                staff_access::require(tx, require)?;
-                let target = lock(tx)?;
-                staff_access::lock_photo_writer(tx, &staff)?;
-                staff_access::enter(tx, &credential)?;
-                staff_access::require(tx, require)?;
-                write(tx, target)
-            })
+        blocking(move || self.write_photo(require, lock, write)).await
+    }
+
+    /// Blocking version for a staged logo, where the storage write, transactions and cleanup
+    /// must finish together even if the request future is cancelled.
+    pub(super) fn write_photo<L, T>(
+        self,
+        require: Require,
+        lock: impl FnOnce(&mut Tx<'_>) -> Result<L>,
+        write: impl FnOnce(&mut Tx<'_>, L) -> Result<T>,
+    ) -> Result<T> {
+        let credential = self.caller?.verify(&self.state)?;
+        self.state.tx(None, |tx| {
+            let staff = staff_access::enter(tx, &credential)?;
+            staff_access::require(tx, require)?;
+            let target = lock(tx)?;
+            staff_access::lock_photo_writer(tx, &staff)?;
+            staff_access::enter(tx, &credential)?;
+            staff_access::require(tx, require)?;
+            write(tx, target)
         })
-        .await
     }
 
     /// Like `run`, for the few use cases that commit more than once or call another service
