@@ -43,7 +43,7 @@ use crate::{
     },
     domain::{
         error::{Error, Result},
-        mcp_catalogue::{BodyModel, Catalogue},
+        mcp_catalogue::{BodyInput, BodyModel, Catalogue},
         mcp_route::{Route, RouteOutcome},
         time::Timestamp,
     },
@@ -81,7 +81,7 @@ fn parse_parameter(schema: &Value, input: &Value) -> Option<Value> {
     fn scalar<T: FromInput<Inner = T>>(input: &Value) -> Option<Value> {
         let mut reader = Reader::capturing(input.clone());
         let value = T::read(input, &mut reader, &Ok);
-        reader.serialized(value).ok()
+        reader.serialized(value).ok().map(|value| value.schema)
     }
     match (schema["type"].as_str(), schema["format"].as_str()) {
         (Some("integer"), _) => scalar::<i64>(input),
@@ -92,11 +92,14 @@ fn parse_parameter(schema: &Value, input: &Value) -> Option<Value> {
     }
 }
 
-fn parse_body<T: FromInput<Inner = T>>(body: &Value) -> Result<Value, String> {
+fn parse_body<T: FromInput<Inner = T>>(body: &Value) -> Result<BodyInput, String> {
     let mut reader = Reader::capturing(json!({"body": body}));
     let model = reader.within("body", |reader| T::read(body, reader, &Ok));
     match reader.serialized(model) {
-        Ok(mut parsed) => Ok(parsed["body"].take()),
+        Ok(mut parsed) => Ok(BodyInput {
+            schema: parsed.schema["body"].take(),
+            receipt: parsed.receipt["body"].take(),
+        }),
         Err(Error::Invalid(issues)) => {
             let faults = issues
                 .iter()
@@ -954,10 +957,10 @@ mod tests {
         let strict = serde_json::to_value(StrictInt::schema_ref()).unwrap();
         let lax = serde_json::to_value(i64::schema_ref()).unwrap();
         assert_eq!(strict, lax);
-        assert_eq!(parse_body::<i64>(&json!("10")).unwrap(), json!(10));
+        assert_eq!(parse_body::<i64>(&json!("10")).unwrap().receipt, json!(10));
         assert_eq!(
-            parse_body::<StrictInt>(&json!("10")),
-            Err("Invalid arguments: body (int_type)".into()),
+            parse_body::<StrictInt>(&json!("10")).err().as_deref(),
+            Some("Invalid arguments: body (int_type)"),
         );
 
         let quantity = serde_json::to_value(TransferLineCreate::schema()).unwrap();
@@ -968,8 +971,8 @@ mod tests {
             parse_body::<TransferLineCreate>(&json!({"sku_id": id, "qty": "1"})).unwrap();
         let decimal =
             parse_body::<SkuBomLineWrite>(&json!({"component_sku_id": id, "qty": 1})).unwrap();
-        assert_eq!(quantity["qty"].to_string(), "1.0");
-        assert_eq!(decimal["qty"], "1");
+        assert_eq!(quantity.receipt["qty"].to_string(), "1.0");
+        assert_eq!(decimal.receipt["qty"], "1");
     }
 
     #[test]
@@ -994,7 +997,65 @@ mod tests {
         }
     }
 
-#[test]
+    #[test]
+    fn typed_map_keys_and_values_are_canonical_in_generated_receipts() {
+        use crate::domain::mcp_operations::route_arguments;
+
+        let id = Uuid::parse_str("abcdef01-abcd-4030-8000-0123456789ab").unwrap();
+        let canonical = id.to_string();
+        let uppercase = canonical.to_uppercase();
+        let other = Uuid::nil();
+        for (action, field, body, original, equivalent, changed) in [
+            (
+                "create_reorder_draft_po",
+                "factory_unit_amounts",
+                json!({"sku_ids":[id]}),
+                json!({"supplier_id":other,"amount":"1e2"}),
+                json!({"supplier_id":other,"amount":"1E+2"}),
+                json!({"supplier_id":other,"amount":"2e2"}),
+            ),
+            (
+                "confirm_auto_match",
+                "expected_targets",
+                json!({"line_ids":[id]}),
+                json!({"kind":"invoice","document_id":uppercase}),
+                json!({"kind":"invoice","document_id":id}),
+                json!({"kind":"invoice","document_id":other}),
+            ),
+            (
+                "create_held_sale",
+                "linked_pick_ids",
+                json!({"id":other,"location_id":other,"lines":[{"sku_id":id,"qty":1}]}),
+                json!(uppercase),
+                json!(id),
+                json!(other),
+            ),
+        ] {
+            let action = registry().unwrap().actions.get(action).unwrap();
+            let parse = |key: &str, value| {
+                let mut body = body.clone();
+                body[field] = json!({ (key): value });
+                action.validate(&json!({"body":body})).unwrap()
+            };
+            let first = parse(&uppercase, original);
+            assert_eq!(
+                first["body"][field],
+                json!({ (&canonical): equivalent }),
+                "{}",
+                action.name
+            );
+            assert_eq!(
+                route_arguments(&first, &[]),
+                route_arguments(&parse(&canonical, equivalent), &[])
+            );
+            assert_ne!(
+                route_arguments(&first, &[]),
+                route_arguments(&parse(&canonical, changed), &[])
+            );
+        }
+    }
+
+    #[test]
     fn delivery_docs_keep_nonnullable_defaulted_body_and_nullable_run_control() {
         let document = serde_json::to_value(app::openapi()).unwrap();
         for (suffix, model) in [("pack", "DeliveryPack"), ("complete", "DeliveryComplete")] {

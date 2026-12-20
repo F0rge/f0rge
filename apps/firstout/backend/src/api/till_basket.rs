@@ -68,30 +68,11 @@ impl FromInput for LinkedPicks {
         reader: &mut Reader,
         rule: &dyn Fn(Self) -> Result<Self, Fault>,
     ) -> Option<Self> {
-        let Some(object) = value.as_object() else {
-            reader.refuse(
-                value,
-                Fault::new("dict_type", "Input should be a valid dictionary"),
-            );
-            return None;
-        };
-        let mut linked = BTreeMap::new();
-        let mut refused = false;
-        for (sku, pick) in object {
-            let sku_id = reader.within(sku.as_str(), |reader| {
-                reader.within("[key]", |reader| Uuid::read(&json!(sku), reader, &Ok))
-            });
-            let pick_id = reader.within(sku.as_str(), |reader| Uuid::read(pick, reader, &Ok));
-            match (sku_id, pick_id) {
-                (Some(sku), Some(pick)) => {
-                    linked.insert(sku, pick);
-                }
-                _ => refused = true,
-            }
-        }
-        if refused {
-            return None;
-        }
+        let linked: BTreeMap<_, _> = reader
+            .uuid_entries::<Uuid>(value)?
+            .into_iter()
+            .map(|(key, amount)| (key, amount))
+            .collect();
         let length = linked.len();
         if length > 100 {
             reader.refuse(

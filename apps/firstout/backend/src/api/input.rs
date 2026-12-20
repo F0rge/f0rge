@@ -55,42 +55,85 @@ impl Fault {
 pub struct Reader {
     location: Vec<Value>,
     issues: Vec<Issue>,
-    serialized: Option<Value>,
+    serialized: Option<CapturedInput>,
+}
+
+#[derive(Debug)]
+pub(super) struct CapturedInput {
+    pub(super) schema: Value,
+    pub(super) receipt: Value,
 }
 
 impl Reader {
     /// MCP records only present fields, using the same typed decoder as the API.
     pub(super) fn capturing(input: Value) -> Self {
         Self {
-            serialized: Some(input),
+            serialized: Some(CapturedInput {
+                schema: input.clone(),
+                receipt: input,
+            }),
             ..Self::default()
         }
     }
 
-    pub(super) fn serialized<T>(mut self, model: Option<T>) -> Result<Value> {
+    pub(super) fn serialized<T>(mut self, model: Option<T>) -> Result<CapturedInput> {
         let serialized = self.serialized.take();
         self.finish(model.zip(serialized).map(|(_, value)| value))
     }
 
     pub(super) fn capture_null(&mut self) {
-        self.capture(&Value::Null);
+        self.capture(&Value::Null, &Value::Null);
     }
 
-    fn capture<T: McpScalar>(&mut self, value: &T) {
-        if let Some(mut slot) = self.serialized.as_mut() {
-            for key in &self.location {
-                let child = match key {
-                    Value::String(key) => slot.get_mut(key),
-                    Value::Number(index) => index
-                        .as_u64()
-                        .and_then(|index| slot.get_mut(index as usize)),
-                    _ => None,
-                };
-                let Some(child) = child else { return };
-                slot = child;
+    fn capture<T: McpScalar>(&mut self, value: &T, original: &Value) {
+        if let Some(captured) = self.serialized.as_mut() {
+            if let Some(slot) = captured_slot(&mut captured.schema, &self.location) {
+                *slot = value.mcp_json();
             }
-            *slot = value.mcp_json();
+            if let Some(slot) = captured_slot(&mut captured.receipt, &self.location) {
+                *slot = value.mcp_receipt(original);
+            }
         }
+    }
+
+    /// Keep diagnostic paths in the caller's spelling. Rename the captured keys
+    /// after every value has been read so differently spelt aliases stay last-wins.
+    pub(super) fn uuid_entries<T: FromInput>(&mut self, value: &Value) -> Option<Vec<(Uuid, T)>> {
+        let Some(object) = value.as_object() else {
+            self.refuse(
+                value,
+                Fault::new("dict_type", "Input should be a valid dictionary"),
+            );
+            return None;
+        };
+        let mut entries = Vec::with_capacity(object.len());
+        for (raw_key, value) in object {
+            let item = self.within(raw_key.as_str(), |reader| {
+                let key = reader.within("[key]", |reader| Uuid::read(&json!(raw_key), reader, &Ok));
+                let item = T::read(value, reader, &Ok);
+                Some((key?, item?))
+            });
+            entries.extend(item);
+        }
+        if entries.len() != object.len() {
+            return None;
+        }
+        if let Some(captured) = self.serialized.as_mut() {
+            for map in [&mut captured.schema, &mut captured.receipt] {
+                if let Some(fields) =
+                    captured_slot(map, &self.location).and_then(Value::as_object_mut)
+                {
+                    let original = std::mem::take(fields);
+                    fields.extend(
+                        original
+                            .into_values()
+                            .zip(&entries)
+                            .map(|(value, (key, _))| (key.to_string(), value)),
+                    );
+                }
+            }
+        }
+        Some(entries)
     }
 
     pub fn refuse(&mut self, input: &Value, fault: Fault) {
@@ -198,6 +241,19 @@ impl Reader {
             _ => Err(Error::Invalid(self.issues)),
         }
     }
+}
+
+fn captured_slot<'a>(mut slot: &'a mut Value, location: &[Value]) -> Option<&'a mut Value> {
+    for key in location {
+        slot = match key {
+            Value::String(key) => slot.get_mut(key),
+            Value::Number(index) => index
+                .as_u64()
+                .and_then(|index| slot.get_mut(index as usize)),
+            _ => None,
+        }?;
+    }
+    Some(slot)
 }
 
 pub type SchemaRef = openapi::RefOr<openapi::Schema>;
@@ -351,7 +407,7 @@ macro_rules! leaf {
                 let parse: fn(&Value) -> Result<Self, Fault> = $parse;
                 let parsed = parse(value).and_then(rule);
                 let parsed = reader.take(value, parsed)?;
-                reader.capture(&parsed);
+                reader.capture(&parsed, value);
                 Some(parsed)
             }
         }
@@ -361,6 +417,10 @@ macro_rules! leaf {
 // Most leaves already serialize in the form Pydantic uses in JSON mode.
 trait McpScalar {
     fn mcp_json(&self) -> Value;
+
+    fn mcp_receipt(&self, _original: &Value) -> Value {
+        self.mcp_json()
+    }
 }
 
 macro_rules! serialized_leaf {
@@ -372,9 +432,45 @@ macro_rules! serialized_leaf {
 }
 
 serialized_leaf!(
-    String, bool, i32, i64, f64, Decimal, Quantity, Uuid, NaiveDate,
+    String, bool, i32, i64, f64, Quantity, Uuid, NaiveDate,
     Map<String, Value>, Value,
 );
+
+impl McpScalar for Decimal {
+    fn mcp_json(&self) -> Value {
+        json!(self)
+    }
+
+    fn mcp_receipt(&self, original: &Value) -> Value {
+        scientific_decimal_text(original).map_or_else(|| json!(self), Value::String)
+    }
+}
+
+fn scientific_decimal_text(original: &Value) -> Option<String> {
+    let number = original.as_number().map(ToString::to_string);
+    let text = original.as_str().or(number.as_deref())?.trim();
+    let sign = if text.starts_with('-') { "-" } else { "" };
+    let unsigned = text.trim_start_matches(['+', '-']);
+    let (mantissa, exponent) = if let Some((mantissa, exponent)) = unsigned.split_once(['e', 'E']) {
+        (mantissa, exponent.parse::<i32>().ok()?)
+    } else {
+        (unsigned, 0)
+    };
+    let places = mantissa.split_once('.').map_or(0, |(_, fraction)| {
+        fraction.bytes().filter(u8::is_ascii_digit).count()
+    });
+    let exponent = exponent.checked_sub(i32::try_from(places).ok()?)?;
+    let digits: String = mantissa.chars().filter(char::is_ascii_digit).collect();
+    let digits = digits.trim_start_matches('0');
+    let digits = if digits.is_empty() { "0" } else { digits };
+    let adjusted = exponent.checked_add(i32::try_from(digits.len() - 1).ok()?)?;
+    if exponent <= 0 && adjusted >= -6 {
+        return None;
+    }
+    let (first, rest) = digits.split_at(1);
+    let point = if rest.is_empty() { "" } else { "." };
+    Some(format!("{sign}{first}{point}{rest}E{adjusted:+}"))
+}
 
 impl McpScalar for StrictInt {
     fn mcp_json(&self) -> Value {

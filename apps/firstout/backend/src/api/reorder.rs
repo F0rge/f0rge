@@ -63,31 +63,19 @@ impl FromInput for FactoryAmountMap {
         reader: &mut Reader,
         rule: &dyn Fn(Self) -> Result<Self, Fault>,
     ) -> Option<Self> {
-        let Some(object) = value.as_object() else {
-            reader.refuse(
-                value,
-                Fault::new("dict_type", "Input should be a valid dictionary"),
-            );
-            return None;
-        };
-        let mut map = HashMap::new();
-        for (key, value) in object {
-            reader.within(key.as_str(), |reader| {
-                let id = reader.within("[key]", |reader| {
-                    Uuid::read(&Value::String(key.clone()), reader, &Ok)
-                });
-                let amount = ReorderFactoryUnitAmount::read(value, reader, &Ok);
-                if let (Some(id), Some(amount)) = (id, amount) {
-                    map.insert(
-                        id,
-                        FactoryAmount {
-                            supplier_id: amount.supplier_id,
-                            amount: amount.amount,
-                        },
-                    );
-                }
-            });
-        }
+        let map: HashMap<_, _> = reader
+            .uuid_entries::<ReorderFactoryUnitAmount>(value)?
+            .into_iter()
+            .map(|(key, amount)| {
+                (
+                    key,
+                    FactoryAmount {
+                        supplier_id: amount.supplier_id,
+                        amount: amount.amount,
+                    },
+                )
+            })
+            .collect();
         rule(Self(map))
             .map_err(|fault| reader.refuse(value, fault))
             .ok()
