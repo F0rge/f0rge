@@ -3,52 +3,76 @@
   "$schema": "../../../node_modules/nx/schemas/project-schema.json",
   "projectType": "application",
   "sourceRoot": "apps/firstout/backend",
+  "tags": [
+    "platform:rust",
+    "scope:firstout"
+  ],
+  "implicitDependencies": [
+    "firstout-schema"
+  ],
   "targets": {
     "image": {},
-    "lint": {
-      "executor": "nx:run-commands",
-      "options": {
-        "cwd": "apps/firstout/backend",
-        "command": "uvx ruff@0.16.1 check ."
-      }
-    },
     "format-check": {
       "executor": "nx:run-commands",
+      "cache": false,
+      "inputs": [
+        "rust",
+        "^rust"
+      ],
+      "outputs": [],
       "options": {
-        "cwd": "apps/firstout/backend",
-        "command": "uvx ruff@0.16.1 format --check ."
+        "command": "node .github/rust/run-target.mjs format-check apps/firstout/backend"
+      }
+    },
+    "lint": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "inputs": [
+        "rust",
+        "^rust"
+      ],
+      "outputs": [],
+      "options": {
+        "command": "node .github/rust/run-target.mjs lint apps/firstout/backend"
       }
     },
     "test": {
       "executor": "nx:run-commands",
+      "cache": false,
+      "inputs": [
+        "rust",
+        "^rust"
+      ],
+      "outputs": [],
       "options": {
-        "cwd": "apps/firstout/backend",
-        "command": "uv run pytest -ra -n 4 --dist loadfile"
+        "command": "node .github/rust/run-target.mjs test apps/firstout/backend"
       }
     },
-    "lock": {
-      "executor": "@nxlv/python:lock",
+    "build": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "inputs": [
+        "rust",
+        "^rust"
+      ],
+      "outputs": [],
       "options": {
-        "update": false
+        "command": "node .github/rust/run-target.mjs build apps/firstout/backend"
       }
-    },
-    "sync": {
-      "executor": "@nxlv/python:sync",
-      "options": {}
     },
     "openapi": {
       "executor": "nx:run-commands",
-      "options": {
-        "cwd": "apps/firstout/backend",
-        "command": "uv run --locked python scripts/export_openapi.py"
-      },
+      "cache": false,
       "outputs": [
         "{projectRoot}/openapi.json",
         "{workspaceRoot}/apps/firstout/frontend/openapi.json"
-      ]
+      ],
+      "options": {
+        "cwd": "apps/firstout/backend",
+        "command": "cargo run --locked --target-dir ../../../target/nx/firstout-backend --bin export-contract -- openapi.json && cp openapi.json ../frontend/openapi.json"
+      }
     }
   },
-  "tags": ["platform:py", "scope:firstout"],
   "metadata": {
     "deploy": {
       "host": "railway",
@@ -56,16 +80,19 @@
         {
           "name": "firstout-api",
           "healthcheckPath": "/api/v1/ready",
-          "preDeployCommand": "uv run --no-sync python -m app.commands.release_migrate",
-          "startCommand": "uv run --no-sync uvicorn app.main:app --host 0.0.0.0 --port 8000"
+          "preDeployCommand": "/app/release",
+          "stopFirst": true
         }
       ],
       "check": {
         "port": 8000,
         "path": "/api/v1/health",
-        "migrate": "uv run --no-sync alembic upgrade head",
+        "migrate": "/app/release --schema-only",
+        "migrateOutput": "\"status\":\"ok\"",
         "postgres": "postgres:18",
-        "env": { "DATABASE_URL": "postgresql+asyncpg://f0rge:f0rge@postgres:5432/f0rge" }
+        "env": {
+          "DATABASE_URL": "postgresql://f0rge:f0rge@postgres:5432/f0rge"
+        }
       }
     }
   }
