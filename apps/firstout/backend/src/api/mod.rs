@@ -55,6 +55,8 @@ pub mod journal_import;
 pub mod journals;
 pub mod laybys;
 pub mod locations;
+pub mod mcp;
+pub mod mcp_tokens;
 pub mod payments;
 pub mod picks;
 pub mod price_lists;
@@ -117,6 +119,7 @@ pub fn configure(cfg: &mut ServiceConfig<'_>) {
         .configure(journals::configure)
         .configure(laybys::configure)
         .configure(locations::configure)
+        .configure(mcp_tokens::configure)
         .configure(ops_commerce::configure)
         .configure(payments::configure)
         .configure(picks::configure)

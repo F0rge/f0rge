@@ -30,6 +30,20 @@ pub fn create(
         InitError = (),
     >,
 > {
+    staff_app(state).configure(api::mcp::configure)
+}
+
+fn staff_app(
+    state: AppState,
+) -> App<
+    impl ServiceFactory<
+        ServiceRequest,
+        Config = (),
+        Response = ServiceResponse<impl MessageBody>,
+        Error = ActixError,
+        InitError = (),
+    >,
+> {
     let config = web::Data::new(state.config().clone());
     let (app, document) = App::new()
         .into_utoipa_app()
@@ -172,7 +186,21 @@ pub struct InProcess {
 
 impl InProcess {
     pub async fn new(state: AppState) -> Self {
-        let service = Rc::new(actix_web::test::init_service(create(state)).await);
+        Self::from_service(actix_web::test::init_service(create(state)).await)
+    }
+
+    /// Main API routes without the MCP transport that calls them.
+    pub(crate) async fn staff_routes(state: AppState) -> Self {
+        Self::from_service(actix_web::test::init_service(staff_app(state)).await)
+    }
+
+    fn from_service<S, B>(service: S) -> Self
+    where
+        S: Service<actix_http::Request, Response = ServiceResponse<B>, Error = ActixError>
+            + 'static,
+        B: MessageBody + 'static,
+    {
+        let service = Rc::new(service);
         Self {
             call: Rc::new(move |req| {
                 let service = Rc::clone(&service);

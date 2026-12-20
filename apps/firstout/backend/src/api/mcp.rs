@@ -1,0 +1,895 @@
+//! Streamable HTTP adapter for the official Rust MCP SDK.
+
+use std::{
+    io,
+    rc::Rc,
+    sync::{Arc, OnceLock},
+    time::Duration,
+};
+
+use actix_web::{
+    HttpRequest, HttpResponse, body,
+    http::{Method, StatusCode, header},
+    rt::time::{sleep, timeout},
+    web,
+};
+use futures_util::{
+    future::{Either, select},
+    pin_mut, stream,
+};
+use http_body_util::{BodyExt, Full};
+use rmcp::{
+    ErrorData as McpError, RoleServer, ServerHandler,
+    model::*,
+    service::RequestContext,
+    transport::streamable_http_server::{
+        session::never::NeverSessionManager,
+        tower::{StreamableHttpServerConfig, StreamableHttpService},
+    },
+};
+use serde_json::{Map, Value, json};
+use tokio::sync::{mpsc, oneshot};
+use uuid::Uuid;
+
+use super::{
+    input::{FromInput, Reader, ge, le, max_length, min_length},
+    session::bearer_token,
+};
+use crate::{
+    app::{self, InProcess},
+    application::{
+        mcp::{Access, Invocation, ToolAnswer},
+        mcp_tokens,
+    },
+    domain::{
+        error::{Error, Result},
+        mcp_catalogue::Catalogue,
+        mcp_route::{Route, RouteOutcome},
+    },
+    input,
+    state::AppState,
+};
+
+const ACTIONS_URI: &str = "firstout://actions";
+const MAX_REQUEST: usize = 64 * 1024;
+const INSTRUCTIONS: &str = concat!(
+    "Firstout is a furniture retailer's back office: catalogue, stock, warehouse, sales, till ",
+    "and books. Work in three steps. 1) find_actions with a task or a sidebar tab returns up ",
+    "to three actions you may use, each with its input schema; with no arguments it lists ",
+    "your domains. 2) run_read runs a read action. 3) run_write runs a write action ",
+    "immediately, as the token owner and under their Firstout permissions, so confirm ",
+    "intent with the user first. Give every intended change a fresh UUID request_id. ",
+    "Sending a recorded request_id again never repeats the change: it returns that ",
+    "change's receipt, completed, failed or unknown. After a failed or unknown outcome, ",
+    "check with run_read action operations_lookup and that request_id, then the record ",
+    "itself, and use a new request_id for any further attempt. ",
+    "The resource firstout://actions lists every action you may use now, grouped by tab. ",
+    "Domains: Home, Till, Catalogue, Stock, Warehouse, Sales, Books, Admin. Access, ",
+    "identity, file uploads and document downloads stay in the Firstout app."
+);
+
+struct Registry {
+    actions: Catalogue,
+    tools: Vec<Tool>,
+}
+
+fn registry() -> Result<&'static Registry> {
+    static REGISTRY: OnceLock<Result<Registry, String>> = OnceLock::new();
+    REGISTRY
+        .get_or_init(|| {
+            let document =
+                serde_json::to_value(app::openapi()).map_err(|error| error.to_string())?;
+            let actions = Catalogue::from_openapi(&document).map_err(|error| error.to_string())?;
+            let tools = serde_json::from_str(include_str!("mcp_tools.json"))
+                .map_err(|error| error.to_string())?;
+            Ok(Registry { actions, tools })
+        })
+        .as_ref()
+        .map_err(|reason| Error::internal(reason.clone()))
+}
+
+/// Fail startup on a new API operation without a derivable catalogue entry or an exclusion.
+pub fn verify_registration() -> Result<()> {
+    registry().map(|_| ())
+}
+
+type RouteService = Rc<tokio::sync::OnceCell<InProcess>>;
+
+pub fn configure(cfg: &mut web::ServiceConfig) {
+    cfg.app_data(web::ThinData(RouteService::default()));
+    cfg.service(web::resource("/mcp").to(endpoint));
+}
+
+async fn endpoint(
+    req: HttpRequest,
+    payload: web::Payload,
+    state: web::Data<AppState>,
+    web::ThinData(routes): web::ThinData<RouteService>,
+) -> HttpResponse {
+    if req
+        .headers()
+        .get(header::CONTENT_LENGTH)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.parse::<u64>().ok())
+        .is_some_and(|length| length > MAX_REQUEST as u64)
+    {
+        return HttpResponse::PayloadTooLarge().body("Request body too large");
+    }
+    let payload = match payload.to_bytes_limited(MAX_REQUEST).await {
+        Ok(Ok(bytes)) => bytes,
+        Err(_) => return HttpResponse::PayloadTooLarge().body("Request body too large"),
+        Ok(Err(_)) => return HttpResponse::BadRequest().finish(),
+    };
+    let access = match authenticate(&req, &state).await {
+        Ok(Some(access)) => Arc::new(access),
+        Ok(None) => return HttpResponse::Unauthorized()
+            .insert_header((header::WWW_AUTHENTICATE, r#"Bearer error="invalid_token", error_description="Authentication required""#))
+            .json(json!({"error":"invalid_token","error_description":"Authentication required"})),
+        Err(_) => return HttpResponse::ServiceUnavailable()
+            .insert_header((header::CACHE_CONTROL, "no-store"))
+            .json(json!({"error":"temporarily_unavailable","error_description":"MCP authentication is unavailable"})),
+    };
+    if let Some(response) = transport_refusal(&req, &state) {
+        return response;
+    }
+    let modern = req
+        .headers()
+        .get("Mcp-Protocol-Version")
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|version| {
+            !matches!(
+                version,
+                "2024-11-05" | "2025-03-26" | "2025-06-18" | "2025-11-25"
+            )
+        });
+    if req.method() != Method::POST {
+        return other_method(&req, modern);
+    }
+    if !accepts(&req, "application/json", "application/*") {
+        return if modern {
+            HttpResponse::NotAcceptable().finish()
+        } else {
+            rpc_error(
+                StatusCode::NOT_ACCEPTABLE,
+                "Not Acceptable: Client must accept application/json",
+            )
+        };
+    }
+
+    let registry = match registry() {
+        Ok(registry) => registry,
+        Err(error) => {
+            tracing::error!(reason = %error, "invalid MCP catalogue");
+            return HttpResponse::InternalServerError().finish();
+        }
+    };
+    let (dispatch, mut requests) = mpsc::channel::<Dispatch>(1);
+    let server = Firstout {
+        state: state.get_ref().clone(),
+        registry,
+        access,
+        dispatch,
+        modern,
+    };
+    // Host, origin and the Python JSON-only Accept negotiation were checked above. The
+    // SDK handles both JSON-RPC dialects and emits the Streamable HTTP response.
+    let config = StreamableHttpServerConfig::default()
+        .with_legacy_session_mode(false)
+        .with_json_response(true)
+        .with_max_request_body_bytes(MAX_REQUEST)
+        .disable_allowed_hosts()
+        .disable_allowed_origins();
+    let service = StreamableHttpService::new(
+        move || Ok(server.clone()),
+        Arc::new(NeverSessionManager::default()),
+        config,
+    );
+    let mut request = http::Request::builder()
+        .method(http::Method::POST)
+        .uri("/mcp")
+        .header(http::header::ACCEPT, "application/json, text/event-stream")
+        .header(http::header::CONTENT_TYPE, "application/json");
+    for (name, value) in req.headers() {
+        if name.as_str().starts_with("mcp-") || matches!(name.as_str(), "host" | "last-event-id") {
+            request = request.header(name.as_str(), value.as_bytes());
+        }
+    }
+    let Ok(request) = request.body(Full::new(payload)) else {
+        return HttpResponse::BadRequest().finish();
+    };
+    let response = service.handle(request);
+    let run_route = async {
+        if let Some(request) = requests.recv().await {
+            let outcome =
+                dispatch_route(state.get_ref().clone(), &routes, &request.invocation).await;
+            let _ = request.response.send(outcome);
+        }
+    };
+    // The SDK server is Send, while an Actix Service is local to this worker. Keep the
+    // relay on the request future so aborting one request cannot leave an actor installed.
+    pin_mut!(response, run_route);
+    let response = match select(response, run_route).await {
+        Either::Left((response, _)) => response,
+        Either::Right(((), response)) => response.await,
+    };
+    let (parts, response) = response.into_parts();
+    let status =
+        StatusCode::from_u16(parts.status.as_u16()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+    let mut answer = HttpResponse::build(status);
+    for (name, value) in &parts.headers {
+        if let (Ok(name), Ok(value)) = (
+            header::HeaderName::try_from(name.as_str()),
+            header::HeaderValue::from_bytes(value.as_bytes()),
+        ) {
+            answer.append_header((name, value));
+        }
+    }
+    if status == StatusCode::ACCEPTED && !parts.headers.contains_key(http::header::CONTENT_TYPE) {
+        answer.content_type("application/json");
+    }
+    answer.streaming(response.into_data_stream())
+}
+
+fn transport_refusal(req: &HttpRequest, state: &AppState) -> Option<HttpResponse> {
+    let Ok(endpoint) = reqwest::Url::parse(&state.config().mcp_public_url) else {
+        return Some(HttpResponse::ServiceUnavailable().finish());
+    };
+    let origin = endpoint.origin().ascii_serialization();
+    let Some((_, expected_host)) = origin.split_once("://") else {
+        return Some(HttpResponse::ServiceUnavailable().finish());
+    };
+    let host = req
+        .headers()
+        .get(header::HOST)
+        .and_then(|value| value.to_str().ok());
+    if req.method() == Method::POST
+        && !req
+            .headers()
+            .get(header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .is_some_and(|value| value.to_ascii_lowercase().starts_with("application/json"))
+    {
+        return Some(HttpResponse::BadRequest().body("Invalid Content-Type header"));
+    }
+    if host != Some(expected_host) || req.headers().get_all(header::HOST).count() != 1 {
+        return Some(
+            HttpResponse::build(StatusCode::MISDIRECTED_REQUEST).body("Invalid Host header"),
+        );
+    }
+    if let Some(candidate) = req.headers().get(header::ORIGIN) {
+        let allowed = candidate.to_str().is_ok_and(|candidate| {
+            candidate.is_empty()
+                || candidate == origin
+                || state.config().cors_origins.iter().any(|allowed| {
+                    candidate == allowed
+                        || allowed.strip_suffix(":*").is_some_and(|prefix| {
+                            candidate
+                                .strip_prefix(prefix)
+                                .is_some_and(|rest| rest.starts_with(':'))
+                        })
+                })
+        });
+        if !allowed || req.headers().get_all(header::ORIGIN).count() != 1 {
+            return Some(HttpResponse::Forbidden().body("Invalid Origin header"));
+        }
+    }
+    None
+}
+
+fn accepts(req: &HttpRequest, kind: &str, wildcard: &str) -> bool {
+    req.headers()
+        .get(header::ACCEPT)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| {
+            value.split(',').any(|entry| {
+                let media = entry.split(';').next().unwrap_or_default().trim();
+                media.eq_ignore_ascii_case(kind)
+                    || media.eq_ignore_ascii_case(wildcard)
+                    || media == "*/*"
+            })
+        })
+}
+
+fn rpc_error(status: StatusCode, message: &str) -> HttpResponse {
+    HttpResponse::build(status).json(json!({
+        "jsonrpc":"2.0","id":null,"error":{"code":-32600,"message":message},
+    }))
+}
+
+fn other_method(req: &HttpRequest, modern: bool) -> HttpResponse {
+    if modern {
+        return HttpResponse::MethodNotAllowed()
+            .insert_header((header::ALLOW, "POST"))
+            .finish();
+    }
+    match *req.method() {
+        Method::GET if accepts(req, "text/event-stream", "text/*") => {
+            // Legacy stateless clients can hold a standalone stream, but Firstout has no
+            // server-initiated events to publish. The subscription ends with this response.
+            let keep_alive = stream::unfold((), |()| async {
+                sleep(Duration::from_secs(15)).await;
+                Some((Ok::<_, io::Error>(web::Bytes::from_static(b": ping\r\n\r\n")), ()))
+            });
+            HttpResponse::Ok()
+                .content_type("text/event-stream; charset=utf-8")
+                .insert_header((header::CACHE_CONTROL, "no-cache, no-transform"))
+                .insert_header((header::CONNECTION, "keep-alive"))
+                .insert_header(("x-accel-buffering", "no"))
+                .streaming(keep_alive)
+        }
+        Method::GET => rpc_error(StatusCode::NOT_ACCEPTABLE, "Not Acceptable: Client must accept text/event-stream"),
+        Method::DELETE => rpc_error(StatusCode::METHOD_NOT_ALLOWED, "Method Not Allowed: Session termination not supported"),
+        _ => HttpResponse::MethodNotAllowed().insert_header((header::ALLOW,"GET, POST, DELETE"))
+            .json(json!({"jsonrpc":"2.0","id":null,"error":{"code":-32600,"message":"Method Not Allowed"}})),
+    }
+}
+
+async fn authenticate(req: &HttpRequest, state: &AppState) -> Result<Option<Access>> {
+    let Some(secret) = bearer_token(req) else {
+        return Ok(None);
+    };
+    let Some(credential) = mcp_tokens::parse_credential(state.config(), &secret)? else {
+        return Ok(None);
+    };
+    let team = credential.team_id;
+    let first = transact(state.clone(), team, move |tx| {
+        let identity = mcp_tokens::clerk_identity(tx, &credential)?;
+        Ok((credential, identity))
+    })
+    .await?;
+    let (credential, Some(identity)) = first else {
+        return Ok(None);
+    };
+    if state.config().clerk_secret_key.is_empty() {
+        return Err(Error::unavailable("MCP authentication is unavailable"));
+    }
+    let provider = state.ports().identity.clone();
+    let (subject, organisation) = identity.clone();
+    let provider_check = web::block(move || provider.staff_access_active(&subject, &organisation));
+    let active = timeout(Duration::from_secs(5), provider_check)
+        .await
+        .map_err(Error::internal)?
+        .map_err(Error::internal)??;
+    if !active {
+        return Ok(None);
+    }
+    transact(state.clone(), team, move |tx| {
+        let active = mcp_tokens::authenticate(tx, &credential, &identity)?.is_some();
+        Ok(active.then_some(Access {
+            credential,
+            identity,
+        }))
+    })
+    .await
+}
+
+async fn transact<T: Send + 'static>(
+    state: AppState,
+    team: Uuid,
+    work: impl FnOnce(&mut crate::application::Tx<'_>) -> Result<T> + Send + 'static,
+) -> Result<T> {
+    web::block(move || state.tx(Some(team), work))
+        .await
+        .map_err(Error::internal)?
+}
+
+struct Dispatch {
+    invocation: Arc<Invocation>,
+    response: oneshot::Sender<RouteOutcome>,
+}
+
+async fn dispatch_route(state: AppState, routes: &RouteService, call: &Invocation) -> RouteOutcome {
+    let Ok(route) = call.route() else {
+        return RouteOutcome::unsafe_path("route");
+    };
+    run_route(
+        route,
+        &call.parsed,
+        call.body.as_ref(),
+        Duration::from_secs(30),
+        |req| async {
+            let app = routes.get_or_init(|| InProcess::staff_routes(state)).await;
+            let response = app.call_as(call.actor.clone(), req).await.ok()?;
+            let status = response.status().as_u16();
+            let body = body::to_bytes(response.into_body()).await.ok()?;
+            Some((status, body))
+        },
+    )
+    .await
+}
+
+async fn run_route<F>(
+    route: &Route,
+    parsed: &Value,
+    body: Option<&Value>,
+    limit: Duration,
+    send: impl FnOnce(actix_http::Request) -> F,
+) -> RouteOutcome
+where
+    F: Future<Output = Option<(u16, web::Bytes)>>,
+{
+    let uri = match route_uri(route, parsed) {
+        Ok(uri) => uri,
+        Err(field) => return RouteOutcome::unsafe_path(&field),
+    };
+    let request = async {
+        let method = route.method.parse::<Method>().ok()?;
+        let mut req = actix_web::test::TestRequest::default()
+            .method(method)
+            .uri(&uri);
+        if let Some(body) = body
+            && !body.is_null()
+        {
+            req = req.set_json(body);
+        }
+        let (status, body) = send(req.to_request()).await?;
+        Some(route.interpret(status, &body))
+    };
+    match timeout(limit, request).await {
+        Ok(Some(outcome)) => outcome,
+        _ => route.no_answer(),
+    }
+}
+
+fn route_uri(route: &Route, parsed: &Value) -> Result<String, String> {
+    let path = route.path_with(parsed)?;
+    let mut url = reqwest::Url::parse("http://firstout.mcp").map_err(|_| "path".to_owned())?;
+    url.set_path(&path);
+    for (field, alias) in &route.query_fields {
+        let item = &parsed[field];
+        if item.is_null() {
+            continue;
+        }
+        let mut query = url.query_pairs_mut();
+        let values = item
+            .as_array()
+            .map_or_else(|| std::slice::from_ref(item), Vec::as_slice);
+        for value in values {
+            let encoded = value.to_string();
+            query.append_pair(alias, value.as_str().unwrap_or(&encoded));
+        }
+    }
+    Ok(url.path().to_owned()
+        + &url
+            .query()
+            .map(|query| format!("?{query}"))
+            .unwrap_or_default())
+}
+
+#[derive(Clone)]
+struct Firstout {
+    state: AppState,
+    registry: &'static Registry,
+    access: Arc<Access>,
+    dispatch: mpsc::Sender<Dispatch>,
+    modern: bool,
+}
+
+impl ServerHandler for Firstout {
+    fn get_info(&self) -> ServerConfig {
+        ServerConfig::new(capabilities(false))
+            .with_protocol_version(ProtocolVersion::V_2025_11_25)
+            .with_server_info(Implementation::new("Firstout", ""))
+            .with_instructions(INSTRUCTIONS)
+    }
+
+    async fn discover(&self, _: RequestContext<RoleServer>) -> Result<DiscoverResult, McpError> {
+        let mut result =
+            DiscoverResult::new(vec![ProtocolVersion::V_2026_07_28], capabilities(true))
+                .with_server_info(Implementation::new("Firstout", ""));
+        result.instructions = Some(INSTRUCTIONS.into());
+        Ok(result)
+    }
+
+    fn get_tool(&self, name: &str) -> Option<Tool> {
+        self.registry
+            .tools
+            .iter()
+            .find(|tool| tool.name == name)
+            .cloned()
+    }
+
+    async fn list_tools(
+        &self,
+        _: Option<PaginatedRequestParams>,
+        _: RequestContext<RoleServer>,
+    ) -> Result<ListToolsResult, McpError> {
+        let mut result = ListToolsResult::with_all_items(self.registry.tools.clone());
+        if self.modern {
+            result = result.with_cache_scope(CacheScope::Private).with_ttl_ms(0);
+            let mut meta = MetaObject::default();
+            meta.insert(
+                "io.modelcontextprotocol/serverInfo".to_owned(),
+                json!({"name":"Firstout","version":""}),
+            );
+            result.meta = Some(meta);
+        }
+        Ok(result)
+    }
+
+    async fn list_resources(
+        &self,
+        _: Option<PaginatedRequestParams>,
+        _: RequestContext<RoleServer>,
+    ) -> Result<ListResourcesResult, McpError> {
+        let resource = Resource::new(ACTIONS_URI, "actions")
+            .with_title("Firstout actions")
+            .with_description(
+                "Every action your current permissions allow, grouped by sidebar tab.",
+            )
+            .with_mime_type("text/plain");
+        let mut result = ListResourcesResult::with_all_items(vec![resource]);
+        if self.modern {
+            result = result.with_cache_scope(CacheScope::Private).with_ttl_ms(0);
+        }
+        Ok(result)
+    }
+
+    async fn read_resource(
+        &self,
+        req: ReadResourceRequestParams,
+        _: RequestContext<RoleServer>,
+    ) -> Result<ReadResourceResponse, McpError> {
+        if req.uri != ACTIONS_URI {
+            return Err(McpError::invalid_params("Unknown resource", None));
+        }
+        let (access, registry) = (self.access.clone(), self.registry);
+        let text = transact(self.state.clone(), access.credential.team_id, move |tx| {
+            access.index(tx, &registry.actions)
+        })
+        .await
+        .map_err(|error| McpError::internal_error(safe_detail(error), None))?;
+        let content = ResourceContents::text(text, ACTIONS_URI);
+        Ok(ReadResourceResult::new(vec![content]).into())
+    }
+
+    async fn call_tool(
+        &self,
+        request: CallToolRequestParams,
+        _: RequestContext<RoleServer>,
+    ) -> Result<CallToolResponse, McpError> {
+        let name = request.name.as_ref();
+        let arguments = Value::Object(request.arguments.unwrap_or_default());
+        let answer = match self.tool(name, arguments).await {
+            Ok(ToolAnswer::Completed(value)) => {
+                let mut answer = CallToolResult::structured(value);
+                if let Some(value) = &answer.structured_content
+                    && let Ok(text) = serde_json::to_string_pretty(value)
+                {
+                    answer.content = vec![ContentBlock::text(text)];
+                }
+                answer
+            }
+            Ok(ToolAnswer::Rejected(message)) if message.starts_with("Unknown tool: ") => {
+                CallToolResult::error(vec![ContentBlock::text(message)])
+            }
+            Ok(ToolAnswer::Rejected(message)) | Err(message) => {
+                CallToolResult::error(vec![ContentBlock::text(format!(
+                    "Error executing tool {name}: {message}"
+                ))])
+            }
+            Ok(ToolAnswer::Invoke(_)) => CallToolResult::error(vec![ContentBlock::text(
+                "Firstout could not complete this action. Try again later.",
+            )]),
+        };
+        Ok(answer.into())
+    }
+
+    async fn on_custom_request(
+        &self,
+        request: CustomRequest,
+        _: RequestContext<RoleServer>,
+    ) -> Result<CustomResult, McpError> {
+        Err(McpError::new(
+            ErrorCode::METHOD_NOT_FOUND,
+            "Method not found",
+            Some(json!(request.method)),
+        ))
+    }
+}
+
+fn capabilities(modern: bool) -> ServerCapabilities {
+    let mut cap = ServerCapabilities::builder()
+        .enable_prompts()
+        .enable_resources()
+        .enable_tools()
+        .build();
+    if let Some(prompts) = &mut cap.prompts {
+        prompts.list_changed = Some(modern);
+    }
+    if let Some(resources) = &mut cap.resources {
+        resources.list_changed = Some(modern);
+        resources.subscribe = Some(modern);
+    }
+    if let Some(tools) = &mut cap.tools {
+        tools.list_changed = Some(modern);
+    }
+    cap
+}
+
+input! {
+    struct SearchRequest {
+        query: String, [min_length(1), max_length(120)];
+        limit: i64 = 10, [ge(1), le(25)];
+        include_unit_cost: bool = false;
+    }
+}
+
+input! {
+    struct FindRequest {
+        query: String = String::new(), [max_length(160)];
+        tab: String = String::new(), [max_length(80)];
+        offset: i64 = 0, [ge(0), le(10000)];
+    }
+}
+
+input! {
+    struct ReadRequest {
+        action: String, [max_length(80)];
+        arguments: Map<String, Value>;
+    }
+}
+
+input! {
+    struct WriteRequest {
+        action: String, [max_length(80)];
+        arguments: Map<String, Value>;
+        request_id: Uuid;
+    }
+}
+
+fn decode<T: FromInput<Inner = T>>(name: &str, arguments: &Value) -> Result<T, String> {
+    let mut reader = Reader::default();
+    let parsed = T::read(arguments, &mut reader, &Ok);
+    reader.finish(parsed).map_err(|error| {
+        let Error::Invalid(issues) = error else {
+            return safe_detail(error);
+        };
+        let plural = if issues.len() == 1 { "" } else { "s" };
+        let mut detail = format!("{} validation error{plural} for {name}Arguments", issues.len());
+        for issue in issues {
+            use std::fmt::Write;
+
+            let location = issue.loc.iter()
+                .map(|part| part.as_str().map_or_else(|| part.to_string(), str::to_owned))
+                .collect::<Vec<_>>().join(".");
+            let (input_type, input) = tool_input(&issue.input);
+            let _ = write!(detail, "\n{location}\n  {} [type={}, input_value={input}, input_type={input_type}]\n    For further information visit https://errors.pydantic.dev/2.13/v/{}",
+                issue.msg, issue.kind, issue.kind);
+        }
+        detail
+    })
+}
+
+fn tool_input(value: &Value) -> (&'static str, String) {
+    let (kind, text) = match value {
+        Value::String(text) => ("str", format!("'{}'", text.escape_debug())),
+        Value::Null => ("NoneType", "None".to_owned()),
+        Value::Bool(value) => ("bool", if *value { "True" } else { "False" }.to_owned()),
+        Value::Number(number) => (
+            if number.is_f64() { "float" } else { "int" },
+            number.to_string(),
+        ),
+        Value::Object(_) => ("dict", value.to_string()),
+        Value::Array(_) => ("list", value.to_string()),
+    };
+    if text.chars().count() > 50 {
+        let start = text.chars().take(25).collect::<String>();
+        let end = text
+            .chars()
+            .skip(text.chars().count() - 22)
+            .collect::<String>();
+        (kind, format!("{start}...{end}"))
+    } else {
+        (kind, text)
+    }
+}
+
+fn safe_detail(error: Error) -> String {
+    match error {
+        Error::Refused(error) => error
+            .detail
+            .as_str()
+            .map_or_else(|| error.detail.to_string(), str::to_owned),
+        Error::Invalid(issues) => format!(
+            "Invalid arguments: {}",
+            issues
+                .iter()
+                .take(5)
+                .map(|issue| {
+                    let loc = issue
+                        .loc
+                        .iter()
+                        .map(|value| {
+                            value
+                                .as_str()
+                                .map_or_else(|| value.to_string(), str::to_owned)
+                        })
+                        .collect::<Vec<_>>()
+                        .join(".");
+                    format!("{loc} ({})", issue.kind)
+                })
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+        Error::Internal(_) => "Firstout could not complete this action. Try again later.".into(),
+    }
+}
+
+impl Firstout {
+    async fn tool(&self, name: &str, arguments: Value) -> Result<ToolAnswer, String> {
+        let (access, registry) = (self.access.clone(), self.registry);
+        let team = access.credential.team_id;
+        let state = self.state.clone();
+        let answer = match name {
+            "catalogue_search" => {
+                let SearchRequest {
+                    query,
+                    limit,
+                    include_unit_cost,
+                } = decode(name, &arguments)?;
+                if query.trim().is_empty() {
+                    return Err("Enter a name, SKU code, or barcode to search".into());
+                }
+                transact(state, team, move |tx| {
+                    access.search_catalogue(tx, query.trim(), limit, include_unit_cost)
+                })
+                .await
+            }
+            "find_actions" => {
+                let FindRequest { query, tab, offset } = decode(name, &arguments)?;
+                transact(state, team, move |tx| {
+                    access
+                        .list(tx, &registry.actions, &query, &tab, offset as usize)
+                        .map(ToolAnswer::Completed)
+                })
+                .await
+            }
+            "run_read" | "run_write" => {
+                let (action, arguments, id) = if name == "run_write" {
+                    let WriteRequest {
+                        action,
+                        arguments,
+                        request_id,
+                    } = decode(name, &arguments)?;
+                    (action, arguments, Some(request_id))
+                } else {
+                    let ReadRequest { action, arguments } = decode(name, &arguments)?;
+                    (action, arguments, None)
+                };
+                transact(state, team, move |tx| {
+                    access.execute(tx, &registry.actions, &action, Value::Object(arguments), id)
+                })
+                .await
+            }
+            _ => return Ok(ToolAnswer::Rejected(format!("Unknown tool: {name}"))),
+        }
+        .map_err(safe_detail)?;
+        let ToolAnswer::Invoke(call) = answer else {
+            return Ok(answer);
+        };
+        let call = Arc::from(call);
+        let (response, outcome) = oneshot::channel();
+        self.dispatch
+            .send(Dispatch {
+                invocation: Arc::clone(&call),
+                response,
+            })
+            .await
+            .map_err(|_| "Firstout could not route this action".to_owned())?;
+        let outcome = outcome
+            .await
+            .map_err(|_| "Firstout could not route this action".to_owned())?;
+        let on_store_failure = call
+            .route()
+            .map_err(safe_detail)?
+            .no_answer()
+            .error
+            .unwrap_or_default();
+        transact(self.state.clone(), team, move |tx| call.finish(tx, outcome))
+            .await
+            .map_err(|_| on_store_failure)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[actix_web::test]
+    async fn test_a_parameter_value_cannot_change_which_route_is_called() {
+        use actix_web::{App, test};
+        use std::cell::Cell;
+
+        let calls = Rc::new(Cell::new(0));
+        let counted = calls.clone();
+        let app = test::init_service(App::new().route(
+            "/api/v1/skus/{sku_id}",
+            web::get().to(move |req: HttpRequest| {
+                let counted = counted.clone();
+                async move {
+                    counted.set(counted.get() + 1);
+                    let query = req.query_string().to_owned();
+                    HttpResponse::Ok().json(json!({"path":req.path(),"query":query}))
+                }
+            }),
+        ))
+        .await;
+        let send = |req| async {
+            let response = test::call_service(&app, req).await;
+            let status = response.status().as_u16();
+            let body = body::to_bytes(response.into_body()).await.ok()?;
+            Some((status, body))
+        };
+        let route = Route {
+            method: "GET".to_owned(),
+            path: "/api/v1/skus/{sku_id}".to_owned(),
+            path_fields: vec!["sku_id".into()],
+            query_fields: vec![("query".into(), "q".into())],
+        };
+        let limit = Duration::from_secs(1);
+        for segment in [
+            "x/secret",
+            "..",
+            "../other",
+            ".",
+            "x?y=1",
+            "x%2Fsecret",
+            "x#f",
+            "x\\secret",
+            "",
+        ] {
+            let refused = run_route(&route, &json!({"sku_id":segment}), None, limit, send).await;
+            assert_eq!(refused.status, Some(422));
+            assert_eq!(
+                refused.error.as_deref(),
+                Some("Invalid arguments: sku_id (unsafe_path_value)")
+            );
+        }
+        assert_eq!(calls.get(), 0);
+        let sku_id = Uuid::new_v4();
+        let query = "a/../b?c=d&q=e%2F#f";
+        let result = run_route(
+            &route,
+            &json!({"sku_id":sku_id,"query":query}),
+            None,
+            limit,
+            send,
+        )
+        .await
+        .result
+        .unwrap();
+        assert_eq!(calls.get(), 1);
+        assert_eq!(result["path"], format!("/api/v1/skus/{sku_id}"));
+        let addressed = reqwest::Url::parse(&format!(
+            "http://firstout.mcp/?{}",
+            result["query"].as_str().unwrap()
+        ))
+        .unwrap();
+        assert_eq!(
+            addressed.query_pairs().collect::<Vec<_>>(),
+            [("q".into(), query.into())]
+        );
+    }
+
+    #[actix_web::test]
+    async fn an_unanswered_route_has_a_bounded_unknown_outcome() {
+        let route = Route {
+            method: "POST".to_owned(),
+            path: "/api/v1/suppliers".to_owned(),
+            path_fields: Vec::new(),
+            query_fields: Vec::new(),
+        };
+        let limit = Duration::from_millis(5);
+        let crashed = run_route(&route, &json!({}), None, limit, |_| async { None }).await;
+        let slow = run_route(&route, &json!({}), None, limit, |_| async {
+            std::future::pending::<Option<(u16, web::Bytes)>>().await
+        })
+        .await;
+        for outcome in [crashed, slow] {
+            assert_eq!(outcome.audit, "failed");
+            assert_eq!(outcome.status, None);
+            assert_eq!(outcome.error, route.no_answer().error);
+        }
+    }
+}
