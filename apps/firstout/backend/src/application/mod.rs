@@ -22,6 +22,7 @@ pub mod customer_credit;
 pub mod customers;
 pub mod document_intake;
 pub mod draft_reprice;
+pub mod home;
 pub mod inventory;
 pub mod journal_import;
 pub mod journals;
