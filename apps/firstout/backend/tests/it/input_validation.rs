@@ -11,7 +11,7 @@ use crate::support::{
         customers::create_customer,
         document_intake::{confirm_proforma, model_answers, read_proforma, review},
         invoices::create_invoice,
-        ledger::{id_of, list},
+        ledger::{account_ids, id_of, list},
         parties::create_party,
         purchase_orders::{loose_line, order_path, raise_order},
         purchasing::create_supplier,
@@ -252,6 +252,20 @@ async fn typed_text_loses_every_blank_that_python_strips() {
     let reopen = format!("/api/v1/vat201/periods/{NOBODY}/reopen");
     let refused = owner.post(&reopen, json!({"reason": "\u{1c}\u{1f}"})).await;
     assert_eq!(refused.expect(400)["detail"], "reason is required");
+
+    let accounts = account_ids(&owner).await;
+    let rule = async |pattern: &str| {
+        let body = json!({"pattern": pattern, "bank_account_id": accounts["1100"], "target_account_id": accounts["5000"]});
+        owner.post("/api/v1/bank-rules", body).await
+    };
+    assert_eq!(
+        rule("\u{1c}\u{1f}").await.expect(400)["detail"],
+        "Pattern is required"
+    );
+    assert_eq!(
+        rule("\u{1f}Rent\u{1c}").await.expect(201)["pattern"],
+        "Rent"
+    );
 
     let chair = sku("\u{1e}BLANKS");
     let chair = chair
