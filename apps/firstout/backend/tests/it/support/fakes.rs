@@ -183,6 +183,14 @@ impl IdentityProvider for FakeClerk {
             .is_some_and(|(user, org)| user == subject && org == organisation))
     }
 
+    fn mcp_staff_access_active<'a>(
+        &'a self,
+        subject: &'a str,
+        organisation: &'a str,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<bool>> + Send + 'a>> {
+        Box::pin(async move { self.staff_access_active(subject, organisation) })
+    }
+
     fn organisation(&self, org_id: &str) -> Result<Option<Value>> {
         self.called("organisation", &[org_id])?;
         Ok(self.records().organisations.get(org_id).cloned())

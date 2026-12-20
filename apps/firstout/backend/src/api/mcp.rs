@@ -4,7 +4,7 @@ use std::{
     io,
     rc::Rc,
     sync::{Arc, OnceLock},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use actix_web::{
@@ -52,6 +52,7 @@ use crate::{
 
 const ACTIONS_URI: &str = "firstout://actions";
 const MAX_REQUEST: usize = 64 * 1024;
+const PROVIDER_BUDGET: Duration = Duration::from_secs(5);
 const INSTRUCTIONS: &str = concat!(
     "Firstout is a furniture retailer's back office: catalogue, stock, warehouse, sales, till ",
     "and books. Work in three steps. 1) find_actions with a task or a sidebar tab returns up ",
@@ -169,12 +170,22 @@ async fn endpoint(
     };
     let access = match authenticate(&req, &state).await {
         Ok(Some(access)) => Arc::new(access),
-        Ok(None) => return HttpResponse::Unauthorized()
-            .insert_header((header::WWW_AUTHENTICATE, r#"Bearer error="invalid_token", error_description="Authentication required""#))
-            .json(json!({"error":"invalid_token","error_description":"Authentication required"})),
-        Err(_) => return HttpResponse::ServiceUnavailable()
-            .insert_header((header::CACHE_CONTROL, "no-store"))
-            .json(json!({"error":"temporarily_unavailable","error_description":"MCP authentication is unavailable"})),
+        Ok(None) => {
+            return HttpResponse::Unauthorized()
+                .insert_header((
+                    header::WWW_AUTHENTICATE,
+                    r#"Bearer error="invalid_token", error_description="Authentication required""#,
+                ))
+                .json(
+                    json!({"error":"invalid_token","error_description":"Authentication required"}),
+                );
+        }
+        Err(_) => {
+            tracing::warn!(stage = "mcp_authentication", category = "unavailable");
+            return HttpResponse::ServiceUnavailable()
+                .insert_header((header::CACHE_CONTROL, "no-store"))
+                .json(json!({"error":"temporarily_unavailable","error_description":"MCP authentication is unavailable"}));
+        }
     };
     if let Some(response) = transport_refusal(&req, &state) {
         return response;
@@ -390,13 +401,7 @@ async fn authenticate(req: &HttpRequest, state: &AppState) -> Result<Option<Acce
     if state.config().clerk_secret_key.is_empty() {
         return Err(Error::unavailable("MCP authentication is unavailable"));
     }
-    let provider = state.ports().identity.clone();
-    let (subject, organisation) = identity.clone();
-    let provider_check = web::block(move || provider.staff_access_active(&subject, &organisation));
-    let active = timeout(Duration::from_secs(5), provider_check)
-        .await
-        .map_err(Error::internal)?
-        .map_err(Error::internal)??;
+    let active = clerk_active(state, &identity.0, &identity.1).await?;
     if !active {
         return Ok(None);
     }
@@ -408,6 +413,26 @@ async fn authenticate(req: &HttpRequest, state: &AppState) -> Result<Option<Acce
         }))
     })
     .await
+}
+
+async fn clerk_active(state: &AppState, subject: &str, organisation: &str) -> Result<bool> {
+    let unavailable = || Error::unavailable("MCP authentication is unavailable");
+    let started = Instant::now();
+    let check = state
+        .ports()
+        .identity
+        .mcp_staff_access_active(subject, organisation);
+    let category = match timeout(PROVIDER_BUDGET, check).await {
+        Ok(Ok(active)) => return Ok(active),
+        Ok(Err(_)) => "provider_unavailable",
+        Err(_) => "provider_timeout",
+    };
+    tracing::warn!(
+        stage = "mcp_authentication",
+        category,
+        elapsed_ms = started.elapsed().as_millis() as u64
+    );
+    Err(unavailable())
 }
 
 async fn transact<T: Send + 'static>(

@@ -300,12 +300,16 @@ async fn test_clerk_removal_blocks_legacy_home_token_without_changing_local_gran
 #[derive(Default)]
 struct Boundary {
     unavailable: bool,
+    throttled: bool,
     restriction: Option<&'static str>,
     member: bool,
 }
 
 impl Boundary {
     fn respond(&self, target: &str) -> (u16, Value) {
+        if self.throttled {
+            return (429, json!({"message": "fixture-private-provider-response"}));
+        }
         if self.unavailable {
             return (503, Value::Null);
         }
@@ -359,27 +363,168 @@ async fn clerk_removals_and_restrictions_end_staff_access() {
     let handle = running.handle();
     actix_web::rt::spawn(running);
 
-    let checked = web::block(move || {
-        let mut config = Config::default();
-        mcp::settings(&mut config);
-        let clerk = ClerkApi::with_base(&config, &base);
-        let active = || clerk.staff_access_active("user_0", "org_0");
-        assert!(active().unwrap());
-        boundary.lock().unwrap().member = false;
-        assert!(!active().unwrap());
-        boundary.lock().unwrap().member = true;
-        for restriction in ["banned", "locked", "deprovisioned"] {
-            boundary.lock().unwrap().restriction = Some(restriction);
-            assert!(!active().unwrap(), "{restriction}");
+    let mut config = Config::default();
+    mcp::settings(&mut config);
+    let clerk = Arc::new(ClerkApi::with_base(&config, &base));
+    let checked = web::block({
+        let clerk = clerk.clone();
+        let boundary = boundary.clone();
+        move || {
+            let active = || clerk.staff_access_active("user_0", "org_0");
+            assert!(active().unwrap());
+            boundary.lock().unwrap().member = false;
+            assert!(!active().unwrap());
+            boundary.lock().unwrap().member = true;
+            for restriction in ["banned", "locked", "deprovisioned"] {
+                boundary.lock().unwrap().restriction = Some(restriction);
+                assert!(!active().unwrap(), "{restriction}");
+            }
+            boundary.lock().unwrap().restriction = None;
+            assert!(active().unwrap());
+            boundary.lock().unwrap().unavailable = true;
+            assert_eq!(active().unwrap_err().kind(), Some(Kind::ExternalService));
         }
-        boundary.lock().unwrap().restriction = None;
-        assert!(active().unwrap());
-        boundary.lock().unwrap().unavailable = true;
-        assert_eq!(active().unwrap_err().kind(), Some(Kind::ExternalService));
     })
     .await;
-    handle.stop(false).await;
     checked.unwrap();
+
+    boundary.lock().unwrap().unavailable = false;
+    let active = || clerk.mcp_staff_access_active("user_0", "org_0");
+    assert!(active().await.unwrap());
+    boundary.lock().unwrap().member = false;
+    assert!(!active().await.unwrap());
+    boundary.lock().unwrap().throttled = true;
+    let result = actix_web::rt::time::timeout(std::time::Duration::from_secs(1), active())
+        .await
+        .unwrap();
+    let error = result.unwrap_err();
+    assert_eq!(error.kind(), Some(Kind::ExternalService));
+    assert!(
+        !error
+            .to_string()
+            .contains("fixture-private-provider-response")
+    );
+    handle.stop(false).await;
+}
+
+#[actix_web::test]
+async fn stalled_clerk_body_is_cancelled_and_leaves_the_blocking_worker_free() {
+    use actix_web::rt::time::timeout;
+    use std::time::Duration;
+    use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt},
+        net::TcpListener,
+        sync::oneshot,
+    };
+
+    let clerk = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let base = format!("http://{}/v1", clerk.local_addr().unwrap());
+    const ADMITTED: usize = 8;
+    let (stalled, waiting) = oneshot::channel();
+    let (closed, drained) = oneshot::channel();
+    let clerk_worker = actix_web::rt::spawn(async move {
+        let mut sockets = Vec::new();
+        for _ in 0..ADMITTED {
+            let (mut socket, _) = clerk.accept().await.unwrap();
+            let mut headers = Vec::new();
+            while !headers.ends_with(b"\r\n\r\n") {
+                assert!(headers.len() < 2048);
+                headers.push(socket.read_u8().await.unwrap());
+            }
+            let headers = String::from_utf8(headers).unwrap();
+            assert!(headers.starts_with("GET /v1/users/user_"));
+            socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 100\r\n\r\n{").await.unwrap();
+            sockets.push(socket);
+        }
+        stalled.send(()).unwrap();
+        for mut socket in sockets {
+            let mut probe = [0];
+            let result = socket.read(&mut probe).await;
+            assert!(
+                matches!(result, Ok(0))
+                    || result
+                        .is_err_and(|error| error.kind() == std::io::ErrorKind::ConnectionReset)
+            );
+        }
+        closed.send(()).unwrap();
+        // No membership call or throttling retry arrived after the profile reads stalled.
+        assert!(
+            timeout(Duration::from_millis(100), clerk.accept())
+                .await
+                .is_err()
+        );
+    });
+
+    let (app, businesses) = fixture().await;
+    let staff = businesses.staff(&app, 0, 0);
+    let issued = issue(&staff, "Timeout fixture", 30).await.expect(201);
+    let secret = text(&issued["secret"]);
+    let config = app.state().config().clone();
+    let mut ports = app.state().ports().clone();
+    ports.identity = Arc::new(ClerkApi::with_base(&config, &base));
+    let state = firstout_backend::state::AppState::new(config, ports, app.state().db().clone());
+    let server = HttpServer::new(move || firstout_backend::app::create(state.clone()))
+        .workers(1)
+        .worker_max_blocking_threads(1)
+        .disable_signals()
+        .bind(("127.0.0.1", 0))
+        .unwrap();
+    let address = format!("http://{}", server.addrs()[0]);
+    let server = server.run();
+    let handle = server.handle();
+    let worker = actix_web::rt::spawn(server);
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(8))
+        .build()
+        .unwrap();
+    let request = client
+        .post(format!("{address}/mcp"))
+        .header("Host", "localhost:8003")
+        .header("Accept", "application/json")
+        .bearer_auth(secret)
+        .json(&json!({"jsonrpc":"2.0","id":9,"method":"ping"}));
+    let checks = async {
+        timeout(Duration::from_secs(3), waiting)
+            .await
+            .unwrap()
+            .unwrap();
+        let exceeded = timeout(Duration::from_secs(2), request.try_clone().unwrap().send())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(exceeded.status(), 503);
+        assert_eq!(exceeded.headers()["cache-control"], "no-store");
+        let readiness = timeout(
+            Duration::from_secs(2),
+            client.get(format!("{address}/api/v1/ready")).send(),
+        )
+        .await;
+        // The readiness probe has its own five-second fallback. A quick JSON response
+        // while Clerk is stalled shows it can still run on the sole blocking worker.
+        assert!(readiness.unwrap().is_ok());
+    };
+    let pending =
+        futures_util::future::join_all((0..ADMITTED).map(|_| request.try_clone().unwrap().send()));
+    let (replies, ()) = join(pending, checks).await;
+    for reply in replies {
+        let reply = reply.unwrap();
+        assert_eq!(reply.status(), 503);
+        assert_eq!(reply.headers()["cache-control"], "no-store");
+        assert_eq!(
+            reply.json::<Value>().await.unwrap(),
+            json!({
+                "error":"temporarily_unavailable","error_description":"MCP authentication is unavailable"
+            })
+        );
+    }
+    timeout(Duration::from_secs(2), drained)
+        .await
+        .unwrap()
+        .unwrap();
+    handle.stop(false).await;
+    worker.await.unwrap().unwrap();
+    clerk_worker.await.unwrap();
 }
 
 #[actix_web::test]

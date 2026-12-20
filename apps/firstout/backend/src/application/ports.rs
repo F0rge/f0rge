@@ -1,9 +1,9 @@
 //! What use cases need from outside the process, as traits. Adapters live in
 //! `infrastructure`; tests use the fakes in `tests/it/support/fakes.rs`.
 //!
-//! The methods are synchronous: every use case runs on a blocking thread (`web::block`).
+//! Use cases run on a blocking thread (`web::block`). The MCP provider check is async.
 
-use std::{sync::Arc, time::Duration};
+use std::{future::Future, pin::Pin, sync::Arc, time::Duration};
 
 use chrono::{DateTime, Utc};
 use serde_json::Value;
@@ -32,6 +32,12 @@ pub trait IdentityProvider: Send + Sync {
     fn revoke_session(&self, session_id: &str) -> Result<()>;
     fn user(&self, subject: &str) -> Result<Value>;
     fn staff_access_active(&self, subject: &str, organisation: &str) -> Result<bool>;
+    /// MCP awaits this outside database transactions. Dropping the future cancels the check.
+    fn mcp_staff_access_active<'a>(
+        &'a self,
+        subject: &'a str,
+        organisation: &'a str,
+    ) -> Pin<Box<dyn Future<Output = Result<bool>> + Send + 'a>>;
     fn organisation(&self, org_id: &str) -> Result<Option<Value>>;
     fn ensure_organisation(&self, request: &NewOrganisation) -> Result<String>;
     fn memberships_for_user(&self, subject: &str) -> Result<Vec<Value>>;
