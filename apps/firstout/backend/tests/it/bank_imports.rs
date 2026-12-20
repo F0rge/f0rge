@@ -592,3 +592,368 @@ async fn test_statement_balance_uses_ledger_through_closing_date() {
     close(None, None).await.expect(204);
     assert_eq!(balance("1100").await, Value::Null);
 }
+
+#[actix_web::test]
+async fn test_bank_upload_persists_if_suggestion_read_fails() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let invoice = bank_customer_invoice(&owner).await;
+    let payment = receive(&owner, &invoice, "2026-09-02").await;
+    app.sql(
+        "ALTER TABLE payments DROP CONSTRAINT ck_payments_direction,
+                              DROP CONSTRAINT ck_payments_direction_target",
+        &[],
+    );
+    app.sql(
+        "UPDATE payments SET direction = 'invalid' WHERE id = $1::uuid",
+        &[id_of(&payment)],
+    );
+
+    let csv = "Date,Description,Amount\n2026-09-02,Already recorded receipt,1150.00\n";
+    let failed = post_statement(&owner, "committed.csv", &[], csv).await;
+    assert_eq!(failed.status(), 500, "{}", failed.text());
+
+    let statements = owner.get(BANK_IMPORTS).await.expect(200);
+    let statement = row(&statements, "filename", "committed.csv");
+    assert_eq!(statement["line_count"], 1);
+    let duplicate = post_statement(&owner, "retry.csv", &[], csv).await;
+    assert_eq!(duplicate.status(), 400, "{}", duplicate.text());
+    assert_eq!(duplicate.detail(), "This statement is already imported.");
+
+    app.sql(
+        "UPDATE payments SET direction = 'in' WHERE id = $1::uuid",
+        &[id_of(&payment)],
+    );
+    let saved = owner.get(&import_path(statement)).await.expect(200);
+    assert_eq!(saved["lines"][0]["suggested_payment_id"], payment["id"]);
+}
+
+#[actix_web::test]
+async fn test_bank_upload_accepts_space_padded_day_in_year_first_dates() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let csv = "Date,Description,Amount\n2026-12- 7,December receipt,10.00\n2026/12/ 8,December receipt,11.00\n";
+    let saved = upload(&owner, csv).await;
+    assert_eq!(saved["lines"][0]["transaction_date"], "2026-12-07");
+    assert_eq!(saved["lines"][1]["transaction_date"], "2026-12-08");
+}
+
+async fn bank_multipart(owner: &Client, parts: &[(&str, Option<&str>, &str)]) -> Response {
+    use actix_web::http::Method;
+
+    let mut body = String::new();
+    for (name, filename, content) in parts {
+        body.push_str(&format!(
+            "--bank-order\r\nContent-Disposition: form-data; name=\"{name}\""
+        ));
+        if let Some(filename) = filename {
+            body.push_str(&format!(
+                "; filename=\"{filename}\"\r\nContent-Type: text/csv"
+            ));
+        }
+        body.push_str(&format!("\r\n\r\n{content}\r\n"));
+    }
+    body.push_str("--bank-order--\r\n");
+    owner
+        .request(Method::POST, BANK_IMPORTS)
+        .bytes("multipart/form-data; boundary=bank-order", body)
+        .send()
+        .await
+}
+
+#[actix_web::test]
+async fn test_bank_multipart_file_and_metadata_use_parameter_order_and_last_parts() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let check = |response: Response, expected: &[(&str, &str)]| {
+        assert_eq!(response.status(), 422, "{}", response.text());
+        let body = response.json();
+        let actual: Vec<_> = list(&body["detail"])
+            .iter()
+            .map(|issue| {
+                (
+                    issue["loc"][1].as_str().unwrap(),
+                    issue["type"].as_str().unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(actual, expected, "{body}");
+    };
+    check(
+        bank_multipart(&owner, &[("closing_date", None, "invalid-date")]).await,
+        &[
+            ("file", "missing"),
+            ("closing_date", "date_from_datetime_parsing"),
+        ],
+    );
+
+    let older = "Date,Description,Amount\n2026-09-10,Earlier receipt,10.00\n";
+    let latest = "Date,Description,Amount\n2026-09-11,Selected receipt,11.00\n";
+    for (field, kind) in [
+        ("account_id", "uuid_type"),
+        ("closing_balance_zar", "decimal_type"),
+        ("closing_date", "date_type"),
+    ] {
+        check(
+            bank_multipart(
+                &owner,
+                &[
+                    ("file", Some("correct.csv"), latest),
+                    (field, Some("wrong.csv"), "not metadata"),
+                ],
+            )
+            .await,
+            &[(field, kind)],
+        );
+    }
+
+    let wrong = bank_multipart(
+        &owner,
+        &[
+            ("file", Some("selected.csv"), latest),
+            ("file", None, "not a file"),
+        ],
+    )
+    .await;
+    assert_eq!(
+        wrong.json()["detail"][0]["msg"],
+        "Value error, Expected UploadFile, received: <class 'str'>",
+    );
+    check(wrong, &[("file", "value_error")]);
+
+    let chosen = bank_multipart(
+        &owner,
+        &[
+            ("file", Some("earlier.csv"), older),
+            ("closing_balance_zar", None, "20.00"),
+            ("closing_date", None, "2026-09-10"),
+            ("file", Some("selected.csv"), latest),
+            ("closing_balance_zar", None, ""),
+            ("closing_date", None, ""),
+        ],
+    )
+    .await
+    .expect(201);
+    assert_eq!(chosen["filename"], "selected.csv");
+    assert_eq!(chosen["lines"][0]["description"], "Selected receipt");
+    assert_eq!(chosen["closing_balance_zar"], Value::Null);
+    assert_eq!(chosen["closing_date"], Value::Null);
+    assert_eq!(list(&owner.get(BANK_IMPORTS).await.expect(200)).len(), 1);
+}
+
+#[actix_web::test]
+async fn statement_subtraction_replays_without_rounding_the_operands_first() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    // Both differences are just below half a cent. Rounding the second
+    // operand to 28 decimal places first would turn both into ties.
+    let fresh = upload(
+        &owner,
+        "Date,Description,Debit,Credit\n\
+         2026-09-02,Deposit,-1.005,-0.00000000000000000000000000051\n\
+         2026-09-02,Withdrawal,-0.00000000000000000000000000051,-1.005\n",
+    )
+    .await;
+    assert_eq!(fresh["lines"][0]["amount_zar"], "1.00");
+    assert_eq!(fresh["lines"][1]["amount_zar"], "-1.00");
+    let repeat = post_statement(
+        &owner,
+        "rounded.csv",
+        &[],
+        "Date,Description,Amount\n\
+         2026-09-02,Deposit,1.00499999999999999999999999999\n\
+         2026-09-02,Withdrawal,-1.00499999999999999999999999999\n",
+    )
+    .await;
+    assert_eq!(repeat.status(), 400, "{}", repeat.text());
+    assert_eq!(repeat.detail(), "This statement is already imported.");
+}
+
+#[actix_web::test]
+async fn statement_subtraction_replays_against_stored_cents_in_both_directions() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let rounded = "Date,Description,Amount\n2026-09-02,Deposit,1.01\n2026-09-02,Withdrawal,-1.01\n";
+    let sides = "Date,Description,Debit,Credit\n\
+        2026-09-02,Deposit,-1.005,-0.0000000000000000000000000001\n\
+        2026-09-02,Withdrawal,-0.0000000000000000000000000001,-1.005\n";
+    let first = upload(&owner, rounded).await;
+    let replay = post_statement(&owner, "same.csv", &[], sides).await;
+    assert_eq!(replay.status(), 400, "{}", replay.text());
+    assert_eq!(replay.detail(), "This statement is already imported.");
+    let overlap = upload(&owner, &format!("{sides}2026-09-03,Fresh,,4.50\n")).await;
+    assert_eq!(overlap["skipped_duplicate_count"], 2);
+    assert_eq!(overlap["line_count"], 1);
+    assert_eq!(overlap["lines"][0]["description"], "Fresh");
+    let original = owner.get(&import_path(&first)).await.expect(200);
+    assert_eq!(original["lines"], first["lines"]);
+
+    let fresh = upload(&owner, &sides.replace("09-02", "09-04")).await;
+    assert_eq!(fresh["lines"][0]["amount_zar"], "1.01");
+    assert_eq!(fresh["lines"][1]["amount_zar"], "-1.01");
+    let reverse = post_statement(
+        &owner,
+        "reverse.csv",
+        &[],
+        &rounded.replace("09-02", "09-04"),
+    )
+    .await;
+    assert_eq!(reverse.status(), 400, "{}", reverse.text());
+    assert_eq!(reverse.detail(), "This statement is already imported.");
+    // A single signed amount goes straight to cents, without subtraction rounding.
+    let direct = upload(
+        &owner,
+        "Date,Description,Amount\n2026-09-02,Deposit,1.0049999999999999999999999999\n",
+    )
+    .await;
+    assert_eq!(direct["lines"][0]["amount_zar"], "1.00");
+    assert_eq!(list(&owner.get(BANK_IMPORTS).await.expect(200)).len(), 4);
+    assert_eq!(owner.get(PAYMENTS).await.expect(200)["items"], json!([]));
+}
+
+#[actix_web::test]
+async fn statement_reads_every_row_before_refusing_an_oversized_amount() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let oversized = format!(
+        "Date,Description,Debit,Credit\n2026-09-02,Too much,,8{}\n",
+        "0".repeat(28)
+    );
+    // The fault a person can correct wins over the amount no column can hold.
+    for (row, detail) in [
+        ("someday,Deposit,,1.00", "Unrecognised date format: someday"),
+        (
+            "2026-09-02,Deposit,1.00,1.00",
+            "Row 3: both debit and credit are set",
+        ),
+    ] {
+        let refused = post_statement(&owner, "big.csv", &[], &format!("{oversized}{row}\n")).await;
+        assert_eq!(refused.status(), 400, "{}", refused.text());
+        assert_eq!(refused.detail(), detail);
+    }
+    let refused = post_statement(&owner, "big.csv", &[], &oversized).await;
+    assert_eq!(refused.status(), 500, "{}", refused.text());
+    assert_eq!(owner.get(BANK_IMPORTS).await.expect(200), json!([]));
+}
+
+#[actix_web::test]
+async fn statement_amounts_with_more_decimals_than_postgres_keeps_are_refused() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let one = |places: usize| format!("1.{}", "0".repeat(places));
+    let tiny = |places: usize| format!("0.{}1", "0".repeat(places - 1));
+    let signed = |cell: &str| format!("Date,Description,Amount\n2026-09-02,Fee,{cell}\n");
+    let sides = |cell: &str| format!("Date,Description,Debit,Credit\n2026-09-02,Fee,,{cell}\n");
+    // Python fails to save these and answers 500. Rust says what is wrong.
+    for csv in [
+        signed(&one(16_384)),
+        signed(&one(100_000)),
+        sides(&tiny(16_384)),
+    ] {
+        let refused = post_statement(&owner, "long.csv", &[], &csv).await;
+        assert!(refused.status() >= 400, "{}", refused.text());
+    }
+    assert_eq!(owner.get(BANK_IMPORTS).await.expect(200), json!([]));
+    let kept = upload(&owner, &signed(&one(16_383))).await;
+    assert_eq!(kept["lines"][0]["amount_zar"], "1.00");
+    // The difference of a debit and a credit is rounded to 28 digits before it is saved.
+    let kept = upload(&owner, &sides(&one(100_000)).replace("09-02", "09-03")).await;
+    assert_eq!(kept["lines"][0]["amount_zar"], "1.00");
+}
+
+#[actix_web::test]
+async fn test_replay_strips_python_whitespace_before_deduplication() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let first = upload(
+        &owner,
+        "Date,Description,Reference,Amount\n2026-09-02,Synthetic receipt,,12.34\n",
+    )
+    .await;
+
+    let csv =
+        "Date,Description,Reference,Amount\n2026-09-02,\u{1c}Synthetic receipt,\u{1f},12.34\n";
+    let repeat = post_statement(&owner, "replay.csv", &[], csv).await;
+    assert_eq!(repeat.status(), 400, "{}", repeat.text());
+    assert_eq!(repeat.detail(), "This statement is already imported.");
+
+    // A genuine new movement in an overlapping statement must still be retained.
+    let csv = format!(
+        "\u{1e}Date,Description,Reference,Amount\n\u{1c},\u{1d},\u{1f},\n{}2026-09-03,New movement,,3.45\n",
+        csv.split_once('\n').unwrap().1,
+    );
+    let overlap = upload(&owner, &csv).await;
+    assert_eq!(overlap["skipped_duplicate_count"], 1);
+    assert_eq!(overlap["line_count"], 1);
+    assert_eq!(overlap["lines"][0]["description"], "New movement");
+    let stored = owner.get(&import_path(&first)).await.expect(200);
+    assert_eq!(stored["lines"][0]["id"], first["lines"][0]["id"]);
+    assert_eq!(stored["lines"][0]["description"], "Synthetic receipt");
+    assert_eq!(stored["lines"][0]["reference"], Value::Null);
+    assert_eq!(list(&owner.get(BANK_IMPORTS).await.expect(200)).len(), 2);
+    assert_eq!(owner.get(PAYMENTS).await.expect(200)["items"], json!([]));
+}
+
+#[actix_web::test]
+async fn test_bank_unmatch_commits_before_response_suggestion_failure() {
+    use crate::support::factories::ledger::account_balances;
+
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let unrelated = bank_customer_invoice(&owner).await;
+    let corrupt = receive(&owner, &unrelated, "2026-09-02").await;
+    let invoice = customer_invoice(&owner, "Reversed receipt customer", "1000.00").await;
+    let before = account_balances(&owner).await;
+    let statement = upload(
+        &owner,
+        "Date,Description,Amount\n2026-09-02,Reversed receipt,1150.00\n",
+    )
+    .await;
+    let url = line_path(&statement, 0);
+    let matched = owner
+        .post(
+            &format!("{url}/match-document"),
+            json!({"invoice_id": invoice["id"]}),
+        )
+        .await
+        .expect(200);
+
+    // Reversal uses the linked receipt. Only the response's suggestion read
+    // touches the unrelated payment with an unreadable direction.
+    app.sql(
+        "ALTER TABLE payments DROP CONSTRAINT ck_payments_direction,
+                              DROP CONSTRAINT ck_payments_direction_target",
+        &[],
+    );
+    let set_direction = |direction: &str| {
+        app.sql(
+            "UPDATE payments SET direction = $2 WHERE id = $1::uuid",
+            &[id_of(&corrupt), direction],
+        );
+    };
+    set_direction("invalid");
+    let failed = owner.post(&format!("{url}/unmatch"), json!({})).await;
+    set_direction("in");
+    assert_eq!(failed.status(), 500, "{}", failed.text());
+
+    let saved = owner.get(&import_path(&statement)).await.expect(200);
+    assert_eq!(saved["lines"][0]["matched_payment_id"], Value::Null);
+    assert_eq!(saved["lines"][0]["allocations"], json!([]));
+    let found = owner.get(PAYMENTS).await.expect(200);
+    let reversed = row(
+        &found["items"],
+        "id",
+        matched["matched_payment_id"].as_str().unwrap(),
+    );
+    assert_eq!(reversed["is_voided"], true);
+    assert_eq!(reversed["is_reconciled"], false);
+    assert_eq!(account_balances(&owner).await, before);
+    let events = books_events(&owner, &statement).await;
+    assert_eq!(
+        list(&events).last().unwrap()["note"],
+        format!(
+            "Bank line unmatched: Reversed receipt; voided {}.",
+            reversed["payment_number"].as_str().unwrap()
+        )
+    );
+}

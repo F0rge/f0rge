@@ -137,7 +137,10 @@ impl<T: 'static> FromRequest for Json<T> {
 /// `application/*+json` enable JSON decoding, even for JSON-looking bytes.
 fn is_json(content_type: &str) -> bool {
     let kind = content_type.trim().to_ascii_lowercase();
-    kind == "application/json" || (kind.starts_with("application/") && kind.ends_with("+json"))
+    // Python's header parser takes a type with a second slash for plain text.
+    kind.strip_prefix("application/").is_some_and(|subtype| {
+        subtype == "json" || (subtype.ends_with("+json") && !subtype.contains('/'))
+    })
 }
 
 fn parse_body(body: &[u8], is_json: bool) -> Result<Value> {
