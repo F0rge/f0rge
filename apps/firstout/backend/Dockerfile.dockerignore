@@ -5,8 +5,13 @@
 !apps/firstout/backend/Cargo.lock
 !apps/firstout/backend/schema/Cargo.toml
 !apps/firstout/backend/schema/src/**
+!apps/firstout/backend/build.rs
 !apps/firstout/backend/src/**
 !apps/firstout/backend/db/**
 !apps/firstout/backend/data/playground_photos/**
+!apps/firstout/backend/data/playground_data/bi_customers.csv
+!apps/firstout/backend/data/playground_data/bi_skus.csv
+!apps/firstout/backend/data/playground_data/demo_skus.csv
+!apps/firstout/backend/data/playground_data/sofa_skus.csv
 **/.env*
 **/.DS_Store

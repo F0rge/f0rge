@@ -18,11 +18,13 @@ RUN mkdir -p src/bin schema/src \
     && for bin in src/main.rs src/bin/release.rs src/bin/operator.rs; do echo 'fn main() {}' > "$bin"; done \
     && cargo build --release --locked --bins
 
+COPY apps/firstout/backend/build.rs ./
 COPY apps/firstout/backend/db ./db
 COPY apps/firstout/backend/schema/src ./schema/src
 COPY apps/firstout/backend/src ./src
+COPY apps/firstout/backend/data/playground_data/ ./data/playground_data/
 # Cargo compares times, and a copied file keeps its old one.
-RUN find src schema/src -name '*.rs' -exec touch {} + \
+RUN find build.rs src schema/src -name '*.rs' -exec touch {} + \
     && cargo build --release --locked --bin firstout-backend --bin release --bin operator
 
 
