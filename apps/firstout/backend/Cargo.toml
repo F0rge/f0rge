@@ -6,6 +6,9 @@ rust-version = "1.95"
 publish = false
 default-run = "firstout-backend"
 
+# The generated tables (`schema`) are a member, so both crates share one Cargo.lock.
+[workspace]
+
 [dependencies]
 actix-http = { version = "3", default-features = false }
 actix-multipart = { version = "0.7", default-features = false }

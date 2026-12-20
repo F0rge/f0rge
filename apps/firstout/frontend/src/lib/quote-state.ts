@@ -55,7 +55,7 @@ export function defaultValidUntil(today: string = localIsoDate()): string {
 }
 
 /**
- * What the server allows on a saved quote (services/quotes.py), for a user with
+ * What the server allows on a saved quote (backend/src/domain/quotes.rs), for a user with
  * `sales.quotes`. Accept and cancel take draft or sent; an expired status takes neither.
  */
 export function quoteActions(quote: Pick<Quote, "status">, user: PermissionHolder) {

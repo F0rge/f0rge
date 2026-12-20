@@ -1,8 +1,0 @@
-our_ref,our_barcode,name,design,fabric,category,retail_ex,wholesale_ex,location,qty,unit_cost,photo
-PG-SOFA,PG-SOFA-1,Playground 3-seater sofa,Playground sofa design,Playground linen,Seating,8000.00,5600.00,Bedfordview,6,3200.00,
-PG-ARMCHAIR,PG-ARM-1,Playground armchair,Playground armchair design,Playground velvet,Seating,3500.00,2450.00,Bedfordview,4,1400.00,
-PG-COFFEE,PG-COFFEE-1,Playground coffee table,Playground coffee design,Playground oak,Tables,2800.00,1960.00,Kramerville,5,900.00,
-PG-SIDEBOARD,PG-SIDE-1,Playground sideboard,Playground sideboard design,Playground mango,Storage,4200.00,2940.00,Bedfordview,3,1680.00,
-PG-LAMP,PG-LAMP-1,Playground floor lamp,Playground lamp design,Playground brass,Decor,1100.00,770.00,Bedfordview,8,380.00,
-PG-BOOKCASE,PG-BOOK-1,Playground bookcase,Playground bookcase design,Playground oak,Storage,3100.00,2170.00,Kramerville,4,1050.00,
-PG-OTTOMAN,PG-OTT-1,Playground ottoman,Playground ottoman design,Playground linen,Seating,900.00,630.00,Bedfordview,7,280.00,

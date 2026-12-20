@@ -1,8 +1,8 @@
 # Rust conventions for the Firstout backend
 
-For anyone porting or adding a domain. The Python in `app/` is the specification until the
-cutover deletes it. The worked example is **locations** (small) and **roles** (locks,
-delegation rules); open those files beside this page.
+The Rust API was ported from Python. The [recovery runbook](../db/README.md#going-back-to-python)
+identifies the approved Python-era release. Use **locations** as the small worked example and
+**roles** for locking and delegation rules.
 
 ## Layers
 
@@ -36,15 +36,16 @@ on `Ok` and rolls back on `Err`.
 
 ## Adding a domain
 
-1. `tests/it/<domain>.rs`: the Python tests, same names. Add `mod <domain>;` to `tests/it/main.rs`. Watch them fail.
+1. `tests/it/<domain>.rs`: the tests. Add `mod <domain>;` to `tests/it/main.rs`. Watch them fail.
 2. `src/domain/<domain>.rs`: types and rules. Add it to `domain/mod.rs`.
 3. `src/infrastructure/db/<domain>.rs`: queries. Add it to `db/mod.rs`. New text enums go into the `text_columns!` list in `db/types.rs`.
 4. `src/application/<domain>.rs`: use cases. Add it to `application/mod.rs`.
 5. `src/api/<domain>.rs` with `pub fn configure`. Add `pub mod` **and** `.configure(...)` to `api/mod.rs`.
 6. A startup step goes into the one list in `application/startup.rs`.
-7. Set the status of your rows in `tests/it/LEDGER.csv`.
+7. `npx nx run firstout-backend:openapi`, then `npm run codegen:api` in `apps/firstout/frontend`.
 
-Lists hold one sorted entry per line so lanes merge cleanly. A path with a fixed segment
+`tests/it/LEDGER.csv` says where each test of the Python API went; it needs no new rows.
+Lists hold one sorted entry per line so branches merge cleanly. A path with a fixed segment
 (`/accounts/options`) must be registered before one with a parameter (`/accounts/{id}`).
 
 ## Requests
@@ -167,7 +168,7 @@ Ports are synchronous. Calling Clerk while holding a row lock is allowed where P
 Use the typed internal cause for recovery. Driver messages, details, hints and SQL can contain
 request data. The HTTP boundary and connection pool emit only an allowlisted failure class.
 
-Permission names: `domain::permissions`, same constants as `app/permissions.py`. After
+Permission names: `domain::permissions`. After
 `directory::lock_team`, check authority again with `application::permissions`, never with `tx.may`.
 
 ## Queries
@@ -223,9 +224,8 @@ Diesel leaves a column out when its entry in `.set((...))` is `None`. A struct w
 `Option<Option<T>>`: the outer `None` leaves it alone, `Some(None)` writes NULL.
 
 **This does not protect a value computed from the old one**: a balance, a quantity on hand, a
-status that decides what is allowed. There, lock the row before you read it exactly where
-Python does (`with_for_update`, `lock_team`, an advisory lock), and compute from the row read
-under the lock. Where Python has no lock, port it without one and note it under "Python bugs".
+status that decides what is allowed. There, lock the row before you read it (`for_update`,
+`lock_team`, an advisory lock), and compute from the row read under the lock.
 
 Answer with the row as it is after the save (`returning`, or read it again), as Python's
 `commit_refresh` does. Test an overtaken edit with `app.overtake(sql, request)`, as
@@ -238,17 +238,16 @@ template in about 0.1 s, and connects as a role that owns nothing, so isolation 
 
 ```bash
 cd apps/firstout/backend        # .cargo/config.toml finds libpq only from here
-export CARGO_TARGET_DIR=... CARGO_BUILD_JOBS=4
-export FIRSTOUT_TEST_DATABASE_URL=postgres://postgres:postgres@127.0.0.1:55432/postgres
-export FIRSTOUT_TEST_LANE=<your lane>      # prefixes database names
 cargo test --test it locations::           # one file
 cargo test --test it test_rename_location  # one test
 cargo test --lib                           # unit tests
 FIRSTOUT_CONTRACT_REPORT=1 cargo test --test it contract -- --nocapture   # what is missing
 ```
 
-Without `FIRSTOUT_TEST_DATABASE_URL` the harness starts a `postgres:18` container named
-`firstout-rs-test-pg` and keeps it.
+The harness starts a `postgres:18` container named `firstout-rs-test-pg` and keeps it, unless
+`FIRSTOUT_TEST_DATABASE_URL` names another disposable server. `FIRSTOUT_TEST_LANE` prefixes the
+database names when several checkouts share one. The tests must not run as root: one relies on a
+folder it may not write to.
 
 | Python (`tests/conftest.py`) | Rust |
 |---|---|

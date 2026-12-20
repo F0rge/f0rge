@@ -20,7 +20,7 @@ Overview and App table: [root `AGENTS.md`](../../../AGENTS.md#cicd). Programs, d
 | App | Notes |
 |-----|-------|
 | marrow | Railway project `Marrow`. Services `marrow-api`, `marrow-worker`, `marrow-mcp` (no HTTP health path) and `marrow-frontend`. |
-| firstout | **Own** Railway project `Firstout`; hosts `firstout.co.za` / `api.firstout.co.za`. |
+| firstout | **Own** Railway project `Firstout`; hosts `firstout.co.za` / `api.firstout.co.za`. Rust API: [commands, system libraries](../../../apps/firstout/AGENTS.md#rust), [migrations and going back](../../../apps/firstout/backend/db/README.md). |
 | daskasas | Own Railway project `DasKasas`; services `storefront` and `storefront-commerce`. |
 | envmon | Pi, Coolify, internal only (backend 5001, frontend 5000). SQLite `/app/data/readings.db` on volume `environment-monitor_sensor_data`. |
 

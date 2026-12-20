@@ -2,7 +2,7 @@
 
 These records use the temporary register IDs. They become the repo's canonical decisions only after this change is reviewed, approved, and merged. The planning Page stays a planning aid, not a second policy copy.
 
-Policy status `Accepted` means the decision was agreed. It does not mean the software already implements it. `Conditional` means the selection is not accepted policy. Proposed enforcement is not installed. No legacy app is an approved exception.
+Policy status `Accepted` means the decision was agreed. It does not mean the software already implements it. `Conditional` means the selection is not accepted policy. Proposed enforcement is not installed. Legacy status alone grants no exception. See P-046 for the Firstout image rule.
 
 ## P-045
 
@@ -16,14 +16,14 @@ Policy status `Accepted` means the decision was agreed. It does not mean the sof
 
 ## P-046
 
-- **Policy status:** Accepted (amended by Leo’s 20 November 2026 request)
+- **Policy status:** Accepted (amended on 20 November 2026, Firstout exception approved on 20 December 2026)
 - **Temporary ID:** P-046
 - **Category:** Delivery
 - **Decision:** Each Artifact is built once, in CI, and released by its commit tag; CD never builds. A Release contains all of an App's Artifacts from one commit. Artifacts are public unless a build needs a secret. A rollback puts each service back on the Artifact it ran before; it does not rebuild.
 - **Amendment (20 November 2026):** Leo requested release by commit tag instead of digest, and public Artifacts. This replaces digest pull-back, release manifests and provenance checks.
 - **Implementation:** For each affected App, the image job in `ci.yml` runs alongside the language jobs and builds every deployable Project, through the `image` Nx target (`.github/scripts/image.mjs`) (AMD64 for Railway, ARM64 for the Pi), starts each image, with a throwaway database when the Project needs one, and expects its health endpoint to answer. Pull requests build and check without pushing. `main` pushes `ghcr.io/f0rge/<nx project>:<commit sha>`.
 - **Gate and limit:** A commit tag can in principle be overwritten; only `main` CI pushes. It pushes without waiting for the tests, so an Artifact can exist for a commit whose tests failed; the automatic Release needs `merge-gate`, the manual path does not check it. The manual path fails unless the Artifact exists for every Project of the App at that commit.
-- **Approved exception:** None.
+- **Approved exception (Firstout only, 20 December 2026).** Leo approved retaining the commit tag and pinning the Firstout API and frontend images by digest. CI records both digests for the same commit and run attempt. Automatic releases use those receipts. Manual releases and recovery use the approved pair for their target commit. CD verifies image identity and uses digest-qualified references for new deployments and rollback, so a moved or missing tag cannot substitute another build. The provider can report the pinned OCI index digest or its registry-verified Linux amd64 child. A rolling release can keep the configured tag when the healthy serving deployment is still the latest, is unchanged since preflight and matches the approved commit and digest. New deployments use `repository:commit@digest`. All other Apps keep the commit-tag rule.
 
 ## P-047
 

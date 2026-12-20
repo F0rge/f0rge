@@ -477,7 +477,7 @@ fn import_schema(document: &Value, schema: &Value) -> Value {
 
 #[test]
 fn imports_contract_keeps_validation_responses_and_query_constraints() {
-    let old: Value = serde_json::from_str(include_str!("../../openapi.json")).unwrap();
+    let old: Value = serde_json::from_str(include_str!("fixtures/legacy_openapi.json")).unwrap();
     let new = serde_json::to_value(firstout_backend::app::openapi()).unwrap();
     for (method, path) in [
         ("get", "/api/v1/audit/events"),

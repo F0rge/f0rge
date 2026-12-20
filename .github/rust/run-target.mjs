@@ -24,7 +24,8 @@ try {
     test: ['test', '--manifest-path', manifest, '--locked', '--package', item.name, '--target-dir', targetDirectory],
     build: ['build', '--manifest-path', manifest, '--locked', '--package', item.name, '--all-targets', '--target-dir', targetDirectory],
   };
-  const result = spawnSync('cargo', commands[action], {cwd: root, stdio: 'inherit'});
+  // From the crate's folder, so that its own .cargo/config.toml counts.
+  const result = spawnSync('cargo', commands[action], {cwd: directory, stdio: 'inherit'});
   if (result.error) throw result.error;
   process.exitCode = result.status ?? 1;
 } catch (error) {

@@ -207,7 +207,7 @@
     ]
   },
   {
-    "path": "apps/firstout/backend/tests/conftest.py",
+    "path": "apps/firstout/backend/tests/fixtures/curated_zip.rs",
     "owner": "f0rge-quality-testing",
     "reviewers": [
       "f0rge-backend"
@@ -228,7 +228,7 @@
     ]
   },
   {
-    "path": "apps/firstout/backend/scripts/local_storefront_fixture.py",
+    "path": "apps/firstout/backend/scripts/local-storefront-fixture.sh",
     "owner": "f0rge-quality-testing",
     "reviewers": [
       "f0rge-backend"
@@ -251,7 +251,7 @@
     ]
   },
   {
-    "path": "apps/firstout/backend/tests/test_auth.py",
+    "path": "apps/firstout/backend/tests/it/auth.rs",
     "owner": "f0rge-backend",
     "reviewers": [
       "f0rge-quality-testing",
@@ -276,7 +276,7 @@
     ]
   },
   {
-    "path": "apps/firstout/backend/app/models/sku.py",
+    "path": "apps/firstout/backend/db/release_policy.json",
     "owner": "f0rge-data",
     "reviewers": [
       "f0rge-backend"
@@ -410,10 +410,67 @@
     ]
   },
   {
-    "path": "apps/firstout/backend/app/auth/dependencies.py",
+    "path": "apps/firstout/backend/src/application/auth.rs",
     "owner": "f0rge-backend",
     "reviewers": [
       "f0rge-security"
+    ]
+  },
+  {
+    "path": "apps/firstout/backend/src/application/staff_access.rs",
+    "owner": "f0rge-backend",
+    "reviewers": [
+      "f0rge-quality-testing",
+      "f0rge-security"
+    ]
+  },
+  {
+    "path": "apps/firstout/backend/src/application/portal_identity.rs",
+    "owner": "f0rge-backend",
+    "reviewers": [
+      "f0rge-quality-testing",
+      "f0rge-security"
+    ]
+  },
+  {
+    "path": "apps/firstout/backend/src/domain/identity.rs",
+    "owner": "f0rge-backend",
+    "reviewers": [
+      "f0rge-quality-testing",
+      "f0rge-security"
+    ]
+  },
+  {
+    "path": "apps/firstout/backend/src/infrastructure/passwords.rs",
+    "owner": "f0rge-backend",
+    "reviewers": [
+      "f0rge-quality-testing",
+      "f0rge-security"
+    ]
+  },
+  {
+    "path": "apps/firstout/backend/src/state.rs",
+    "owner": "f0rge-backend",
+    "reviewers": [
+      "f0rge-quality-testing",
+      "f0rge-security"
+    ]
+  },
+  {
+    "path": "apps/firstout/backend/src/config.rs",
+    "owner": "f0rge-backend",
+    "reviewers": [
+      "f0rge-quality-testing",
+      "f0rge-security"
+    ]
+  },
+  {
+    "path": "apps/firstout/backend/src/infrastructure/db/tx.rs",
+    "owner": "f0rge-backend",
+    "reviewers": [
+      "f0rge-quality-testing",
+      "f0rge-security",
+      "f0rge-data"
     ]
   },
   {

@@ -12,7 +12,7 @@ import { INK } from "../contract";
 
 const NB = "\u00a0";
 const user = (permissions: string[]) => ({ permissions }) as unknown as AuthUser;
-// The role presets in backend/app/permissions.py.
+// The role presets in backend/src/domain/permissions.rs.
 const ROLES = {
   owner: [...PERMISSION_CATALOG],
   buyer: ["catalogue.mutate", "po.raise", "stock.cost.view"],

@@ -12,7 +12,9 @@ export function staffImageQuery(src: string) {
     queryKey: ["staff-image", src],
     queryFn: async ({ signal }) => {
       const response = await staffFetch(src, { signal });
-      if (!response.ok) throw new ApiError(response.status, "Image unavailable");
+      if (!response.ok) {
+        throw new ApiError(response.status, "Image unavailable", response.headers.get("Retry-After"));
+      }
       return {
         blob: await response.blob(),
         immutable: response.headers.get("Cache-Control")?.split(",").some(
@@ -21,7 +23,9 @@ export function staffImageQuery(src: string) {
       };
     },
     staleTime: (query) => query.state.data?.immutable ? Infinity : 0,
-    retry: false,
+    // The photo service signals temporary pressure with 503 and Retry-After: 1.
+    // Query's default backoff waits 1, 2, 4, 8 and 16 seconds, covering a slow upload.
+    retry: (count, error) => count < 5 && error instanceof ApiError && error.status === 503 && error.detail === "1",
   });
 }
 

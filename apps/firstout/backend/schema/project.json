@@ -1,0 +1,61 @@
+{
+  "name": "firstout-schema",
+  "$schema": "../../../../node_modules/nx/schemas/project-schema.json",
+  "projectType": "library",
+  "sourceRoot": "apps/firstout/backend/schema/src",
+  "tags": [
+    "platform:rust",
+    "scope:firstout"
+  ],
+  "implicitDependencies": [],
+  "targets": {
+    "format-check": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "inputs": [
+        "rust",
+        "^rust"
+      ],
+      "outputs": [],
+      "options": {
+        "command": "node .github/rust/run-target.mjs format-check apps/firstout/backend/schema"
+      }
+    },
+    "lint": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "inputs": [
+        "rust",
+        "^rust"
+      ],
+      "outputs": [],
+      "options": {
+        "command": "node .github/rust/run-target.mjs lint apps/firstout/backend/schema"
+      }
+    },
+    "test": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "inputs": [
+        "rust",
+        "^rust"
+      ],
+      "outputs": [],
+      "options": {
+        "command": "node .github/rust/run-target.mjs test apps/firstout/backend/schema"
+      }
+    },
+    "build": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "inputs": [
+        "rust",
+        "^rust"
+      ],
+      "outputs": [],
+      "options": {
+        "command": "node .github/rust/run-target.mjs build apps/firstout/backend/schema"
+      }
+    }
+  }
+}

@@ -103,7 +103,7 @@ then run `npx nx run daskasas-commerce:integration` and
 and Medusa APIs, including price/stock parity, field allowlisting, and denial
 of a bad service token. The browser target checks navigation and direct 404s.
 The Firstout database-backed isolation test is in
-`tests/test_ops_commerce_catalogue.py`.
+`apps/firstout/backend/tests/it/ops_commerce_catalogue.rs`.
 
 For bag and hold development, set the same server-only `STOREFRONT_BFF_SECRET`
 (at least 32 characters) in commerce and web. Browser cart identity is a signed,
