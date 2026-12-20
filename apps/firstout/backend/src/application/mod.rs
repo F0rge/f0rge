@@ -48,6 +48,7 @@ pub mod proformas;
 pub mod purchase_orders;
 pub mod quotes;
 pub mod record_tokens;
+pub mod record_workspace;
 pub mod records;
 pub mod release;
 pub mod reorder;

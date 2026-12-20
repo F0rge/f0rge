@@ -65,6 +65,7 @@ pub mod purchase_orders;
 pub mod python_text;
 pub mod quantity;
 pub mod quotes;
+pub mod record_workspace;
 pub mod records;
 pub mod release;
 pub mod reorder;

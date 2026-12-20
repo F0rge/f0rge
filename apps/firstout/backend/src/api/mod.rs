@@ -60,6 +60,7 @@ pub mod price_lists;
 pub mod proformas;
 pub mod purchase_orders;
 pub mod quotes;
+pub mod record_workspace;
 pub mod records;
 pub mod reorder;
 pub mod repeating_invoices;
@@ -120,6 +121,7 @@ pub fn configure(cfg: &mut ServiceConfig<'_>) {
         .configure(proformas::configure)
         .configure(purchase_orders::configure)
         .configure(quotes::configure)
+        .configure(record_workspace::configure)
         .configure(records::configure)
         .configure(reorder::configure)
         .configure(repeating_invoices::configure)
