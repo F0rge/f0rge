@@ -22,10 +22,9 @@
     },
     "codegen:check": {
       "executor": "nx:run-commands",
-      "dependsOn": ["firstout-backend:openapi"],
       "options": {
         "cwd": "apps/firstout/frontend",
-        "command": "npm run codegen:api && git diff --exit-code src/lib/generated/api-schema.ts openapi.json ../backend/openapi.json"
+        "command": "cmp openapi.json ../backend/openapi.json && npm run codegen:api && git diff --exit-code src/lib/generated/api-schema.ts openapi.json"
       }
     }
   },

@@ -1,0 +1,68 @@
+{
+  "logo_position": "right",
+  "logo_height": 72,
+  "accent_colour": "#161616",
+  "font": "sans",
+  "density": "comfortable",
+  "table_header": "band",
+  "sections": [
+    {
+      "key": "parties",
+      "visible": true
+    },
+    {
+      "key": "lines",
+      "visible": true
+    },
+    {
+      "key": "totals",
+      "visible": true
+    },
+    {
+      "key": "notes",
+      "visible": true
+    },
+    {
+      "key": "payments",
+      "visible": true
+    },
+    {
+      "key": "bank",
+      "visible": true
+    },
+    {
+      "key": "terms",
+      "visible": true
+    }
+  ],
+  "columns": {
+    "sku_ref": true,
+    "discount": true,
+    "line_vat": true
+  },
+  "wording": {
+    "invoice": {
+      "title": "Tax invoice",
+      "number_label": "Invoice no.",
+      "terms": "Payment is due by the due date shown."
+    },
+    "quote": {
+      "title": "Quote",
+      "number_label": "Quote no.",
+      "terms": "Prices are valid until the date shown and subject to stock availability."
+    },
+    "credit_note": {
+      "title": "Credit note",
+      "number_label": "Credit note no.",
+      "terms": "This credit note reduces the amount owing on the original tax invoice."
+    },
+    "receipt": {
+      "title": "Payment receipt",
+      "number_label": "Receipt no.",
+      "terms": ""
+    }
+  },
+  "footer": "Thank you for your business.",
+  "show_trading_name": false,
+  "paid_stamp": true
+}

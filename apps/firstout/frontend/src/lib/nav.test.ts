@@ -9,7 +9,7 @@ import {
 } from "./nav";
 import { PERMISSION_CATALOG } from "./permissions";
 
-// Built-in presets, as `app/permissions.py` ROLE_PRESETS grants them.
+// Built-in presets, as backend/src/domain/permissions.rs grants them.
 const PRESETS = {
   owner: [...PERMISSION_CATALOG],
   till: ["till.sell", "till.discount", "sales.returns", "sales.laybys", "sales.quotes", "sales.orders", "sales.deliveries", "sales.customers"],

@@ -8,9 +8,11 @@
 import { parseArgs } from 'node:util';
 import { pathToFileURL } from 'node:url';
 import { listApps } from './deployables.mjs';
+import { firstoutTransition } from './firstout-transition.mjs';
 
 const POLL_SECONDS = 10;
 const REPORT_SECONDS = 10;
+const REQUEST_SECONDS = 10;
 const HOST_ENV = { railway: ['RAILWAY_TOKEN'], pi: ['COOLIFY_URL', 'COOLIFY_TOKEN'] };
 
 // Each Host answers the same five questions:
@@ -22,63 +24,110 @@ const HOST_ENV = { railway: ['RAILWAY_TOKEN'], pi: ['COOLIFY_URL', 'COOLIFY_TOKE
 //     where its logs are. This output is public: ids, statuses and stage names, never log lines or a deployment's error text.
 const hosts = {
   async railway(env, fetch) {
-    const gql = async (query, variables = {}, signal) => {
+    const gql = async (query, variables = {}, signal = AbortSignal.timeout(REQUEST_SECONDS * 1000)) => {
       const res = await fetch('https://backboard.railway.com/graphql/v2', {
         method: 'POST',
         headers: { 'content-type': 'application/json', 'project-access-token': env.RAILWAY_TOKEN },
         body: JSON.stringify({ query, variables }),
-        signal,
+        signal: signal ?? undefined,
       });
       const body = await res.json().catch(() => ({}));
-      if (!res.ok || body.errors)
-        throw new Error(`Railway: ${body.errors?.map((error) => error.message).join('; ') ?? `HTTP ${res.status}`}`);
+      if (!res.ok || body.errors || !body.data) {
+        const unauthorised = body.errors?.length === 1 && body.errors[0].message === 'Not Authorized';
+        const trace = body.errors?.[0]?.extensions?.traceId;
+        const detail = /^[a-f0-9-]{8,64}$/i.test(trace ?? '') ? `; trace ${trace}` : '';
+        const error = new Error(unauthorised ? `Railway: Not Authorized${detail}` : `Railway request failed (HTTP ${res.status}${detail})`);
+        // A transport error, a 5xx, or a GraphQL error with uncertain effect is never
+        // permission to issue another start request. Only an explicit rejection is.
+        error.retryable = res.status === 429;
+        const after = res.headers?.get('retry-after')?.trim() ?? '';
+        error.retryAfter = /^\d+$/.test(after) ? Number(after) : Math.max(0, Math.ceil((Date.parse(after) - Date.now()) / 1000)) || 0;
+        error.rejected = !body.data && (unauthorised || error.retryable || [401, 403].includes(res.status) ||
+          (body.errors?.length && body.errors.every(({ extensions }) =>
+            ['FORBIDDEN', 'UNAUTHENTICATED', 'GRAPHQL_PARSE_FAILED', 'GRAPHQL_VALIDATION_FAILED', 'BAD_USER_INPUT'].includes(extensions?.code))));
+        throw error;
+      }
       return body.data;
     };
     // A project token is bound to one project and one environment; ask it which.
     const { projectId, environmentId } = (await gql('query { projectToken { projectId environmentId } }')).projectToken;
     const { project } = await gql('query($id:String!){ project(id:$id){ services { edges { node { id name } } } } }', { id: projectId });
-    const read = async (service) => {
+    const read = async (service, inspect = false) => {
+      const fields = inspect ? 'id status deploymentStopped meta' : 'id status';
       const { serviceInstance } = await gql(
-        'query($service:String!,$env:String!){ serviceInstance(serviceId:$service,environmentId:$env){ source { image } latestDeployment { id status } } }',
+        `query($service:String!,$env:String!){ serviceInstance(serviceId:$service,environmentId:$env){ source { image } latestDeployment { ${fields} } ${inspect ? 'numReplicas activeDeployments { id status deploymentStopped meta }' : ''} } }`,
         { service, env: environmentId },
       );
-      return { image: serviceInstance.source?.image ?? undefined, deployment: serviceInstance.latestDeployment };
+      return { image: serviceInstance.source?.image ?? undefined, deployment: serviceInstance.latestDeployment, active: serviceInstance.activeDeployments, replicas: serviceInstance.numReplicas };
+    };
+    const patchImage = async (id, service, image, rollback, bounded = false) => {
+      const patch = {
+        services: {
+          [id]: {
+            source: { repo: null, branch: null, commitSha: null, image, autoUpdates: { type: 'disabled' } },
+            deploy: {
+              preDeployCommand: service.preDeployCommand && !rollback ? [service.preDeployCommand] : [],
+              startCommand: service.startCommand ?? null,
+              healthcheckPath: service.healthcheckPath ?? null,
+            },
+          },
+        },
+      };
+      return (await gql(
+        'mutation($env:String!,$patch:EnvironmentConfig!,$message:String!){ environmentPatchCommit(environmentId:$env,patch:$patch,commitMessage:$message,skipDeploys:false) }',
+        { env: environmentId, patch, message: `${rollback ? 'Roll back' : 'Release'} ${service.name} ${image.split(/[:@]/).pop().slice(0, 12)}` },
+        bounded ? AbortSignal.timeout(REQUEST_SECONDS * 1000) : null,
+      )).environmentPatchCommit;
     };
     const ids = new Map(project.services.edges.map(({ node }) => [node.name, node.id]));
     return {
       find: (service) => ids.get(service.name),
       read,
+      inspect: (id) => read(id, true),
+      async deployment(id) {
+        return (await gql('query($id:String!){ deployment(id:$id){ id status } }', { id })).deployment;
+      },
+      async remove(id) {
+        return (await gql('mutation($id:String!){ deploymentRemove(id:$id) }', { id })).deploymentRemove;
+      },
+      async redeploy(id) {
+        return (await gql('mutation($id:String!){ deploymentRedeploy(id:$id,usePreviousImageTag:true){ id } }', { id })).deploymentRedeploy?.id;
+      },
+      patchImage,
       async start(id, service, image, rollback, now) {
         // An unchanged patch starts no deployment, so there would be nothing to wait for.
         if (now.image === image) {
           if (now.deployment?.status === 'SUCCESS') return null;
           throw new Error(`${service.name} is already set to ${image}, but its latest deployment is ${now.deployment?.status ?? 'missing'}; redeploy it on Railway`);
         }
-        const patch = {
-          services: {
-            [id]: {
-              source: { repo: null, branch: null, commitSha: null, image, autoUpdates: { type: 'disabled' } },
-              deploy: {
-                // An older image must not run its migrations against a newer schema.
-                preDeployCommand: service.preDeployCommand && !rollback ? [service.preDeployCommand] : [],
-                startCommand: service.startCommand ?? null,
-                healthcheckPath: service.healthcheckPath ?? null,
-              },
-            },
-          },
-        };
-        await gql(
-          'mutation($env:String!,$patch:EnvironmentConfig!,$message:String!){ environmentPatchCommit(environmentId:$env,patch:$patch,commitMessage:$message,skipDeploys:false) }',
-          { env: environmentId, patch, message: `${rollback ? 'Roll back' : 'Release'} ${service.name} ${image.split(/[:@]/).pop().slice(0, 12)}` },
-        );
-        return { before: now.deployment?.id };
+        const handle = { before: now.deployment?.id, image, uncertain: true };
+        try {
+          handle.acknowledged = Boolean(await patchImage(id, service, image, rollback));
+        } catch (error) {
+          if (error.rejected) throw error;
+          // A lost response can precede observable source or deployment changes.
+        }
+        return handle;
       },
       async status(id, handle) {
-        const { deployment } = await read(id);
-        if (!deployment || deployment.id === handle.before) return 'pending';
+        const { deployment, image } = await read(id);
+        if (!deployment || deployment.id === handle.before || image !== handle.image) return 'pending';
+        if (handle.conflict || (handle.seen && handle.seen.id !== deployment.id)) {
+          handle.conflict = true;
+          handle.uncertain = true;
+          return 'pending';
+        }
         handle.seen = deployment;
-        if (deployment.status === 'SUCCESS') return 'ok';
-        return ['FAILED', 'CRASHED', 'REMOVED', 'SKIPPED'].includes(deployment.status) ? 'failed' : 'pending';
+        if (handle.acknowledged) handle.uncertain = false;
+        if (deployment.status === 'SUCCESS') {
+          handle.uncertain = false;
+          return 'ok';
+        }
+        if (['FAILED', 'CRASHED', 'REMOVED', 'SKIPPED'].includes(deployment.status)) {
+          handle.uncertain = false;
+          return 'failed';
+        }
+        return 'pending';
       },
       async report(id, { seen }) {
         if (!seen) return 'Railway showed no new deployment';
@@ -167,6 +216,9 @@ const hosts = {
 export async function deploy({
   app,
   commit,
+  recoverFrom = '',
+  inspectImage,
+  revision,
   root = process.cwd(),
   env = process.env,
   fetch = globalThis.fetch,
@@ -177,12 +229,28 @@ export async function deploy({
   const entry = listApps(root).find((candidate) => candidate.app === app);
   if (!entry) throw new Error(`"${app}" is not a deployable App (no Project with scope:${app} has a deploy block)`);
 
+  if (recoverFrom && (app !== 'firstout' || !/^[0-9a-f]{40}$/.test(recoverFrom) ||
+      env.GITHUB_REF !== 'refs/heads/main' || env.GITHUB_EVENT_NAME !== 'workflow_dispatch'))
+    throw new Error('Firstout Python recovery requires a main workflow dispatch and a full running Rust commit SHA');
+
   // Fail closed: everything below this block is checked before anything changes on the Host.
   const unset = HOST_ENV[entry.host].filter((name) => !env[name]);
   if (unset.length) throw new Error(`${unset.join(', ')} not set for App ${app}; nothing was released`);
   const services = entry.projects
     .flatMap((project) => project.services.map((service) => ({ ...service, repository: project.image, image: `${project.image}:${commit}` })))
     .sort((a, b) => Boolean(b.preDeployCommand) - Boolean(a.preDeployCommand)); // migrations first
+  if (services.some((service) => service.stopFirst))
+    throw new Error('stopFirst was retired because Railway Stop cannot prove a writer has exited; nothing was released');
+  // Firstout always needs the writer fence, even if a configuration edit drops the generation.
+  const transitions = services.filter((service) => Object.hasOwn(service, 'runtimeTransition'));
+  if (app === 'firstout') {
+    const [api] = transitions;
+    if (entry.host !== 'railway' || transitions.length !== 1 || api.name !== 'firstout-api' ||
+        !Number.isSafeInteger(api.runtimeTransition) || api.runtimeTransition < 1)
+      throw new Error('Firstout requires a positive integer runtimeTransition on the Railway API only');
+  } else if (transitions.length) {
+    throw new Error('Runtime transition is supported only for Firstout on Railway');
+  }
   const unsupported = services.filter((service) => entry.host === 'pi' && (service.preDeployCommand || service.startCommand));
   if (unsupported.length)
     throw new Error(`preDeployCommand/startCommand are not sent to the Pi (${unsupported.map((service) => service.name).join(', ')}); nothing was released`);
@@ -192,18 +260,24 @@ export async function deploy({
   if (missing.length)
     throw new Error(`${missing.map((service) => service.name).join(', ')} not found on ${entry.host} for App ${app}; nothing was released`);
 
-  const timeout = Number(env.DEPLOY_TIMEOUT_SECONDS) || 900;
+  const timeout = Math.min(900, Math.max(10, Number(env.DEPLOY_TIMEOUT_SECONDS) || 900));
+  if (app === 'firstout') {
+    return firstoutTransition({ commit, recoverFrom, root, env, host, ids, services, fetch, sleep, log, timeout, inspectImage, revision });
+  }
   const touched = []; // { service, previous }: what to put back, recorded before each change
   const unhealthy = []; // { service, handle }: what to ask the Host about once everything is put back
   const release = async (service, image, rollback = false) => {
     const id = ids.get(service.name);
     const now = await host.read(id);
-    if (!rollback) touched.push({ service, previous: now.image });
+    const touch = { service, previous: now.image };
+    if (!rollback) touched.push(touch);
     const handle = await host.start(id, service, image, rollback, now);
+    touch.handle = handle;
     if (!handle) return log(`${service.name}: already running ${image}`);
     log(`${service.name}: ${rollback ? 'putting back' : 'releasing'} ${image}`);
     unhealthy.push({ service, handle });
-    for (let waited = 0; waited < timeout; waited += POLL_SECONDS) {
+    const deadline = Date.now() + timeout * 1000;
+    for (let waited = 0; waited < timeout && Date.now() < deadline; waited += POLL_SECONDS) {
       await sleep(POLL_SECONDS);
       const status = await host.status(id, handle).catch(() => 'pending'); // one bad poll is not a failed Release
       if (status === 'ok') {
@@ -212,6 +286,7 @@ export async function deploy({
       }
       if (status === 'failed') throw new Error(`${service.name} failed to become healthy on ${image}`);
     }
+    if (handle.uncertain) throw new Error(`${service.name} has an unresolved Railway request for ${image}`);
     throw new Error(`${service.name} was not healthy within ${timeout}s on ${image}`);
   };
 
@@ -220,25 +295,34 @@ export async function deploy({
     log(`Released ${app} at ${commit}`);
   } catch (error) {
     log(`Release of ${app} failed: ${error.message}`);
-    for (const { service, previous } of touched.reverse()) {
+    let incomplete = false;
+    for (const { service, previous, handle } of touched.reverse()) {
+      if (handle?.uncertain) {
+        incomplete = true;
+        log(`${service.name}: recovery incomplete; reconcile the unresolved Railway request before another start`);
+        continue;
+      }
       if (!previous || previous === service.image) {
         log(`${service.name}: ran no other image before this Release; left as it is`);
         continue;
       }
-      await release(service, previous, true).catch((rollbackError) => log(`${service.name}: rollback failed: ${rollbackError.message}`));
+      await release(service, previous, true).catch((rollbackError) => {
+        if (rollbackError.message.includes('unresolved Railway request')) incomplete = true;
+        log(`${service.name}: rollback failed: ${rollbackError.message}`);
+      });
     }
     // Last and best-effort: nothing here can hold up a rollback or change the outcome.
     for (const { service, handle } of unhealthy) {
       const report = await host.report(ids.get(service.name), handle, service).catch((reportError) => `no report from the Host: ${reportError.message}`);
       log(`${service.name}: ${report}`);
     }
-    throw new Error(`Release of ${app} at ${commit} failed`);
+    throw new Error(`Release of ${app} at ${commit} failed${incomplete ? '; recovery incomplete' : ''}`);
   }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const { values } = parseArgs({ options: { app: { type: 'string' }, commit: { type: 'string' } } });
-  deploy(values).catch((error) => {
+  const { values } = parseArgs({ options: { app: { type: 'string' }, commit: { type: 'string' }, 'recover-from': { type: 'string' } } });
+  deploy({ app: values.app, commit: values.commit, recoverFrom: values['recover-from'] }).catch((error) => {
     console.error(error.message);
     process.exit(1);
   });

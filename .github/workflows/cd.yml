@@ -32,6 +32,18 @@ on:
         description: Full commit SHA that CI built on main
         type: string
         required: true
+      recover_from:
+        description: 'Firstout Python recovery only: running Rust SHA after baseline and rollback checks'
+        type: string
+        required: false
+      api_digest:
+        description: 'Firstout manual Rust release: approved API manifest digest'
+        type: string
+        required: false
+      frontend_digest:
+        description: 'Firstout manual Rust release: approved frontend manifest digest'
+        type: string
+        required: false
 
 permissions: {}
 
@@ -49,8 +61,8 @@ jobs:
       group: release-${{ matrix.app }}
       cancel-in-progress: false
     runs-on: ubuntu-latest
-    # Above deploy.mjs's own worst case, so it always gets to finish its rollback: up to 15 min
-    # (DEPLOY_TIMEOUT_SECONDS) per service released and again per service put back. Marrow has four.
+    # Leave room for forward and rollback health checks. Firstout's cross-runtime
+    # path also bounds provider calls and the wait for each API deployment to be removed.
     timeout-minutes: 150
     permissions:
       contents: read
@@ -58,22 +70,76 @@ jobs:
     env:
       APP: ${{ matrix.app }}
       COMMIT: ${{ inputs.commit }}
+      RECOVER_FROM: ${{ inputs.recover_from }}
     steps:
+      - name: Validate release inputs
+        timeout-minutes: 1
+        env:
+          INPUT_API_DIGEST: ${{ inputs.api_digest }}
+          INPUT_FRONTEND_DIGEST: ${{ inputs.frontend_digest }}
+        shell: bash
+        run: |
+          [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo "Use a full commit SHA"; exit 1; }
+          if [[ "$APP" == firstout || -n "$RECOVER_FROM" ]]; then
+            [[ "$APP" == firstout && "$GITHUB_REF" == refs/heads/main ]] || { echo "Firstout releases and its recovery input require main"; exit 1; }
+          fi
+          if [[ -n "$RECOVER_FROM" ]]; then
+            [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$RECOVER_FROM" =~ ^[0-9a-f]{40}$ ]] || { echo "Recovery requires a manual dispatch and a full running Rust SHA"; exit 1; }
+          fi
+          if [[ "$APP" == firstout && "$GITHUB_EVENT_NAME" == workflow_dispatch && -z "$RECOVER_FROM" ]]; then
+            [[ "$INPUT_API_DIGEST" =~ ^sha256:[0-9a-f]{64}$ && "$INPUT_FRONTEND_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] ||
+              { echo "Manual Rust releases require both approved image digests"; exit 1; }
+          fi
       - uses: actions/checkout@v7
+        timeout-minutes: 5
         with:
+          fetch-depth: ${{ matrix.app == 'firstout' && '0' || '1' }}
           persist-credentials: false
-      - name: Every image of the App exists for this commit
-        shell: bash # pipefail: a failing deployables.mjs must not leave an empty-but-passing list
+      - name: Registry login
+        timeout-minutes: 2
+        shell: bash
         env:
           GITHUB_TOKEN: ${{ github.token }}
+        run: docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<< "$GITHUB_TOKEN"
+      - name: Read Firstout digests from this CI attempt
+        if: matrix.app == 'firstout' && github.event_name == 'push'
+        timeout-minutes: 3
+        uses: actions/download-artifact@v4
+        with:
+          name: firstout-images-${{ github.run_attempt }}
+          path: release-images
+      - name: Select Firstout Rust image digests
+        if: matrix.app == 'firstout' && inputs.recover_from == ''
+        timeout-minutes: 1
+        shell: bash
+        env:
+          INPUT_API_DIGEST: ${{ inputs.api_digest }}
+          INPUT_FRONTEND_DIGEST: ${{ inputs.frontend_digest }}
         run: |
-          docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<< "$GITHUB_TOKEN"
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            api=$(cat release-images/firstout-backend)
+            frontend=$(cat release-images/firstout-frontend)
+          else
+            api=$INPUT_API_DIGEST
+            frontend=$INPUT_FRONTEND_DIGEST
+          fi
+          [[ "$api" =~ ^sha256:[0-9a-f]{64}$ && "$frontend" =~ ^sha256:[0-9a-f]{64}$ ]] ||
+            { echo "Missing or invalid Firstout release digests"; exit 1; }
+          printf 'FIRSTOUT_API_DIGEST=%s\nFIRSTOUT_FRONTEND_DIGEST=%s\n' "$api" "$frontend" >> "$GITHUB_ENV"
+      - name: Every image of the App exists for this commit
+        if: matrix.app != 'firstout'
+        timeout-minutes: 5
+        shell: bash
+        run: |
           node .github/deploy/deployables.mjs | jq -r --arg app "$APP" '.[] | select(.app == $app) | .projects[].image' > images
           test -s images
           xargs -I{} docker manifest inspect "{}:$COMMIT" < images > /dev/null
       - name: Release
-        run: node .github/deploy/deploy.mjs --app "$APP" --commit "$COMMIT"
+        run: node .github/deploy/deploy.mjs --app "$APP" --commit "$COMMIT" --recover-from "$RECOVER_FROM"
         env:
-          RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
+          RAILWAY_TOKEN: ${{ (matrix.app == 'firstout' && secrets.FIRSTOUT_RAILWAY_TOKEN) || (matrix.app != 'firstout' && secrets.RAILWAY_TOKEN) || '' }}
+          FIRSTOUT_PYTHON_RECOVERY_COMMIT: ${{ vars.FIRSTOUT_PYTHON_RECOVERY_COMMIT }}
+          FIRSTOUT_PYTHON_API_DIGEST: ${{ vars.FIRSTOUT_PYTHON_API_DIGEST }}
+          FIRSTOUT_PYTHON_FRONTEND_DIGEST: ${{ vars.FIRSTOUT_PYTHON_FRONTEND_DIGEST }}
           COOLIFY_URL: ${{ secrets.COOLIFY_URL }}
           COOLIFY_TOKEN: ${{ secrets.COOLIFY_TOKEN }}

@@ -24,28 +24,26 @@ cleanup message is expected. No manual Redis flush is required.
 
 ## Disposable Firstout fixture
 
-Run from the repository root with Firstout's locked Python environment installed.
+Run from the repository root, with the [Rust toolchain and libraries](../../firstout/AGENTS.md#rust)
+and `psql` installed.
 Use a fresh, dedicated PostgreSQL container; these commands never target a live
 database. The fixture refuses a nonempty database and database names outside
-`firstout_checkout_*`. It creates model tables and canonical tenant RLS for the
-walkthrough; it does not validate Alembic migrations.
+`firstout_checkout_*`. It runs the real migrations and turns on tenant RLS the way
+an operator does.
 
 ```bash
 docker run -d --name daskasas-checkout-firstout \
   -e POSTGRES_USER=firstout -e POSTGRES_PASSWORD=local-only-firstout \
   -e POSTGRES_DB=firstout_checkout_local \
-  -p 127.0.0.1:15433:5432 postgres:16
+  -p 127.0.0.1:15433:5432 postgres:18
 
-apps/firstout/backend/.venv/bin/python apps/firstout/backend/scripts/local_storefront_fixture.py \
-  seed --state-dir /tmp/daskasas-checkout-firstout
-
-apps/firstout/backend/.venv/bin/python apps/firstout/backend/scripts/local_storefront_fixture.py \
-  serve --state-dir /tmp/daskasas-checkout-firstout
+apps/firstout/backend/scripts/local-storefront-fixture.sh seed /tmp/daskasas-checkout-firstout
+apps/firstout/backend/scripts/local-storefront-fixture.sh serve /tmp/daskasas-checkout-firstout
 ```
 
-Wait for PostgreSQL readiness before `seed`. The API binds to `127.0.0.1:18003`.
-The script clears inherited credentials, rejects a `.env` in its state directory,
-disables reminder emails and blocks non-loopback DNS/TCP connections. It serves
+Wait for PostgreSQL readiness before `seed`. The API listens on port 18003.
+The script passes on no inherited credentials and rejects a `.env` in its state
+directory, so the API knows no provider it could call. It serves
 through a non-owner `NOSUPERUSER NOBYPASSRLS` database role with enforced tenant
 isolation. `fixture.json` contains synthetic IDs; `commerce.env` contains the
 local machine-API settings. The single fixture SKU costs R1,150 including VAT and

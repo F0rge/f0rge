@@ -172,7 +172,6 @@ before reopening. Use an isolated restore, not an overwrite of live data.
 
 ```bash
 cd apps/storefront/commerce && npm test -- --testPathPattern=storefront-recovery
-cd apps/firstout/backend && uv run pytest tests/test_storefront_recovery.py -q
 ```
 
 These tests encode the state machine. They are not evidence that a live

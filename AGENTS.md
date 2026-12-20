@@ -50,7 +50,7 @@ Nib is a personal macOS SwiftUI app that transcribes a handwritten bullet journa
 
 For Firstout changes, branch from the current `origin/main` and open the pull request against `main`.
 
-Furniture retailer back office. Nested [`apps/firstout/AGENTS.md`](apps/firstout/AGENTS.md). **Own Railway project** — do **not** add Firstout services, Postgres, or buckets to the Marrow project (`a633a271-…`). Live hosts (tracking `main`): https://firstout.co.za and https://api.firstout.co.za (`/docs` for Swagger). Local ports `:8003` / `:3003` / Postgres `:5433`. Its existing UI uses IBM Carbon rather than `@f0rge/ui`; this is legacy inventory, not an approved exception to the Primer ADR.
+Furniture retailer back office. Nested [`apps/firstout/AGENTS.md`](apps/firstout/AGENTS.md). **Own Railway project** — do **not** add Firstout services, Postgres, or buckets to the Marrow project (`a633a271-…`). Live hosts (tracking `main`): https://firstout.co.za and https://api.firstout.co.za (`/docs` for Swagger). Local ports `:8003` / `:3003` / Postgres `:5433`. Its backend is Rust (Actix Web, Diesel). Its existing UI uses IBM Carbon rather than `@f0rge/ui`; this is legacy inventory, not an approved exception to the Primer ADR.
 
 ## apps/storefront
 
@@ -76,7 +76,7 @@ Do not open a `develop` branch workflow. A remote `develop` ref may still exist;
 Two workflows, read top to bottom. Terms (Project, App, Host, Artifact, Release) are defined in [the Delivery glossary](.github/CONTEXT.md).
 
 - **CI** ([`ci.yml`](.github/workflows/ci.yml)): a plan job asks Nx what is affected. Language jobs (Python, TypeScript, Rust, Swift) run only when their language is affected. The Swift job runs `apps/nib/scripts/swift.sh` build, test and bundle directly on a macOS runner, without `nx affected`. Alongside them, one image job per affected App builds each deployable Project's Artifact, starts it and calls its health endpoint. `merge-gate` is the single required check; when it passes it marks the tested tree, and `main` skips the language jobs when every new commit's tree is already marked. No browser e2e in CI.
-- **CD** ([`cd.yml`](.github/workflows/cd.yml)): the last job of CI on `main`. One job per affected App releases that commit's Artifacts to its Host, migrations first. A failed Release puts each service back on the image it ran before and fails the run.
+- **CD** ([`cd.yml`](.github/workflows/cd.yml)): the last job of CI on `main`. One job per affected App releases that commit's Artifacts to its Host, migrations first. On failure, CD attempts to restore the previous images and fails the run. If Firstout’s frontend deployment is unresolved, recovery can leave the promoted API running. See [P-054](docs/adr/operations.md#p-054).
 - **Per Project**: a deploy block in `project.json` (`metadata.deploy`) names the Host and its services. `node .github/deploy/deployables.mjs` lists every App.
 - **By hand**: `gh workflow run cd.yml -f app=<app> -f commit=<sha>`. Details and accepted ceilings: [`.github/deploy/README.md`](.github/deploy/README.md).
 

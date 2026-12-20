@@ -213,7 +213,7 @@ A SKU's Sell multiple and Minimum quantity ([ADR 0005](adr/0005-sale-quantity-ru
 - **No going back to a pre-merge image**: a failed Release reverts the images
   automatically and leaves the schema at 120, and automatic recovery never
   downgrades the database. A manual `cd.yml` redeploy of Firstout at a pre-merge
-  commit is refused by `release_migrate`, so recovery is a fix forward.
+  commit is refused by `release`, so recovery is a fix forward.
   DasKasas and Marrow can be redeployed by hand at the previous commit.
 - **Release window**: the old API keeps serving while the migration has run and
   before the new image is promoted. Every new SKU column is nullable or has a

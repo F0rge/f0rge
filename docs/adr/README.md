@@ -14,13 +14,13 @@ The decisions were reconstructed from the 7 November 2026 architecture conversat
 - **Conditional** is not accepted policy. Do not make it mandatory.
 - **Proposed enforcement** names a check that is not installed. Do not describe it as CI.
 - **Static evidence** is what a read-only look at `f155a2ba` found. It is not a live Railway, Coolify, Pi, or database grant check.
-- **Approved exception:** none. Legacy apps are migration inventory. Do not call them grandfathered.
+- **Approved exception.** [P-046](delivery.md#p-046) permits digest pinning for Firstout API and frontend images. Legacy apps remain migration inventory.
 
 ## New work versus what is already here
 
 New apps use the accepted stack: Rust and Actix Web for HTTP, Diesel for PostgreSQL, PostgreSQL as the database, a standalone React frontend with strict TypeScript, Vite, actual Primer, TanStack Query, TanStack Router, and TanStack Form. Shared UI bricks are Primer components, not a lookalike. Follow [P-005](governance.md#p-005) for Leo's review and automatic squash merging; a reviewed merge releases the affected Apps ([P-006](governance.md#p-006)). Every PR includes the ADR Check for its touched domains required by P-003, written with the [`pr` skill](../../.agents/skills/pr/SKILL.md). The table below is the decision index, not a compliance assessment. ADR compliance is judged in review, not by CI ([P-004](governance.md#p-004)).
 
-Apps already in the tree — Marrow, Firstout, environment-monitor, DasKasas storefront, Airflow, and the Swift iOS client — keep their current commands and safety rules. Their Python, Next.js, Medusa, Carbon, shadcn, Mantine, and SQLite files are legacy inventory. They are not approved exceptions and they are not migrated by these records.
+The Firstout backend is Rust since December 2026 ([its record](../../apps/firstout/docs/adr/0011-rust-backend.md)). The other apps already in the tree — Marrow, the Firstout frontend, environment-monitor, DasKasas storefront, Airflow, and the Swift iOS client — keep their current commands and safety rules. Their Python, Next.js, Medusa, Carbon, shadcn, Mantine, and SQLite files are legacy inventory. They are not approved exceptions and they are not migrated by these records.
 
 New native macOS or iOS apps follow [P-065](frontend.md#p-065) instead: SwiftUI, optionally local SQLite, and Primer's design tokens.
 
@@ -93,7 +93,7 @@ Every pull request into `main` includes an ADR Check for the domains it touches 
 | P-043 | Tests use the actual database engine | Accepted | Test against the actual chosen database engine, not a convenient substitute. | [P-043](development.md#p-043) |
 | P-044 | Reviewed dependency upgrades | Accepted | Shared dependency upgrades are reviewed and tested against affected apps; no silent production upgrades. | [P-044](development.md#p-044) |
 | P-045 | Host recorded per Project | Accepted | No release tags. The Host is recorded once per deployable Project in its `project.json` deploy block; release history is the App's GitHub environment. | [P-045](delivery.md#p-045) |
-| P-046 | Artifacts built once in CI | Accepted | Each Artifact is built once in CI and released by commit tag; public unless a build needs a secret. | [P-046](delivery.md#p-046) |
+| P-046 | Artifacts built once in CI | Accepted | CI builds each Artifact once. Releases use commit tags. Firstout also pins API and frontend digests. Artifacts are public unless a build needs a secret. | [P-046](delivery.md#p-046) |
 | P-047 | Approved host migration | Accepted | Moving an app between Pi and Railway needs explicit migration, cutover and recovery approval. | [P-047](delivery.md#p-047) |
 | P-048 | Coolify pulls on the Pi | Accepted | Coolify is the Pi's managed puller; no custom release agent and no routine agent SSH for Releases. | [P-048](delivery.md#p-048) |
 | P-049 | Protected gateway and origins | Accepted | One protected gateway with app subdomains; block origin bypass. | [P-049](delivery.md#p-049) |

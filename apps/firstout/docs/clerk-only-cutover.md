@@ -45,8 +45,7 @@ Official references: [Clerk organisation configuration](https://clerk.com/docs/g
 5. Run the new code's read-only gate using the restricted runtime URL and server-only Clerk settings, after schema/grants are prepared:
 
    ```bash
-   cd apps/firstout/backend
-   uv run python -m app.commands.clerk_only_preflight
+   /app/operator clerk-preflight
    ```
 
    It must report readiness and exit successfully. Missing schema/grants, broken staff bindings or an enabled legacy portal account without an approved binding stop the release. Never print database URLs or credentials. This command does not log staff in or prove their personal passwords.

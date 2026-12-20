@@ -38,7 +38,7 @@ type OrderForActions = Pick<
 };
 
 /**
- * What the server allows (services/sales_orders.py) for a user with `sales.orders`.
+ * What the server allows (backend/src/domain/sales_orders.rs) for a user with `sales.orders`.
  * Imported history is read-only. Storefront orders also refuse cancel; only the server knows.
  * The invoice issues unheld lines from the order's location, so an order with no location
  * and an unheld line cannot be invoiced (`invoiceNeedsLocation`), and nothing can set one.

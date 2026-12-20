@@ -12,7 +12,7 @@ Production now runs schema revision 082 with revisions 079–082 applied and all
 
 ## Inventory and tested snapshots before changes
 
-1. Identify the exact Firstout project, environment, services, source, image, Alembic revision and runtime role. Before an ownership backfill, confirm one bootstrap team or obtain an explicit mapping; do not guess ownership when additional teams exist.
+1. Identify the exact Firstout project, environment, services, source, image, schema revision and runtime role. Before an ownership backfill, confirm one bootstrap team or obtain an explicit mapping; do not guess ownership when additional teams exist.
 2. Inventory staff UUID, email, display name, disabled state, token version, home team, default location, role and exact permission set in restricted operator storage. Include custom roles and disabled identities; distinguish system actors. Compare hashes inside the database only. Never emit hashes, tokens, credentials or connection strings in evidence.
 3. Stream `pg_dump --format=custom` directly into encryption inside the existing Firstout hosting boundary, outside `PGDATA`. Use directory mode 0700 and archive/key/comparison mode 0600. Record source, time, encrypted bytes and SHA-256. Do not add a public database TCP proxy or export production payloads to a workstation.
 4. Decrypt and restore with `pg_restore --exit-on-error --no-owner --no-privileges` into a verified disposable target within that boundary. Disable external storage writes and LLM requests. Compare every table count and exact staff/hash/token/grant state internally; publish aggregate comparisons only. Verify synthetic login, representative reads and cookie compatibility. An untested archive does not pass.
@@ -26,13 +26,13 @@ Use a short-lived feature branch and PR into `main`, independent review and gree
 
 Compare the clean tested operator source against the actual runtime before migration/import operations. The release checked an exact 456-file operator/runtime manifest, SHA-256 `dc62199f1aa5aa2757a64b4936221d9eabe2b0a91ab9471ec4aab44955b80214`. The CI-tested PR heads and their deployed squash commits have identical source trees. This is source equality, not a claim that CI and Railway produced identical binary artifacts; verification links are in the release evidence.
 
-The API's actual preDeploy command sets its migration process `DATABASE_URL` from `MIGRATION_DATABASE_URL`, with fallback to `DATABASE_URL`, then runs `alembic upgrade head`. The serving API must use only the restricted runtime connection. Keep the owner connection confined to the approved migration/operator boundary. Never put either URL on an argv or into logs.
+The API's pre-deploy command, `/app/release`, migrates as `MIGRATION_DATABASE_URL`, with fallback to `DATABASE_URL` ([how](../backend/db/README.md#the-release)). The serving API must use only the restricted runtime connection. Keep the owner connection confined to the approved migration/operator boundary. Never put either URL on an argv or into logs.
 
 The frontend's live repository-config path was unset during this release. Its actual Railway healthcheck path was explicitly set to `/healthz`, matching the checked-in configuration. Exact GET `/healthz` returns generic liveness before host/auth guards because Railway probes use `healthcheck.railway.app`. Other unknown-host application routes remain rejected. A green liveness response does not prove login, onboarding or tenant separation.
 
 ## Schema preparation and explicit RLS activation
 
-Revisions 079/080 preserve home identity/grants and backfill business ownership, scoped keys and tenant foreign keys; 081 prepares business-table policies; 082 adds tenant invitation storage and its policy. Revision 080 changes row-ownership columns, not PostgreSQL table owners. Revisions 079–082 have now been applied to production. Routine Alembic execution does not activate/deactivate RLS; explicit operator cutover does. Do not stamp an environment-conditioned no-op as an applied security migration.
+Revisions 079/080 preserve home identity/grants and backfill business ownership, scoped keys and tenant foreign keys; 081 prepares business-table policies; 082 adds tenant invitation storage and its policy. Revision 080 changes row-ownership columns, not PostgreSQL table owners. Revisions 079–082 have now been applied to production. A release does not activate/deactivate RLS; explicit operator cutover does. Do not stamp an environment-conditioned no-op as an applied security migration.
 
 The code's default `single_home` mode is for pre-cutover compatibility with exactly the original home, legacy login and no Clerk/signup/import. It logs that database tenant isolation is not enforced and refuses extra teams or already-active tenant RLS. It does not describe the current multi-tenant production mode. `COOKIE_SECURE` selects cookie transport only, not isolation.
 
@@ -44,8 +44,7 @@ For an initial cutover on a separately rehearsed single-home installation:
 4. Stop traffic and relevant background work for the cutover. Never run the compatibility owner-credential API concurrently with multi-tenant activation. In the restricted operator environment, with runtime `DATABASE_URL`, owner `MIGRATION_DATABASE_URL`, enforced mode and the proxy secret, run:
 
    ```bash
-   cd apps/firstout/backend
-   uv run python -m app.commands.tenant_cutover activate
+   /app/operator tenant-cutover activate
    ```
 
 5. The command checks runtime role/ownership/grants, endpoint identity and canonical policies before transactional activation. It commits, then verifies through the runtime connection. A pre-commit failure rolls back activation; a post-commit verification failure leaves RLS active until inspected. Never assume rollback occurred.
@@ -101,7 +100,7 @@ New storage references use `tenants/{team_id}/…`; retain old references until 
 
 Stop rollout on lost staff access/grants, cross-tenant reads/writes, missing assets, invalid runtime role or unexplained migration differences. Close new signup entry points and pause relevant jobs while retaining legacy access. Preserve imported identities, hashes, token versions and memberships. Revert to a recorded schema-compatible application revision/image only after checking compatibility.
 
-Before any additional tenant exists, a separately approved, rehearsed rollback can stop traffic/jobs, set single-home mode and Clerk/signup/import OFF, and run `uv run python -m app.commands.tenant_cutover deactivate` using the owner boundary. It must refuse anything other than the original home. **This path is forbidden now that additional production tenants exist.** Keep enforced isolation and repair or restore to an isolated replacement; disabling RLS is never a leak workaround.
+Before any additional tenant exists, a separately approved, rehearsed rollback can stop traffic/jobs, set single-home mode and Clerk/signup/import OFF, and run `/app/operator tenant-cutover deactivate` using the owner boundary. It must refuse anything other than the original home. **This path is forbidden now that additional production tenants exist.** Keep enforced isolation and repair or restore to an isolated replacement; disabling RLS is never a leak workaround.
 
 For destructive failures, halt writes, restore the tested encrypted snapshot into an isolated replacement, compare staff/document inventories and sign-ins, then perform a separately approved connection cutover. Retain the failed database for investigation. Scoped uniqueness can prevent downgrade once tenants share natural keys; never delete conflicting rows to force a downgrade. Same-volume snapshot retention is not independent disaster recovery.
 

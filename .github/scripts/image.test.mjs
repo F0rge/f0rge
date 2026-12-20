@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { cacheFlags, words } from './image.mjs';
+import { cacheFlags, pushedDigest, words } from './image.mjs';
 
 test('a command splits into words without a shell', () => {
   assert.deepEqual(words('medusa db:migrate && medusa exec x.js'), ['medusa', 'db:migrate', '&&', 'medusa', 'exec', 'x.js']);
@@ -30,4 +30,13 @@ test('main writes the layer cache, and a failed write does not fail the build', 
 
 test('an engine that cannot export a cache builds without one', () => {
   assert.deepEqual(cacheFlags('app', { containerd: false, push: true }), { read: [], write: [] });
+});
+
+test('image receipt uses the manifest digest of the requested commit push', () => {
+  const commit = 'a'.repeat(40);
+  const digest = 'sha256:' + 'b'.repeat(64);
+  const line = `${commit}: digest: ${digest} size: 2020`;
+  assert.equal(pushedDigest(`layer: pushed\n${line}\n`, commit), digest);
+  for (const output of ['layer: pushed', line.replace(commit, 'c'.repeat(40)), line + '\n' + line])
+    assert.throws(() => pushedDigest(output, commit), /no unique manifest digest/);
 });

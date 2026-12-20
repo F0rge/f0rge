@@ -1,0 +1,2248 @@
+[
+  {
+    "name": "accounts_find",
+    "tab": "Books / Ledger",
+    "description": "Find active ledger accounts by name or account code.",
+    "permissions": [],
+    "effect": "read",
+    "related_tabs": [],
+    "schema": {
+      "additionalProperties": false,
+      "properties": {
+        "limit": {
+          "default": 10,
+          "maximum": 25,
+          "minimum": 1,
+          "title": "Limit",
+          "type": "integer"
+        },
+        "offset": {
+          "default": 0,
+          "maximum": 2147483647,
+          "minimum": 0,
+          "title": "Offset",
+          "type": "integer"
+        },
+        "query": {
+          "anyOf": [
+            {
+              "maxLength": 120,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Query"
+        }
+      },
+      "title": "FindRecords",
+      "type": "object"
+    }
+  },
+  {
+    "name": "adjustments_find",
+    "tab": "Stock / Adjustments",
+    "description": "Find stock adjustments by status and check their location.",
+    "permissions": [],
+    "effect": "read",
+    "related_tabs": [],
+    "schema": {
+      "additionalProperties": false,
+      "properties": {
+        "limit": {
+          "default": 10,
+          "maximum": 25,
+          "minimum": 1,
+          "title": "Limit",
+          "type": "integer"
+        },
+        "offset": {
+          "default": 0,
+          "maximum": 2147483647,
+          "minimum": 0,
+          "title": "Offset",
+          "type": "integer"
+        },
+        "query": {
+          "anyOf": [
+            {
+              "maxLength": 120,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Query"
+        }
+      },
+      "title": "FindRecords",
+      "type": "object"
+    }
+  },
+  {
+    "name": "audit_events_find",
+    "tab": "Admin / Audit log",
+    "description": "Search the audit log visible to you for users, actions, and MCP operations.",
+    "permissions": [],
+    "effect": "read",
+    "related_tabs": [],
+    "schema": {
+      "additionalProperties": false,
+      "properties": {
+        "limit": {
+          "default": 10,
+          "maximum": 25,
+          "minimum": 1,
+          "title": "Limit",
+          "type": "integer"
+        },
+        "offset": {
+          "default": 0,
+          "maximum": 2147483647,
+          "minimum": 0,
+          "title": "Offset",
+          "type": "integer"
+        },
+        "query": {
+          "anyOf": [
+            {
+              "maxLength": 120,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Query"
+        }
+      },
+      "title": "FindRecords",
+      "type": "object"
+    }
+  },
+  {
+    "name": "bank_unmatched_counts",
+    "tab": "Books / Bank reconciliation",
+    "description": "Count unmatched bank statement lines by bank account.",
+    "permissions": [],
+    "effect": "read",
+    "related_tabs": [],
+    "schema": {
+      "additionalProperties": false,
+      "properties": {
+        "limit": {
+          "default": 10,
+          "maximum": 25,
+          "minimum": 1,
+          "title": "Limit",
+          "type": "integer"
+        },
+        "offset": {
+          "default": 0,
+          "maximum": 2147483647,
+          "minimum": 0,
+          "title": "Offset",
+          "type": "integer"
+        }
+      },
+      "title": "PageArguments",
+      "type": "object"
+    }
+  },
+  {
+    "name": "bills_find",
+    "tab": "Books / Bills",
+    "description": "Find supplier bills, their approval and payment status.",
+    "permissions": [],
+    "effect": "read",
+    "related_tabs": [],
+    "schema": {
+      "additionalProperties": false,
+      "properties": {
+        "limit": {
+          "default": 10,
+          "maximum": 25,
+          "minimum": 1,
+          "title": "Limit",
+          "type": "integer"
+        },
+        "offset": {
+          "default": 0,
+          "maximum": 2147483647,
+          "minimum": 0,
+          "title": "Offset",
+          "type": "integer"
+        },
+        "query": {
+          "anyOf": [
+            {
+              "maxLength": 120,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Query"
+        }
+      },
+      "title": "FindRecords",
+      "type": "object"
+    }
+  },
+  {
+    "name": "books_periods_list",
+    "tab": "Books / VAT and periods",
+    "description": "List accounting periods and their lock status.",
+    "permissions": [],
+    "effect": "read",
+    "related_tabs": [],
+    "schema": {
+      "additionalProperties": false,
+      "properties": {
+        "limit": {
+          "default": 10,
+          "maximum": 25,
+          "minimum": 1,
+          "title": "Limit",
+          "type": "integer"
+        },
+        "offset": {
+          "default": 0,
+          "maximum": 2147483647,
+          "minimum": 0,
+          "title": "Offset",
+          "type": "integer"
+        }
+      },
+      "title": "PageArguments",
+      "type": "object"
+    }
+  },
+  {
+    "name": "business_settings",
+    "tab": "Admin / Settings directory",
+    "description": "Show configured company, currency, tax, receiving, till, payment and label defaults.",
+    "permissions": [],
+    "effect": "read",
+    "related_tabs": [
+      "Admin / Company",
+      "Admin / Locations",
+      "Admin / Operations",
+      "Admin / Labels"
+    ],
+    "schema": {
+      "additionalProperties": false,
+      "properties": {},
+      "title": "Arguments",
+      "type": "object"
+    }
+  },
+  {
+    "name": "catalogue_search",
+    "tab": "Catalogue / Catalogue",
+    "description": "Find active products by name, SKU code or barcode.",
+    "permissions": [],
+    "effect": "read",
+    "related_tabs": [],
+    "schema": {
+      "additionalProperties": false,
+      "properties": {
+        "limit": {
+          "default": 10,
+          "maximum": 25,
+          "minimum": 1,
+          "title": "Limit",
+          "type": "integer"
+        },
+        "offset": {
+          "default": 0,
+          "maximum": 2147483647,
+          "minimum": 0,
+          "title": "Offset",
+          "type": "integer"
+        },
+        "query": {
+          "maxLength": 120,
+          "minLength": 1,
+          "title": "Query",
+          "type": "string"
+        }
+      },
+      "required": [
+        "query"
+      ],
+      "title": "FindProducts",
+      "type": "object"
+    }
+  },
+  {
+    "name": "credit_notes_find",
+    "tab": "Books / Credit notes",
+    "description": "Find credit notes by number and identify the corresponding invoice.",
+    "permissions": [],
+    "effect": "read",
+    "related_tabs": [],
+    "schema": {
+      "additionalProperties": false,
+      "properties": {
+        "limit": {
+          "default": 10,
+          "maximum": 25,
+          "minimum": 1,
+          "title": "Limit",
+          "type": "integer"
+        },
+        "offset": {
+          "default": 0,
+          "maximum": 2147483647,
+          "minimum": 0,
+          "title": "Offset",
+          "type": "integer"
+        },
+        "query": {
+          "anyOf": [
+            {
+              "maxLength": 120,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Query"
+        }
+      },
+      "title": "FindRecords",
+      "type": "object"
+    }
+  },
+  {
+    "name": "current_business",
+    "tab": "Admin / Organisation",
+    "description": "Identify the business in which this token acts.",
+    "permissions": [
+      "users.manage"
+    ],
+    "effect": "read",
+    "related_tabs": [],
+    "schema": {
+      "additionalProperties": false,
+      "properties": {},
+      "title": "Arguments",
+      "type": "object"
+    }
+  },
+  {
+    "name": "current_token",
+    "tab": "Admin / MCP tokens",
+    "description": "Identify the personal token used for this request and when it expires.",
+    "permissions": [],
+    "effect": "read",
+    "related_tabs": [
+      "Admin / Integrations"
+    ],
+    "schema": {
+      "additionalProperties": false,
+      "properties": {},
+      "title": "Arguments",
+      "type": "object"
+    }
+  },
+  {
+    "name": "customers_find",
+    "tab": "Sales / Customers",
+    "description": "Find an active customer by name to prepare a quote.",
+    "permissions": [],
+    "effect": "read",
+    "related_tabs": [],
+    "schema": {
+      "additionalProperties": false,
+      "properties": {
+        "limit": {
+          "default": 10,
+          "maximum": 25,
+          "minimum": 1,
+          "title": "Limit",
+          "type": "integer"
+        },
+        "offset": {
+          "default": 0,
+          "maximum": 2147483647,
+          "minimum": 0,
+          "title": "Offset",
+          "type": "integer"
+        },
+        "query": {
+          "anyOf": [
+            {
+              "maxLength": 120,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Query"
+        }
+      },
+      "title": "FindRecords",
+      "type": "object"
+    }
+  },
+  {
+    "name": "deliveries_find",
+    "tab": "Sales / Deliveries",
+    "description": "Find deliveries, scheduled dates and loading status.",
+    "permissions": [],
+    "effect": "read",
+    "related_tabs": [],
+    "schema": {
+      "additionalProperties": false,
+      "properties": {
+        "limit": {
+          "default": 10,
+          "maximum": 25,
+          "minimum": 1,
+          "title": "Limit",
+          "type": "integer"
+        },
+        "offset": {
+          "default": 0,
+          "maximum": 2147483647,
+          "minimum": 0,
+          "title": "Offset",
+          "type": "integer"
+        },
+        "query": {
+          "anyOf": [
+            {
+              "maxLength": 120,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Query"
+        }
+      },
+      "title": "FindRecords",
+      "type": "object"
+    }
+  },
+  {
+    "name": "document_number_formats",
+    "tab": "Admin / Documents",
+    "description": "List configured document numbering prefixes and number widths.",
+    "permissions": [],
+    "effect": "read",
+    "related_tabs": [
+      "Admin / Settings directory"
+    ],
+    "schema": {
+      "additionalProperties": false,
+      "properties": {
+        "limit": {
+          "default": 10,
+          "maximum": 25,
+          "minimum": 1,
+          "title": "Limit",
+          "type": "integer"
+        },
+        "offset": {
+          "default": 0,
+          "maximum": 2147483647,
+          "minimum": 0,
+          "title": "Offset",
+          "type": "integer"
+        }
+      },
+      "title": "PageArguments",
+      "type": "object"
+    }
+  },
+  {
+    "name": "home_summary",
+    "tab": "Home",
+    "description": "Summarise the quantities currently on hand and on order in your business.",
+    "permissions": [],
+    "effect": "read",
+    "related_tabs": [],
+    "schema": {
+      "additionalProperties": false,
+      "properties": {},
+      "title": "Arguments",
+      "type": "object"
+    }
+  },
+  {
+    "name": "inventory_import_check_csv",
+    "tab": "Stock / Import",
+    "description": "Check inventory CSV column names and sample row format before uploading in Firstout.",
+    "permissions": [
+      "catalogue.mutate"
+    ],
+    "effect": "read",
+    "related_tabs": [],
+    "schema": {
+      "additionalProperties": false,
+      "properties": {
+        "csv_text": {
+          "description": "Inventory CSV header and sample rows.",
+          "maxLength": 8192,
+          "minLength": 1,
+          "title": "Csv Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "csv_text"
+      ],
+      "title": "InventoryCsv",
+      "type": "object"
+    }
+  },
+  {
+    "name": "invoices_find",
+    "tab": "Books / Invoices",
+    "description": "Find invoices, due dates and payment status.",
+    "permissions": [],
+    "effect": "read",
+    "related_tabs": [],
+    "schema": {
+      "additionalProperties": false,
+      "properties": {
+        "limit": {
+          "default": 10,
+          "maximum": 25,
+          "minimum": 1,
+          "title": "Limit",
+          "type": "integer"
+        },
+        "offset": {
+          "default": 0,
+          "maximum": 2147483647,
+          "minimum": 0,
+          "title": "Offset",
+          "type": "integer"
+        },
+        "query": {
+          "anyOf": [
+            {
+              "maxLength": 120,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Query"
+        }
+      },
+      "title": "FindRecords",
+      "type": "object"
+    }
+  },
+  {
+    "name": "journals_create_draft",
+    "tab": "Books / Ledger",
+    "description": "Prepare a balanced draft journal for review. Posting is a separate staff action.",
+    "permissions": [
+      "books.mutate"
+    ],
+    "effect": "write",
+    "related_tabs": [],
+    "schema": {
+      "$defs": {
+        "LedgerLine": {
+          "additionalProperties": false,
+          "properties": {
+            "account_id": {
+              "format": "uuid",
+              "title": "Account Id",
+              "type": "string"
+            },
+            "debit_zar": {
+              "anyOf": [
+                {
+                  "minimum": 0.0,
+                  "type": "number"
+                },
+                {
+                  "pattern": "^(?!^[-+.]*$)[+-]?0*(?:\\d{0,12}|(?=[\\d.]{1,15}0*$)\\d{0,12}\\.\\d{0,2}0*$)",
+                  "type": "string"
+                }
+              ],
+              "default": "0",
+              "title": "Debit Zar"
+            },
+            "credit_zar": {
+              "anyOf": [
+                {
+                  "minimum": 0.0,
+                  "type": "number"
+                },
+                {
+                  "pattern": "^(?!^[-+.]*$)[+-]?0*(?:\\d{0,12}|(?=[\\d.]{1,15}0*$)\\d{0,12}\\.\\d{0,2}0*$)",
+                  "type": "string"
+                }
+              ],
+              "default": "0",
+              "title": "Credit Zar"
+            }
+          },
+          "required": [
+            "account_id"
+          ],
+          "title": "LedgerLine",
+          "type": "object"
+        }
+      },
+      "additionalProperties": false,
+      "properties": {
+        "entry_date": {
+          "format": "date",
+          "title": "Entry Date",
+          "type": "string"
+        },
+        "lines": {
+          "items": {
+            "$ref": "#/$defs/LedgerLine"
+          },
+          "maxItems": 50,
+          "minItems": 2,
+          "title": "Lines",
+          "type": "array"
+        },
+        "memo": {
+          "anyOf": [
+            {
+              "maxLength": 512,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Memo"
+        }
+      },
+      "required": [
+        "entry_date",
+        "lines"
+      ],
+      "title": "JournalDraft",
+      "type": "object"
+    }
+  },
+  {
+    "name": "journals_find",
+    "tab": "Books / Ledger",
+    "description": "Find journals and check their entry date and posting status.",
+    "permissions": [],
+    "effect": "read",
+    "related_tabs": [],
+    "schema": {
+      "additionalProperties": false,
+      "properties": {
+        "limit": {
+          "default": 10,
+          "maximum": 25,
+          "minimum": 1,
+          "title": "Limit",
+          "type": "integer"
+        },
+        "offset": {
+          "default": 0,
+          "maximum": 2147483647,
+          "minimum": 0,
+          "title": "Offset",
+          "type": "integer"
+        },
+        "query": {
+          "anyOf": [
+            {
+              "maxLength": 120,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Query"
+        }
+      },
+      "title": "FindRecords",
+      "type": "object"
+    }
+  },
+  {
+    "name": "laybys_find",
+    "tab": "Sales / Laybys",
+    "description": "Find laybys by number, status and due date.",
+    "permissions": [],
+    "effect": "read",
+    "related_tabs": [],
+    "schema": {
+      "additionalProperties": false,
+      "properties": {
+        "limit": {
+          "default": 10,
+          "maximum": 25,
+          "minimum": 1,
+          "title": "Limit",
+          "type": "integer"
+        },
+        "offset": {
+          "default": 0,
+          "maximum": 2147483647,
+          "minimum": 0,
+          "title": "Offset",
+          "type": "integer"
+        },
+        "query": {
+          "anyOf": [
+            {
+              "maxLength": 120,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Query"
+        }
+      },
+      "title": "FindRecords",
+      "type": "object"
+    }
+  },
+  {
+    "name": "location_bins_list",
+    "tab": "Catalogue / Locations",
+    "description": "List active bins at a location, including the default bin.",
+    "permissions": [],
+    "effect": "read",
+    "related_tabs": [],
+    "schema": {
+      "additionalProperties": false,
+      "properties": {
+        "limit": {
+          "default": 10,
+          "maximum": 25,
+          "minimum": 1,
+          "title": "Limit",
+          "type": "integer"
+        },
+        "offset": {
+          "default": 0,
+          "maximum": 2147483647,
+          "minimum": 0,
+          "title": "Offset",
+          "type": "integer"
+        },
+        "location_id": {
+          "format": "uuid",
+          "title": "Location Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "location_id"
+      ],
+      "title": "LocationBins",
+      "type": "object"
+    }
+  },
+  {
+    "name": "locations_list",
+    "tab": "Catalogue / Locations",
+    "description": "Find active warehouses and showrooms by name.",
+    "permissions": [],
+    "effect": "read",
+    "related_tabs": [],
+    "schema": {
+      "additionalProperties": false,
+      "properties": {
+        "limit": {
+          "default": 10,
+          "maximum": 25,
+          "minimum": 1,
+          "title": "Limit",
+          "type": "integer"
+        },
+        "offset": {
+          "default": 0,
+          "maximum": 2147483647,
+          "minimum": 0,
+          "title": "Offset",
+          "type": "integer"
+        },
+        "query": {
+          "anyOf": [
+            {
+              "maxLength": 120,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Query"
+        }
+      },
+      "title": "FindRecords",
+      "type": "object"
+    }
+  },
+  {
+    "name": "my_permissions",
+    "tab": "Admin / My profile",
+    "description": "Show your current staff permissions in this business.",
+    "permissions": [],
+    "effect": "read",
+    "related_tabs": [],
+    "schema": {
+      "additionalProperties": false,
+      "properties": {},
+      "title": "Arguments",
+      "type": "object"
+    }
+  },
+  {
+    "name": "operations_lookup",
+    "tab": "Admin / MCP tokens",
+    "description": "Look up a write receipt by request ID, including whether an earlier request was executed.",
+    "permissions": [],
+    "effect": "read",
+    "related_tabs": [],
+    "schema": {
+      "additionalProperties": false,
+      "properties": {
+        "request_id": {
+          "format": "uuid",
+          "title": "Request Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "request_id"
+      ],
+      "title": "OperationLookup",
+      "type": "object"
+    }
+  },
+  {
+    "name": "payments_find",
+    "tab": "Books / Payments",
+    "description": "Find recorded payments and reconciliation status.",
+    "permissions": [],
+    "effect": "read",
+    "related_tabs": [],
+    "schema": {
+      "additionalProperties": false,
+      "properties": {
+        "limit": {
+          "default": 10,
+          "maximum": 25,
+          "minimum": 1,
+          "title": "Limit",
+          "type": "integer"
+        },
+        "offset": {
+          "default": 0,
+          "maximum": 2147483647,
+          "minimum": 0,
+          "title": "Offset",
+          "type": "integer"
+        },
+        "query": {
+          "anyOf": [
+            {
+              "maxLength": 120,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Query"
+        }
+      },
+      "title": "FindRecords",
+      "type": "object"
+    }
+  },
+  {
+    "name": "picks_find",
+    "tab": "Warehouse / Picks",
+    "description": "Find warehouse picks by number and check their status.",
+    "permissions": [],
+    "effect": "read",
+    "related_tabs": [],
+    "schema": {
+      "additionalProperties": false,
+      "properties": {
+        "limit": {
+          "default": 10,
+          "maximum": 25,
+          "minimum": 1,
+          "title": "Limit",
+          "type": "integer"
+        },
+        "offset": {
+          "default": 0,
+          "maximum": 2147483647,
+          "minimum": 0,
+          "title": "Offset",
+          "type": "integer"
+        },
+        "query": {
+          "anyOf": [
+            {
+              "maxLength": 120,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Query"
+        }
+      },
+      "title": "FindRecords",
+      "type": "object"
+    }
+  },
+  {
+    "name": "price_lists_find",
+    "tab": "Catalogue / Price lists",
+    "description": "Find active price lists by name.",
+    "permissions": [],
+    "effect": "read",
+    "related_tabs": [],
+    "schema": {
+      "additionalProperties": false,
+      "properties": {
+        "limit": {
+          "default": 10,
+          "maximum": 25,
+          "minimum": 1,
+          "title": "Limit",
+          "type": "integer"
+        },
+        "offset": {
+          "default": 0,
+          "maximum": 2147483647,
+          "minimum": 0,
+          "title": "Offset",
+          "type": "integer"
+        },
+        "query": {
+          "anyOf": [
+            {
+              "maxLength": 120,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Query"
+        }
+      },
+      "title": "FindRecords",
+      "type": "object"
+    }
+  },
+  {
+    "name": "proformas_find",
+    "tab": "Catalogue / Proformas",
+    "description": "Find active supplier proformas by invoice number.",
+    "permissions": [],
+    "effect": "read",
+    "related_tabs": [],
+    "schema": {
+      "additionalProperties": false,
+      "properties": {
+        "limit": {
+          "default": 10,
+          "maximum": 25,
+          "minimum": 1,
+          "title": "Limit",
+          "type": "integer"
+        },
+        "offset": {
+          "default": 0,
+          "maximum": 2147483647,
+          "minimum": 0,
+          "title": "Offset",
+          "type": "integer"
+        },
+        "query": {
+          "anyOf": [
+            {
+              "maxLength": 120,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Query"
+        }
+      },
+      "title": "FindRecords",
+      "type": "object"
+    }
+  },
+  {
+    "name": "purchase_orders_find",
+    "tab": "Warehouse / Purchase orders",
+    "description": "Find purchase orders by number and check receiving status.",
+    "permissions": [],
+    "effect": "read",
+    "related_tabs": [],
+    "schema": {
+      "additionalProperties": false,
+      "properties": {
+        "limit": {
+          "default": 10,
+          "maximum": 25,
+          "minimum": 1,
+          "title": "Limit",
+          "type": "integer"
+        },
+        "offset": {
+          "default": 0,
+          "maximum": 2147483647,
+          "minimum": 0,
+          "title": "Offset",
+          "type": "integer"
+        },
+        "query": {
+          "anyOf": [
+            {
+              "maxLength": 120,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Query"
+        }
+      },
+      "title": "FindRecords",
+      "type": "object"
+    }
+  },
+  {
+    "name": "quotes_create_draft",
+    "tab": "Sales / Quotes",
+    "description": "Draft a quote for a customer at Firstout's current prices. Nothing is sent.",
+    "permissions": [
+      "sales.quotes"
+    ],
+    "effect": "write",
+    "related_tabs": [],
+    "schema": {
+      "$defs": {
+        "QuoteItem": {
+          "additionalProperties": false,
+          "properties": {
+            "sku_id": {
+              "format": "uuid",
+              "title": "Sku Id",
+              "type": "string"
+            },
+            "qty": {
+              "exclusiveMinimum": 0,
+              "maximum": 10000,
+              "title": "Qty",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "sku_id",
+            "qty"
+          ],
+          "title": "QuoteItem",
+          "type": "object"
+        }
+      },
+      "additionalProperties": false,
+      "properties": {
+        "customer_id": {
+          "format": "uuid",
+          "title": "Customer Id",
+          "type": "string"
+        },
+        "lines": {
+          "items": {
+            "$ref": "#/$defs/QuoteItem"
+          },
+          "maxItems": 50,
+          "minItems": 1,
+          "title": "Lines",
+          "type": "array"
+        },
+        "notes": {
+          "anyOf": [
+            {
+              "maxLength": 512,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Notes"
+        }
+      },
+      "required": [
+        "customer_id",
+        "lines"
+      ],
+      "title": "QuoteDraft",
+      "type": "object"
+    }
+  },
+  {
+    "name": "quotes_find",
+    "tab": "Sales / Quotes",
+    "description": "Find quotes and their status.",
+    "permissions": [],
+    "effect": "read",
+    "related_tabs": [],
+    "schema": {
+      "additionalProperties": false,
+      "properties": {
+        "limit": {
+          "default": 10,
+          "maximum": 25,
+          "minimum": 1,
+          "title": "Limit",
+          "type": "integer"
+        },
+        "offset": {
+          "default": 0,
+          "maximum": 2147483647,
+          "minimum": 0,
+          "title": "Offset",
+          "type": "integer"
+        },
+        "query": {
+          "anyOf": [
+            {
+              "maxLength": 120,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Query"
+        }
+      },
+      "title": "FindRecords",
+      "type": "object"
+    }
+  },
+  {
+    "name": "receiving_purchase_orders",
+    "tab": "Warehouse / Receive",
+    "description": "Find landed purchase orders awaiting receipt into the warehouse.",
+    "permissions": [],
+    "effect": "read",
+    "related_tabs": [
+      "Warehouse / Warehouse"
+    ],
+    "schema": {
+      "additionalProperties": false,
+      "properties": {
+        "limit": {
+          "default": 10,
+          "maximum": 25,
+          "minimum": 1,
+          "title": "Limit",
+          "type": "integer"
+        },
+        "offset": {
+          "default": 0,
+          "maximum": 2147483647,
+          "minimum": 0,
+          "title": "Offset",
+          "type": "integer"
+        },
+        "query": {
+          "anyOf": [
+            {
+              "maxLength": 120,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Query"
+        }
+      },
+      "title": "FindRecords",
+      "type": "object"
+    }
+  },
+  {
+    "name": "reorder_shortages",
+    "tab": "Stock / Reorder",
+    "description": "List products below their reorder minimum and suggested purchase quantities.",
+    "permissions": [],
+    "effect": "read",
+    "related_tabs": [],
+    "schema": {
+      "additionalProperties": false,
+      "properties": {
+        "limit": {
+          "default": 10,
+          "maximum": 25,
+          "minimum": 1,
+          "title": "Limit",
+          "type": "integer"
+        },
+        "offset": {
+          "default": 0,
+          "maximum": 2147483647,
+          "minimum": 0,
+          "title": "Offset",
+          "type": "integer"
+        }
+      },
+      "title": "PageArguments",
+      "type": "object"
+    }
+  },
+  {
+    "name": "repeating_invoices_find",
+    "tab": "Books / Repeating invoices",
+    "description": "Find recurring invoices by schedule name and check their next issue date.",
+    "permissions": [],
+    "effect": "read",
+    "related_tabs": [],
+    "schema": {
+      "additionalProperties": false,
+      "properties": {
+        "limit": {
+          "default": 10,
+          "maximum": 25,
+          "minimum": 1,
+          "title": "Limit",
+          "type": "integer"
+        },
+        "offset": {
+          "default": 0,
+          "maximum": 2147483647,
+          "minimum": 0,
+          "title": "Offset",
+          "type": "integer"
+        },
+        "query": {
+          "anyOf": [
+            {
+              "maxLength": 120,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Query"
+        }
+      },
+      "title": "FindRecords",
+      "type": "object"
+    }
+  },
+  {
+    "name": "report_cash_summary",
+    "tab": "Books / Statements",
+    "description": "Report cash in, cash out and net cash for one bank account and date range.",
+    "permissions": [],
+    "effect": "read",
+    "related_tabs": [
+      "Books / Overview"
+    ],
+    "schema": {
+      "additionalProperties": false,
+      "properties": {
+        "account_id": {
+          "description": "An active bank ledger account ID from accounts_find.",
+          "format": "uuid",
+          "title": "Account Id",
+          "type": "string"
+        },
+        "from_date": {
+          "format": "date",
+          "title": "From Date",
+          "type": "string"
+        },
+        "to_date": {
+          "format": "date",
+          "title": "To Date",
+          "type": "string"
+        }
+      },
+      "required": [
+        "account_id",
+        "from_date",
+        "to_date"
+      ],
+      "title": "CashReport",
+      "type": "object"
+    }
+  },
+  {
+    "name": "returns_find",
+    "tab": "Sales / Returns",
+    "description": "Find merchandise returns and their status.",
+    "permissions": [],
+    "effect": "read",
+    "related_tabs": [],
+    "schema": {
+      "additionalProperties": false,
+      "properties": {
+        "limit": {
+          "default": 10,
+          "maximum": 25,
+          "minimum": 1,
+          "title": "Limit",
+          "type": "integer"
+        },
+        "offset": {
+          "default": 0,
+          "maximum": 2147483647,
+          "minimum": 0,
+          "title": "Offset",
+          "type": "integer"
+        },
+        "query": {
+          "anyOf": [
+            {
+              "maxLength": 120,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Query"
+        }
+      },
+      "title": "FindRecords",
+      "type": "object"
+    }
+  },
+  {
+    "name": "roles_find",
+    "tab": "Admin / Roles & permissions",
+    "description": "Find staff role names and role slugs in this business.",
+    "permissions": [
+      "users.manage"
+    ],
+    "effect": "read",
+    "related_tabs": [],
+    "schema": {
+      "additionalProperties": false,
+      "properties": {
+        "limit": {
+          "default": 10,
+          "maximum": 25,
+          "minimum": 1,
+          "title": "Limit",
+          "type": "integer"
+        },
+        "offset": {
+          "default": 0,
+          "maximum": 2147483647,
+          "minimum": 0,
+          "title": "Offset",
+          "type": "integer"
+        },
+        "query": {
+          "anyOf": [
+            {
+              "maxLength": 120,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Query"
+        }
+      },
+      "title": "FindRecords",
+      "type": "object"
+    }
+  },
+  {
+    "name": "sales_history_find",
+    "tab": "Sales / History",
+    "description": "Find historical invoice and credit note lines by document, customer or SKU.",
+    "permissions": [],
+    "effect": "read",
+    "related_tabs": [],
+    "schema": {
+      "additionalProperties": false,
+      "properties": {
+        "limit": {
+          "default": 10,
+          "maximum": 25,
+          "minimum": 1,
+          "title": "Limit",
+          "type": "integer"
+        },
+        "offset": {
+          "default": 0,
+          "maximum": 2147483647,
+          "minimum": 0,
+          "title": "Offset",
+          "type": "integer"
+        },
+        "query": {
+          "anyOf": [
+            {
+              "maxLength": 120,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Query"
+        },
+        "customer_id": {
+          "anyOf": [
+            {
+              "format": "uuid",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Customer Id"
+        },
+        "sku_id": {
+          "anyOf": [
+            {
+              "format": "uuid",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Sku Id"
+        }
+      },
+      "title": "SalesHistory",
+      "type": "object"
+    }
+  },
+  {
+    "name": "sales_orders_find",
+    "tab": "Sales / Orders",
+    "description": "Find sales orders and check whether stock is outstanding.",
+    "permissions": [],
+    "effect": "read",
+    "related_tabs": [],
+    "schema": {
+      "additionalProperties": false,
+      "properties": {
+        "limit": {
+          "default": 10,
+          "maximum": 25,
+          "minimum": 1,
+          "title": "Limit",
+          "type": "integer"
+        },
+        "offset": {
+          "default": 0,
+          "maximum": 2147483647,
+          "minimum": 0,
+          "title": "Offset",
+          "type": "integer"
+        },
+        "query": {
+          "anyOf": [
+            {
+              "maxLength": 120,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Query"
+        }
+      },
+      "title": "FindRecords",
+      "type": "object"
+    }
+  },
+  {
+    "name": "stock_by_bin",
+    "tab": "Stock / Stock by bin",
+    "description": "Locate stock by SKU, warehouse and bin with its on-hand quantity.",
+    "permissions": [],
+    "effect": "read",
+    "related_tabs": [
+      "Warehouse / Warehouse"
+    ],
+    "schema": {
+      "additionalProperties": false,
+      "properties": {
+        "limit": {
+          "default": 10,
+          "maximum": 25,
+          "minimum": 1,
+          "title": "Limit",
+          "type": "integer"
+        },
+        "offset": {
+          "default": 0,
+          "maximum": 2147483647,
+          "minimum": 0,
+          "title": "Offset",
+          "type": "integer"
+        },
+        "query": {
+          "anyOf": [
+            {
+              "maxLength": 120,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Query"
+        },
+        "location_id": {
+          "anyOf": [
+            {
+              "format": "uuid",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Location Id"
+        },
+        "sku_id": {
+          "anyOf": [
+            {
+              "format": "uuid",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Sku Id"
+        }
+      },
+      "title": "StockBins",
+      "type": "object"
+    }
+  },
+  {
+    "name": "stock_on_hand",
+    "tab": "Stock / Stock by bin",
+    "description": "Look up on-hand quantity for a SKU across locations or at one location.",
+    "permissions": [],
+    "effect": "read",
+    "related_tabs": [],
+    "schema": {
+      "additionalProperties": false,
+      "properties": {
+        "limit": {
+          "default": 10,
+          "maximum": 25,
+          "minimum": 1,
+          "title": "Limit",
+          "type": "integer"
+        },
+        "offset": {
+          "default": 0,
+          "maximum": 2147483647,
+          "minimum": 0,
+          "title": "Offset",
+          "type": "integer"
+        },
+        "sku_id": {
+          "format": "uuid",
+          "title": "Sku Id",
+          "type": "string"
+        },
+        "location_id": {
+          "anyOf": [
+            {
+              "format": "uuid",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Location Id"
+        }
+      },
+      "required": [
+        "sku_id"
+      ],
+      "title": "OnHand",
+      "type": "object"
+    }
+  },
+  {
+    "name": "stocktakes_find",
+    "tab": "Stock / Stocktakes",
+    "description": "Find physical stock counts by status and check their location.",
+    "permissions": [],
+    "effect": "read",
+    "related_tabs": [],
+    "schema": {
+      "additionalProperties": false,
+      "properties": {
+        "limit": {
+          "default": 10,
+          "maximum": 25,
+          "minimum": 1,
+          "title": "Limit",
+          "type": "integer"
+        },
+        "offset": {
+          "default": 0,
+          "maximum": 2147483647,
+          "minimum": 0,
+          "title": "Offset",
+          "type": "integer"
+        },
+        "query": {
+          "anyOf": [
+            {
+              "maxLength": 120,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Query"
+        }
+      },
+      "title": "FindRecords",
+      "type": "object"
+    }
+  },
+  {
+    "name": "suppliers_find",
+    "tab": "Catalogue / Suppliers",
+    "description": "Find active suppliers and their trading currency.",
+    "permissions": [],
+    "effect": "read",
+    "related_tabs": [],
+    "schema": {
+      "additionalProperties": false,
+      "properties": {
+        "limit": {
+          "default": 10,
+          "maximum": 25,
+          "minimum": 1,
+          "title": "Limit",
+          "type": "integer"
+        },
+        "offset": {
+          "default": 0,
+          "maximum": 2147483647,
+          "minimum": 0,
+          "title": "Offset",
+          "type": "integer"
+        },
+        "query": {
+          "anyOf": [
+            {
+              "maxLength": 120,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Query"
+        }
+      },
+      "title": "FindRecords",
+      "type": "object"
+    }
+  },
+  {
+    "name": "team_members_find",
+    "tab": "Admin / Team members",
+    "description": "Find active staff by display name and see their role in this business.",
+    "permissions": [
+      "users.manage"
+    ],
+    "effect": "read",
+    "related_tabs": [],
+    "schema": {
+      "additionalProperties": false,
+      "properties": {
+        "limit": {
+          "default": 10,
+          "maximum": 25,
+          "minimum": 1,
+          "title": "Limit",
+          "type": "integer"
+        },
+        "offset": {
+          "default": 0,
+          "maximum": 2147483647,
+          "minimum": 0,
+          "title": "Offset",
+          "type": "integer"
+        },
+        "query": {
+          "anyOf": [
+            {
+              "maxLength": 120,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Query"
+        }
+      },
+      "title": "FindRecords",
+      "type": "object"
+    }
+  },
+  {
+    "name": "till_price_preview",
+    "tab": "Till",
+    "description": "Preview the selling price including VAT for a SKU and quantity, optionally for a customer.",
+    "permissions": [
+      "till.sell"
+    ],
+    "effect": "read",
+    "related_tabs": [],
+    "schema": {
+      "additionalProperties": false,
+      "properties": {
+        "sku_id": {
+          "format": "uuid",
+          "title": "Sku Id",
+          "type": "string"
+        },
+        "quantity": {
+          "default": 1,
+          "maximum": 10000,
+          "minimum": 1,
+          "title": "Quantity",
+          "type": "integer"
+        },
+        "customer_id": {
+          "anyOf": [
+            {
+              "format": "uuid",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Customer Id"
+        }
+      },
+      "required": [
+        "sku_id"
+      ],
+      "title": "PricePreview",
+      "type": "object"
+    }
+  },
+  {
+    "name": "transfers_cancel_draft",
+    "tab": "Warehouse / Transfers",
+    "description": "Cancel a standalone transfer before it is dispatched. Stock stays in place.",
+    "permissions": [
+      "stock.transfer"
+    ],
+    "effect": "write",
+    "related_tabs": [],
+    "schema": {
+      "additionalProperties": false,
+      "properties": {
+        "transfer_id": {
+          "format": "uuid",
+          "title": "Transfer Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "transfer_id"
+      ],
+      "title": "TransfersCancelDraftArguments",
+      "type": "object"
+    }
+  },
+  {
+    "name": "transfers_create_draft",
+    "tab": "Warehouse / Transfers",
+    "description": "Draft a numbered transfer between locations. Stock stays in place.",
+    "permissions": [
+      "stock.transfer"
+    ],
+    "effect": "write",
+    "related_tabs": [],
+    "schema": {
+      "$defs": {
+        "TransferDraftLine": {
+          "additionalProperties": false,
+          "properties": {
+            "sku_id": {
+              "format": "uuid",
+              "title": "Sku Id",
+              "type": "string"
+            },
+            "qty": {
+              "anyOf": [
+                {
+                  "exclusiveMinimum": 0.0,
+                  "type": "number"
+                },
+                {
+                  "pattern": "^(?!^[-+.]*$)[+-]?0*(?:\\d{0,10}|(?=[\\d.]{1,15}0*$)\\d{0,10}\\.\\d{0,4}0*$)",
+                  "type": "string"
+                }
+              ],
+              "title": "Qty"
+            },
+            "from_bin_id": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "From Bin Id"
+            },
+            "to_bin_id": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "To Bin Id"
+            }
+          },
+          "required": [
+            "sku_id",
+            "qty"
+          ],
+          "title": "TransferDraftLine",
+          "type": "object"
+        }
+      },
+      "additionalProperties": false,
+      "properties": {
+        "from_location_id": {
+          "format": "uuid",
+          "title": "From Location Id",
+          "type": "string"
+        },
+        "to_location_id": {
+          "format": "uuid",
+          "title": "To Location Id",
+          "type": "string"
+        },
+        "lines": {
+          "items": {
+            "$ref": "#/$defs/TransferDraftLine"
+          },
+          "maxItems": 50,
+          "minItems": 1,
+          "title": "Lines",
+          "type": "array"
+        },
+        "notes": {
+          "anyOf": [
+            {
+              "maxLength": 500,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Notes"
+        }
+      },
+      "required": [
+        "from_location_id",
+        "to_location_id",
+        "lines"
+      ],
+      "title": "TransferDraftArguments",
+      "type": "object"
+    }
+  },
+  {
+    "name": "transfers_dispatch",
+    "tab": "Warehouse / Transfers",
+    "description": "Dispatch a standalone draft transfer now. This removes stock at the source.",
+    "permissions": [
+      "stock.transfer"
+    ],
+    "effect": "write",
+    "related_tabs": [],
+    "schema": {
+      "additionalProperties": false,
+      "properties": {
+        "transfer_id": {
+          "format": "uuid",
+          "title": "Transfer Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "transfer_id"
+      ],
+      "title": "DispatchArguments",
+      "type": "object"
+    }
+  },
+  {
+    "name": "transfers_find",
+    "tab": "Warehouse / Transfers",
+    "description": "Find stock transfers by number and shipment status.",
+    "permissions": [],
+    "effect": "read",
+    "related_tabs": [
+      "Warehouse / Warehouse"
+    ],
+    "schema": {
+      "$defs": {
+        "TransferStatus": {
+          "enum": [
+            "draft",
+            "in_transit",
+            "received",
+            "cancelled"
+          ],
+          "title": "TransferStatus",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "properties": {
+        "limit": {
+          "default": 10,
+          "maximum": 25,
+          "minimum": 1,
+          "title": "Limit",
+          "type": "integer"
+        },
+        "offset": {
+          "default": 0,
+          "maximum": 2147483647,
+          "minimum": 0,
+          "title": "Offset",
+          "type": "integer"
+        },
+        "query": {
+          "anyOf": [
+            {
+              "maxLength": 120,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Query"
+        },
+        "status": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TransferStatus"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "title": "FindTransfers",
+      "type": "object"
+    }
+  },
+  {
+    "name": "transfers_get",
+    "tab": "Warehouse / Transfers",
+    "description": "Get one stock transfer's status, locations and a page of line IDs and quantities.",
+    "permissions": [],
+    "effect": "read",
+    "related_tabs": [],
+    "schema": {
+      "additionalProperties": false,
+      "properties": {
+        "limit": {
+          "default": 10,
+          "maximum": 25,
+          "minimum": 1,
+          "title": "Limit",
+          "type": "integer"
+        },
+        "offset": {
+          "default": 0,
+          "maximum": 2147483647,
+          "minimum": 0,
+          "title": "Offset",
+          "type": "integer"
+        },
+        "transfer_id": {
+          "format": "uuid",
+          "title": "Transfer Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "transfer_id"
+      ],
+      "title": "GetTransfer",
+      "type": "object"
+    }
+  },
+  {
+    "name": "transfers_receive",
+    "tab": "Warehouse / Transfers",
+    "description": "Receive a standalone transfer in transit now. Supply the actual counted quantity for every line. This adds stock at the destination.",
+    "permissions": [
+      "stock.transfer",
+      "till.sell"
+    ],
+    "effect": "write",
+    "related_tabs": [],
+    "schema": {
+      "$defs": {
+        "CountedLine": {
+          "additionalProperties": false,
+          "properties": {
+            "line_id": {
+              "format": "uuid",
+              "title": "Line Id",
+              "type": "string"
+            },
+            "qty_received": {
+              "anyOf": [
+                {
+                  "minimum": 0.0,
+                  "type": "number"
+                },
+                {
+                  "pattern": "^(?!^[-+.]*$)[+-]?0*(?:\\d{0,10}|(?=[\\d.]{1,15}0*$)\\d{0,10}\\.\\d{0,4}0*$)",
+                  "type": "string"
+                }
+              ],
+              "title": "Qty Received"
+            }
+          },
+          "required": [
+            "line_id",
+            "qty_received"
+          ],
+          "title": "CountedLine",
+          "type": "object"
+        }
+      },
+      "additionalProperties": false,
+      "properties": {
+        "transfer_id": {
+          "format": "uuid",
+          "title": "Transfer Id",
+          "type": "string"
+        },
+        "lines": {
+          "items": {
+            "$ref": "#/$defs/CountedLine"
+          },
+          "maxItems": 50,
+          "minItems": 1,
+          "title": "Lines",
+          "type": "array"
+        }
+      },
+      "required": [
+        "transfer_id",
+        "lines"
+      ],
+      "title": "ReceiveArguments",
+      "type": "object"
+    }
+  },
+  {
+    "name": "transit_purchase_orders",
+    "tab": "Warehouse / Transit",
+    "description": "Find open shipments with purchase orders currently on the water.",
+    "permissions": [],
+    "effect": "read",
+    "related_tabs": [],
+    "schema": {
+      "additionalProperties": false,
+      "properties": {
+        "limit": {
+          "default": 10,
+          "maximum": 25,
+          "minimum": 1,
+          "title": "Limit",
+          "type": "integer"
+        },
+        "offset": {
+          "default": 0,
+          "maximum": 2147483647,
+          "minimum": 0,
+          "title": "Offset",
+          "type": "integer"
+        },
+        "query": {
+          "anyOf": [
+            {
+              "maxLength": 120,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Query"
+        }
+      },
+      "title": "FindRecords",
+      "type": "object"
+    }
+  },
+  {
+    "name": "vat201_periods_list",
+    "tab": "Books / VAT and periods",
+    "description": "List VAT201 periods and their lock status.",
+    "permissions": [],
+    "effect": "read",
+    "related_tabs": [],
+    "schema": {
+      "additionalProperties": false,
+      "properties": {
+        "limit": {
+          "default": 10,
+          "maximum": 25,
+          "minimum": 1,
+          "title": "Limit",
+          "type": "integer"
+        },
+        "offset": {
+          "default": 0,
+          "maximum": 2147483647,
+          "minimum": 0,
+          "title": "Offset",
+          "type": "integer"
+        }
+      },
+      "title": "PageArguments",
+      "type": "object"
+    }
+  }
+]

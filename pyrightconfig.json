@@ -27,17 +27,6 @@
         "libs/backend/storage/src",
         "libs/backend/testing/src"
       ]
-    },
-    {
-      "root": "apps/firstout/backend",
-      "pythonVersion": "3.11",
-      "extraPaths": [
-        "apps/firstout/backend",
-        "libs/backend/core/src",
-        "libs/backend/db/src",
-        "libs/backend/storage/src",
-        "libs/backend/testing/src"
-      ]
     }
   ]
 }

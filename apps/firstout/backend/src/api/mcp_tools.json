@@ -1,0 +1,224 @@
+[
+  {
+    "annotations": {
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "description": "Search active SKUs by name, SKU code, or barcode. Unit costs are optional and require the Firstout stock cost viewing permission.",
+    "inputSchema": {
+      "properties": {
+        "query": {
+          "maxLength": 120,
+          "minLength": 1,
+          "title": "Query",
+          "type": "string"
+        },
+        "limit": {
+          "default": 10,
+          "maximum": 25,
+          "minimum": 1,
+          "title": "Limit",
+          "type": "integer"
+        },
+        "include_unit_cost": {
+          "default": false,
+          "title": "Include Unit Cost",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "query"
+      ],
+      "type": "object",
+      "title": "catalogue_searchArguments"
+    },
+    "name": "catalogue_search",
+    "outputSchema": {
+      "properties": {
+        "items": {
+          "items": {
+            "$ref": "#/$defs/CatalogueSearchItem"
+          },
+          "title": "Items",
+          "type": "array"
+        },
+        "total": {
+          "title": "Total",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "items",
+        "total"
+      ],
+      "type": "object",
+      "$defs": {
+        "CatalogueSearchItem": {
+          "properties": {
+            "id": {
+              "format": "uuid",
+              "title": "Id",
+              "type": "string"
+            },
+            "name": {
+              "title": "Name",
+              "type": "string"
+            },
+            "sku": {
+              "title": "Sku",
+              "type": "string"
+            },
+            "category": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Category"
+            },
+            "unit_cost_zar": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Unit Cost Zar"
+            }
+          },
+          "required": [
+            "id",
+            "name",
+            "sku",
+            "category"
+          ],
+          "title": "CatalogueSearchItem",
+          "type": "object"
+        }
+      },
+      "title": "CatalogueSearchPage"
+    }
+  },
+  {
+    "annotations": {
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "description": "List your domains, or find up to three permitted actions by task or sidebar tab. Page with next_offset.",
+    "inputSchema": {
+      "properties": {
+        "query": {
+          "default": "",
+          "maxLength": 160,
+          "title": "Query",
+          "type": "string"
+        },
+        "tab": {
+          "default": "",
+          "maxLength": 80,
+          "title": "Tab",
+          "type": "string"
+        },
+        "offset": {
+          "default": 0,
+          "maximum": 10000,
+          "minimum": 0,
+          "title": "Offset",
+          "type": "integer"
+        }
+      },
+      "type": "object",
+      "title": "find_actionsArguments"
+    },
+    "name": "find_actions",
+    "outputSchema": {
+      "type": "object",
+      "additionalProperties": true,
+      "title": "find_actionsDictOutput"
+    }
+  },
+  {
+    "annotations": {
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "description": "Run one read returned by find_actions, passing its named arguments.",
+    "inputSchema": {
+      "properties": {
+        "action": {
+          "maxLength": 80,
+          "title": "Action",
+          "type": "string"
+        },
+        "arguments": {
+          "additionalProperties": true,
+          "title": "Arguments",
+          "type": "object"
+        }
+      },
+      "required": [
+        "action",
+        "arguments"
+      ],
+      "type": "object",
+      "title": "run_readArguments"
+    },
+    "name": "run_read",
+    "outputSchema": {
+      "type": "object",
+      "additionalProperties": true,
+      "title": "run_readDictOutput"
+    }
+  },
+  {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "description": "Execute a discovered write immediately as the token owner. Use a new UUID request_id for each intended change. Sending the same one again returns that change's receipt and never repeats it.",
+    "inputSchema": {
+      "properties": {
+        "action": {
+          "maxLength": 80,
+          "title": "Action",
+          "type": "string"
+        },
+        "arguments": {
+          "additionalProperties": true,
+          "title": "Arguments",
+          "type": "object"
+        },
+        "request_id": {
+          "format": "uuid",
+          "title": "Request Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "action",
+        "arguments",
+        "request_id"
+      ],
+      "type": "object",
+      "title": "run_writeArguments"
+    },
+    "name": "run_write",
+    "outputSchema": {
+      "type": "object",
+      "additionalProperties": true,
+      "title": "run_writeDictOutput"
+    }
+  }
+]

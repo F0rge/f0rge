@@ -6,9 +6,9 @@ Match each supplier reference to the exact Firstout SKU and `our_ref`. Record th
 
 ## Persist titles in Firstout
 
-Use the approved shopper-facing title when first creating a Firstout group or standalone SKU. The [Ops Commerce catalogue](../../../../apps/firstout/backend/app/services/ops_commerce.py) supplies the group title for a grouped product and the SKU name for a standalone product. The [merchandising sync](../../../../apps/storefront/commerce/src/sync-firstout.ts) can restore the reviewed Firstout title after a Medusa-only edit.
+Use the approved shopper-facing title when first creating a Firstout group or standalone SKU. The [Ops Commerce catalogue](../../../../apps/firstout/backend/src/application/ops_commerce.rs) supplies the group title for a grouped product and the SKU name for a standalone product. The [merchandising sync](../../../../apps/storefront/commerce/src/sync-firstout.ts) can restore the reviewed Firstout title after a Medusa-only edit.
 
-For a rename, use a supported source-side operation on the existing Firstout record. Rename a grouped product on its existing group ID, keeping its SKU membership and options. Rename a standalone product by its exact SKU ID and `our_ref`. The [curated catalogue importer](../../../../apps/firstout/backend/app/services/curated_catalogue.py) derives group IDs from the title. A reimport can therefore create a different group, product and variants for a title change. Check the planned import against the recorded IDs and membership. If the available operation or access cannot preserve identity, surface the blocker before applying it.
+For a rename, use a supported source-side operation on the existing Firstout record. Rename a grouped product on its existing group ID, keeping its SKU membership and options. Rename a standalone product by its exact SKU ID and `our_ref`. The [curated catalogue importer](../../../../apps/firstout/backend/src/application/curated_catalogue.rs) derives group IDs from the title. A reimport can therefore create a different group, product and variants for a title change. Check the planned import against the recorded IDs and membership. If the available operation or access cannot preserve identity, surface the blocker before applying it.
 
 ## Verify titles through normal sync
 
@@ -16,7 +16,7 @@ Read back the effective title for each SKU in the Firstout feed. Once a normal c
 
 ## Choose and preview the import
 
-Use the approved scope in Firstout's [DasKasas catalogue import](../../../../apps/firstout/frontend/src/app/catalogue/curated/page.tsx). Consult the [manifest schema](../../../../apps/firstout/backend/app/schemas/curated_catalogue.py) and [archive validator](../../../../apps/firstout/backend/app/services/curated_catalogue_archive.py) for the current format and limits.
+Use the approved scope in Firstout's [DasKasas catalogue import](../../../../apps/firstout/frontend/src/app/catalogue/curated/page.tsx). Consult the [manifest schema](../../../../apps/firstout/backend/src/api/curated_catalogue.rs) and [archive validator](../../../../apps/firstout/backend/src/infrastructure/curated_catalogue.rs) for the current format and limits.
 
 - **Entire catalogue** replaces the selection. Carry forward unaffected selected SKUs and existing group members as identity-only rows unless an approved change calls for regrouping. Full-scope gallery edits can unlink an existing group even when the archive omits groups. Reconcile the proposed diff against the current selection before apply.
 - **Single SKU** updates the details and three studio photos for a selected SKU. **Setting and detail photos** updates those image roles without replacing the selection.
