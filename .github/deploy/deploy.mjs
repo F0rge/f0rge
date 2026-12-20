@@ -15,6 +15,18 @@ const REPORT_SECONDS = 10;
 const REQUEST_SECONDS = 10;
 const HOST_ENV = { railway: ['RAILWAY_TOKEN'], pi: ['COOLIFY_URL', 'COOLIFY_TOKEN'] };
 
+// Railway's deprecated count can be null. Check the current configuration
+// even after removal, when no deployment snapshot may be available.
+function singleReplica(deploy, legacyCount) {
+  const regions = deploy?.multiRegionConfig;
+  if (!regions || typeof regions !== 'object' || Array.isArray(regions)) return false;
+  const entries = Object.entries(regions);
+  if (entries.length !== 1) return false;
+  const [[region, config]] = entries;
+  return region.trim() !== '' && config?.numReplicas === 1 &&
+    [legacyCount, deploy.numReplicas].every((count) => count == null || count === 1);
+}
+
 // Each Host answers the same five questions:
 //   find(service) → the provider id of the service (undefined: none); throws if that is ambiguous
 //   read(id) → { image } the service is configured to run now (undefined: none yet)
@@ -52,13 +64,25 @@ const hosts = {
     // A project token is bound to one project and one environment; ask it which.
     const { projectId, environmentId } = (await gql('query { projectToken { projectId environmentId } }')).projectToken;
     const { project } = await gql('query($id:String!){ project(id:$id){ services { edges { node { id name } } } } }', { id: projectId });
-    const read = async (service, inspect = false) => {
+    const read = async (service, { inspect = false, checkReplicas = false } = {}) => {
       const fields = inspect ? 'id status deploymentStopped meta' : 'id status';
-      const { serviceInstance } = await gql(
-        `query($service:String!,$env:String!){ serviceInstance(serviceId:$service,environmentId:$env){ source { image } latestDeployment { ${fields} } ${inspect ? 'numReplicas activeDeployments { id status deploymentStopped meta }' : ''} } }`,
+      const { serviceInstance, environment } = await gql(
+        `query($service:String!,$env:String!){
+          serviceInstance(serviceId:$service,environmentId:$env){
+            source { image } latestDeployment { ${fields} }
+            ${inspect ? 'activeDeployments { id status deploymentStopped meta }' : ''}
+            ${checkReplicas ? 'numReplicas' : ''}
+          }
+          ${checkReplicas ? 'environment(id:$env){ config(decryptVariables:false) }' : ''}
+        }`,
         { service, env: environmentId },
       );
-      return { image: serviceInstance.source?.image ?? undefined, deployment: serviceInstance.latestDeployment, active: serviceInstance.activeDeployments, replicas: serviceInstance.numReplicas };
+      return {
+        image: serviceInstance.source?.image ?? undefined,
+        deployment: serviceInstance.latestDeployment,
+        active: serviceInstance.activeDeployments,
+        singleReplica: singleReplica(environment?.config?.services?.[service]?.deploy, serviceInstance.numReplicas),
+      };
     };
     const patchImage = async (id, service, image, rollback, bounded = false) => {
       const patch = {
@@ -83,7 +107,7 @@ const hosts = {
     return {
       find: (service) => ids.get(service.name),
       read,
-      inspect: (id) => read(id, true),
+      inspect: (id, options) => read(id, { ...options, inspect: true }),
       async deployment(id) {
         return (await gql('query($id:String!){ deployment(id:$id){ id status } }', { id })).deployment;
       },
@@ -235,6 +259,8 @@ export async function deploy({
 
   // Fail closed: everything below this block is checked before anything changes on the Host.
   const unset = HOST_ENV[entry.host].filter((name) => !env[name]);
+  if (app === 'firstout' && unset.includes('RAILWAY_TOKEN'))
+    throw new Error('The firstout GitHub environment requires the FIRSTOUT_RAILWAY_TOKEN secret. Nothing was released.');
   if (unset.length) throw new Error(`${unset.join(', ')} not set for App ${app}; nothing was released`);
   const services = entry.projects
     .flatMap((project) => project.services.map((service) => ({ ...service, repository: project.image, image: `${project.image}:${commit}` })))
