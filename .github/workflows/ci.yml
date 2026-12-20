@@ -155,7 +155,7 @@ jobs:
       # firstout-backend's tests start their own PostgreSQL 18 container.
       - run: npx nx affected -t lint,format-check,test,build --exclude='*,!tag:platform:rust'
       - name: Keep this repository's crates out of the cache
-        run: find target/nx \( -name '*firstout*' -o -name '*f0rge*' \) -path '*/debug/*' -prune -exec rm -rf {} +
+        run: find target/nx -path '*/debug/*' \( -name '*firstout*' -o -name '*f0rge*' -o -name 'it-*' -o -name 'release-*' -o -name 'operator-*' -o -name 'export_contract-*' \) -prune -exec rm -rf {} +
 
   # Apple-platform apps (P-065): built and tested here, never released, so no App lists them.
   swift:
