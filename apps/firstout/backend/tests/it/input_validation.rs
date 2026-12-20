@@ -249,6 +249,10 @@ async fn typed_text_loses_every_blank_that_python_strips() {
         assert_eq!(saved["note_internal"], kept);
     }
 
+    let reopen = format!("/api/v1/vat201/periods/{NOBODY}/reopen");
+    let refused = owner.post(&reopen, json!({"reason": "\u{1c}\u{1f}"})).await;
+    assert_eq!(refused.expect(400)["detail"], "reason is required");
+
     let chair = sku("\u{1e}BLANKS");
     let chair = chair
         .with("our_barcode", "\u{1d}")

@@ -14,6 +14,7 @@ use crate::{
         permissions::STOCK_COST_VIEW,
         reports::round_money,
         team_settings::{DEFAULT_LEGAL_NAME, DEFAULT_VAT_NUMBER},
+        text::strip,
         vat201::*,
     },
     infrastructure::db::{OnIntegrity, Tx, books_periods as books_db, team_settings, vat201},
@@ -118,7 +119,7 @@ pub fn lock(tx: &mut Tx<'_>, id: Uuid, lock_books: bool) -> Result<Vat201PeriodD
 }
 
 pub fn reopen(tx: &mut Tx<'_>, id: Uuid, reason: &str) -> Result<Vat201PeriodDetailResponse> {
-    let reason = reason.trim();
+    let reason = strip(reason);
     if reason.is_empty() {
         return Err(Error::validation("reason is required"));
     }
