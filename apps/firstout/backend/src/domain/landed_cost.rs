@@ -5,7 +5,7 @@ use rust_decimal::Decimal;
 
 use super::{
     error::{Error, Result},
-    money::{in_context, wide_decimal},
+    money::{in_context, python_decimal_text, wide_decimal},
 };
 
 /// The rate to book at: 1 for rand, else the given one, which must be positive.
@@ -72,6 +72,13 @@ pub fn stored_unit_cost(amount: &BigDecimal) -> Result<Decimal> {
         .with_scale_round(4, RoundingMode::HalfUp)
         .to_plain_string();
     Decimal::from_str_exact(&rounded).map_err(Error::internal)
+}
+
+pub fn landed_cost_spelling(amount: &BigDecimal) -> String {
+    let (coefficient, scale) = amount.as_bigint_and_exponent();
+    let text = coefficient.to_string();
+    let digits = text.strip_prefix('-').unwrap_or(&text);
+    python_decimal_text(digits, -scale, text.starts_with('-'))
 }
 
 fn landing_context(value: BigDecimal) -> BigDecimal {

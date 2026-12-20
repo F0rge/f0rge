@@ -166,6 +166,7 @@ async fn landing_rounds_once_on_the_way_to_storage() {
     struct Shipment {
         clearance: &'static str,
         lines: &'static [(i64, &'static str, &'static str)],
+        wire_costs: &'static [&'static str],
         receive: bool,
     }
 
@@ -173,6 +174,10 @@ async fn landing_rounds_once_on_the_way_to_storage() {
         Shipment {
             clearance: "5.5550573082489146164978292325",
             lines: &[(4, "0.0691", "0.0573"), (59, "0.1088", "0.0903")],
+            wire_costs: &[
+                "0.05734999999999999999999999998",
+                "0.09029927641099855282199710563",
+            ],
             receive: true,
         },
         Shipment {
@@ -182,21 +187,29 @@ async fn landing_rounds_once_on_the_way_to_storage() {
                 (199, "0.0017", "6536.6488"),
                 (223, "0.0045", "17302.8938"),
             ],
+            wire_costs: &[
+                "384.508750000000000000",
+                "6536.64875000000000000",
+                "17302.89375000000000000",
+            ],
             receive: false,
         },
         Shipment {
             clearance: "77211.628",
             lines: &[(72, "0.0007", "390.5213"), (176, "0.0005", "278.9438")],
+            wire_costs: &["390.5212500000000000000", "278.9437500000000000000"],
             receive: false,
         },
         Shipment {
             clearance: "0.0080500000000000000000000001",
             lines: &[(1, "1.00", "0.0101")],
+            wire_costs: &["0.0100500000000000000000000001"],
             receive: false,
         },
         Shipment {
             clearance: "0.0080499999999999999999999999",
             lines: &[(1, "1.00", "0.0100")],
+            wire_costs: &["0.0100499999999999999999999999"],
             receive: false,
         },
         Shipment {
@@ -204,6 +217,10 @@ async fn landing_rounds_once_on_the_way_to_storage() {
             lines: &[
                 (1, "0.0001", "0.0000"),
                 (999_999_999, "99999999999999.9999", "0.0000"),
+            ],
+            wire_costs: &[
+                "3.000000003000000006000000003E-30",
+                "3.000000003000000003E-12",
             ],
             receive: false,
         },
@@ -233,10 +250,23 @@ async fn landing_rounds_once_on_the_way_to_storage() {
         );
         let landed = land_order(&owner, &order, &form).await.expect(200);
         assert_eq!(landed["status"], "landed");
-        let landed = owner.get(&order_path(&order)).await.expect(200);
-        for (item, &(qty, _, expected)) in items.iter().zip(shipment.lines) {
+        assert_eq!(landed["fx_to_zar"], "1");
+        assert_eq!(landed["bills"], json!([]));
+        for (item, expected) in items.iter().zip(shipment.wire_costs) {
             let sku_id = text(&item["id"]);
             let line = row(&landed["lines"], "sku_id", sku_id);
+            assert_eq!(
+                line["unit_cost_zar"], *expected,
+                "POST, shipment {index}, SKU {sku_id}"
+            );
+        }
+        let stored = owner.get(&order_path(&order)).await.expect(200);
+        assert_eq!(stored["fx_to_zar"], "1.000000");
+        assert_eq!(list(&stored["bills"]).len(), 3);
+        for (item, &(qty, _, expected)) in items.iter().zip(shipment.lines) {
+            let sku_id = text(&item["id"]);
+            let landed_line = row(&landed["lines"], "sku_id", sku_id);
+            let line = row(&stored["lines"], "id", text(&landed_line["id"]));
             assert_eq!(
                 line["unit_cost_zar"], expected,
                 "shipment {index}, SKU {sku_id}, qty {qty}"
@@ -268,6 +298,95 @@ async fn landing_rounds_once_on_the_way_to_storage() {
             }
         }
     }
+}
+
+#[actix_web::test]
+async fn purchase_order_create_and_edit_keep_legacy_price_spelling() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let supplier = create_supplier(&owner, "Precision wire supplier").await;
+    let first = sku("WIRE-PRICE-FIRST").create(&owner).await;
+    let other = sku("WIRE-PRICE-OTHER").create(&owner).await;
+    let last = sku("WIRE-PRICE-LAST").create(&owner).await;
+    let new = sku("WIRE-PRICE-NEW").create(&owner).await;
+    let path = "/api/v1/purchase-orders";
+
+    let duplicate = json!({
+        "supplier_id": supplier,
+        "lines": [order_line(&first, 1, "10.00"), order_line(&first, 2, "2.34567")],
+    });
+    let rejected = owner.post(path, duplicate).await.expect(400);
+    assert_eq!(
+        rejected,
+        json!({"detail":"Duplicate SKU lines are not allowed"})
+    );
+    assert!(
+        app.rows(
+            "SELECT id FROM purchase_orders WHERE supplier_id = $1::uuid",
+            &[&supplier]
+        )
+        .is_empty()
+    );
+
+    let single = raise_order(&owner, &supplier, json!([order_line(&first, 1, "2e+2")])).await;
+    assert_eq!(single["lines"][0]["factory_unit_amount"], "2E+2");
+    let stored = owner.get(&order_path(&single)).await.expect(200);
+    assert_eq!(stored["lines"][0]["factory_unit_amount"], "200.0000");
+
+    let lines = json!([
+        order_line(&first, 2, "10.00"),
+        order_line(&other, 3, "2.34567"),
+        order_line(&last, 4, "3.4567890"),
+    ]);
+    let order = owner
+        .post(
+            path,
+            json!({
+                "supplier_id":supplier, "submit_for_approval":true, "lines":lines
+            }),
+        )
+        .await
+        .expect(201);
+    let path = order_path(&order);
+    let ids = [&first, &other, &last]
+        .map(|sku| text(&row(&order["lines"], "sku_id", text(&sku["id"]))["id"]).to_owned());
+    let prices = |order: &Value, ids: &[String], expected: &[&str]| {
+        assert_eq!(list(&order["lines"]).len(), ids.len());
+        for (id, price) in ids.iter().zip(expected) {
+            assert_eq!(
+                row(&order["lines"], "id", id)["factory_unit_amount"],
+                *price,
+                "{id}"
+            );
+        }
+    };
+    prices(&order, &ids, &["10.0000", "2.3457", "3.4567890"]);
+    prices(
+        &owner.get(&path).await.expect(200),
+        &ids,
+        &["10.0000", "2.3457", "3.4568"],
+    );
+
+    let edited = owner
+        .patch(
+            &path,
+            json!({"lines":[
+                {"id":ids[2],"sku_id":last["id"],"qty":4,"factory_unit_amount":"3.456800"},
+                order_line(&new, 5, "6.234567"),
+                {"id":ids[0],"sku_id":first["id"],"qty":2,"factory_unit_amount":"10.0"},
+                {"id":ids[1],"sku_id":other["id"],"qty":3,"factory_unit_amount":"2.112239"},
+            ]}),
+        )
+        .await
+        .expect(200);
+    let mut ids = Vec::from(ids);
+    ids.push(text(&row(&edited["lines"], "sku_id", text(&new["id"]))["id"]).to_owned());
+    prices(&edited, &ids, &["10.0", "2.112239", "3.456800", "6.2346"]);
+    prices(
+        &owner.get(&path).await.expect(200),
+        &ids,
+        &["10.0000", "2.1122", "3.4568", "6.2346"],
+    );
 }
 
 #[actix_web::test]
@@ -493,7 +612,9 @@ async fn test_purchasing_over_loopback_persists_one_receipt() {
     assert_eq!(status, 201, "{response}");
     let order: Value = serde_json::from_str(&response).unwrap();
     assert_eq!(order["status"], "open");
-    assert_eq!(order["lines"][0]["factory_unit_amount"], "10.0000");
+    assert_eq!(order["lines"][0]["factory_unit_amount"], "10.00");
+    let stored = owner.get(&order_path(&order)).await.expect(200);
+    assert_eq!(stored["lines"][0]["factory_unit_amount"], "10.0000");
 
     ship_order(&owner, &order).await;
     let form = landing_form(
@@ -503,7 +624,9 @@ async fn test_purchasing_over_loopback_persists_one_receipt() {
         ["CLR-LIVE", "2.00", "ZAR"],
     );
     let landed = land_order(&owner, &order, &form).await.expect(200);
-    let kinds: Vec<_> = list(&landed["bills"])
+    assert_eq!(landed["bills"], json!([]));
+    let stored = owner.get(&order_path(&order)).await.expect(200);
+    let kinds: Vec<_> = list(&stored["bills"])
         .iter()
         .map(|bill| text(&bill["kind"]))
         .collect();

@@ -13,7 +13,7 @@ use crate::{
     domain::{
         cost_audit::{CostChange, OrderLine as AuditLine, UnitCostAuditSource},
         error::{Error, Found, Result},
-        landed_cost::{compute_landed_unit_costs, stored_unit_cost},
+        landed_cost::{compute_landed_unit_costs, landed_cost_spelling, stored_unit_cost},
         numbering::DocumentType,
         page::{Page, PageParams},
         party_archive::assert_supplier_active,
@@ -129,8 +129,16 @@ pub fn create(tx: &mut Tx<'_>, mut data: NewPurchaseOrder) -> Result<PurchaseOrd
     let id = Uuid::new_v4();
     let now = tx.now();
     orders::insert(tx, id, &number, &data, status, now)?;
-    orders::insert_lines(tx, id, &data.lines, now)?;
-    commit_and_read(tx, id)
+    let ids = orders::insert_lines(tx, id, &data.lines, now)?;
+    let mut response = commit_and_read(tx, id)?;
+    // The legacy loop holds only the final inserted line through the response reload.
+    if let Some((id, write)) = ids.into_iter().zip(data.lines).next_back()
+        && let Some(spelling) = write.factory_amount_spelling
+        && let Some(line) = response.lines.iter_mut().find(|line| line.id == id)
+    {
+        line.factory_unit_amount = Some(spelling);
+    }
+    Ok(response)
 }
 
 pub fn update_pending(
@@ -186,7 +194,18 @@ pub fn update_pending(
         }
     }
     orders::delete_lines(tx, id, &seen)?;
-    commit_and_read(tx, id)
+    let mut response = commit_and_read(tx, id)?;
+    // The existing-line map in the legacy edit retains each line's final assignment.
+    let mut edited_amounts: HashMap<_, _> = lines
+        .into_iter()
+        .filter_map(|line| Some((line.id?, line.factory_amount_spelling?)))
+        .collect();
+    for line in &mut response.lines {
+        if let Some(spelling) = edited_amounts.remove(&line.id) {
+            line.factory_unit_amount = Some(spelling);
+        }
+    }
+    Ok(response)
 }
 
 pub fn create_line_sku(
@@ -297,6 +316,7 @@ pub fn land(
     tx: &mut Tx<'_>,
     id: Uuid,
     fx: Decimal,
+    fx_spelling: String,
     uploads: &[LandingUpload; 3],
 ) -> Result<PurchaseOrderResponse> {
     if fx <= Decimal::ZERO {
@@ -362,8 +382,8 @@ pub fn land(
     let now = tx.now();
     let user_id = tx.user_id()?;
     let note = format!("Landed on {}", order.po_number);
-    for (index, (line, wide_cost)) in lines.iter().zip(landed).enumerate() {
-        if wide_cost <= 0 {
+    for (index, (line, wide_cost)) in lines.iter().zip(&landed).enumerate() {
+        if *wide_cost <= 0 {
             return Err(Error::validation("Computed unit cost must be positive"));
         }
         if index == 0 {
@@ -371,7 +391,7 @@ pub fn land(
             orders::land(tx, &order, fx, now)?;
         }
         let sku_id = line.row.sku_id.found("SKU not found")?;
-        let cost = stored_unit_cost(&wide_cost)?;
+        let cost = stored_unit_cost(wide_cost)?;
         orders::cost_line(tx, line.row.id, cost, now)?;
         cost_audit::record(
             tx,
@@ -400,7 +420,22 @@ pub fn land(
         let key = tx.ports().storage.save(tenant, &path, &bill.pdf)?;
         orders::insert_bill(tx, id, bill, &currency, &key, now)?;
     }
-    commit_and_read(tx, id)
+    let mut response = commit_and_read(tx, id)?;
+    response.fx_to_zar = Some(fx_spelling);
+    let mut unit_costs: HashMap<_, _> = lines
+        .into_iter()
+        .zip(landed)
+        .map(|(line, cost)| (line.row.id, cost))
+        .collect();
+    for line in &mut response.lines {
+        if let Some(wide_cost) = unit_costs.remove(&line.id) {
+            line.unit_cost_zar = Some(landed_cost_spelling(&wide_cost));
+        }
+    }
+    // Legacy has already loaded the empty bill relationship when it inserts these three
+    // unique bill kinds. The committed bills appear in a later request.
+    response.bills.clear();
+    Ok(response)
 }
 
 pub fn receive(

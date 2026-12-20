@@ -497,12 +497,11 @@ number! {
 
 /// Apply precision to the exact coefficient first. An unfitted value never reaches a typed
 /// rule or a handler. Built-in bounds still have priority over a representation error.
-fn read_decimal(
-    value: &Value,
+fn fit_decimal(
+    exact: &scalars::ExactDecimal,
     precision: Option<(u32, u32)>,
     constraints: &[Option<InputConstraint>],
 ) -> Result<Decimal, Fault> {
-    let exact = scalars::decimal(value)?;
     let check_precision = |digits, places| {
         let (whole, scale) = exact.normalized_shape();
         check_decimal_digits(whole, scale, digits, places)
@@ -520,11 +519,11 @@ fn read_decimal(
         Err(error) => {
             for constraint in constraints.iter().flatten() {
                 match *constraint {
-                    InputConstraint::Minimum(bound) => ge(bound)(&exact)?,
-                    InputConstraint::ExclusiveMinimum(bound) => gt(bound)(&exact)?,
-                    InputConstraint::Maximum(bound) => le(bound)(&exact)?,
-                    InputConstraint::ExclusiveMaximum(bound) => lt(bound)(&exact)?,
-                    _ => &exact,
+                    InputConstraint::Minimum(bound) => ge(bound)(exact)?,
+                    InputConstraint::ExclusiveMinimum(bound) => gt(bound)(exact)?,
+                    InputConstraint::Maximum(bound) => le(bound)(exact)?,
+                    InputConstraint::ExclusiveMaximum(bound) => lt(bound)(exact)?,
+                    _ => exact,
                 };
             }
             Err(error)
@@ -561,7 +560,8 @@ macro_rules! decimal_input {
             ) -> Option<Self> {
                 reader.take(
                     value,
-                    read_decimal(value, $precision, constraints)
+                    scalars::decimal(value)
+                        .and_then(|exact| fit_decimal(&exact, $precision, constraints))
                         .map($wrap)
                         .and_then(rule),
                 )
@@ -577,6 +577,45 @@ decimal_input!(
     Some((QUANTITY_DIGITS, QUANTITY_PLACES)),
     Quantity
 );
+
+/// A decimal needed both for arithmetic and for a mutation response that echoes its spelling.
+#[derive(Debug)]
+pub struct SpelledDecimal {
+    pub value: Decimal,
+    pub text: String,
+}
+
+impl FromInput for SpelledDecimal {
+    type Inner = Decimal;
+
+    fn schema_ref() -> SchemaRef {
+        decimal_schema()
+    }
+
+    fn read(
+        value: &Value,
+        reader: &mut Reader,
+        rule: &dyn Fn(Decimal) -> Result<Decimal, Fault>,
+    ) -> Option<Self> {
+        Self::read_checked(value, reader, &[], rule)
+    }
+
+    fn read_checked(
+        value: &Value,
+        reader: &mut Reader,
+        constraints: &[Option<InputConstraint>],
+        rule: &dyn Fn(Decimal) -> Result<Decimal, Fault>,
+    ) -> Option<Self> {
+        let parsed = scalars::decimal(value).and_then(|exact| {
+            let value = rule(fit_decimal(&exact, None, constraints)?)?;
+            Ok(Self {
+                value,
+                text: exact.spelling(),
+            })
+        });
+        reader.take(value, parsed)
+    }
+}
 
 fn text_enum_schema<T: TextEnum>() -> SchemaRef {
     openapi::ObjectBuilder::new()

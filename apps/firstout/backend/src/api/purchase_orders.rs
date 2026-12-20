@@ -8,7 +8,7 @@ use uuid::Uuid;
 
 use super::{
     extract::{Form, FormFields, Json, PageQuery, Path, Query, Uploads},
-    input::{FromInput, Patch, ge, gt, max_length, min_length},
+    input::{FromInput, Patch, SpelledDecimal, ge, gt, max_length, min_length},
     reply::{Reply, created, ok},
     session::Staff,
     skus::TidyText,
@@ -59,7 +59,7 @@ input! {
         pub description: Option<String> = None, [max_length(512)];
         pub notes: Option<String> = None;
         pub qty: i64, [ge(1)];
-        pub factory_unit_amount: Decimal, [gt(0)];
+        pub factory_unit_amount: SpelledDecimal, [gt(0)];
     }
 }
 
@@ -72,7 +72,7 @@ input! {
         pub description: Option<String> = None, [max_length(512)];
         pub notes: Option<String> = None;
         pub qty: i64, [ge(1)];
-        pub factory_unit_amount: Decimal, [gt(0)];
+        pub factory_unit_amount: SpelledDecimal, [gt(0)];
     }
 }
 
@@ -85,7 +85,8 @@ impl From<PoLineCreate> for LineWrite {
             description: line.description,
             notes: line.notes,
             qty: line.qty,
-            factory_unit_amount: line.factory_unit_amount,
+            factory_unit_amount: line.factory_unit_amount.value,
+            factory_amount_spelling: Some(line.factory_unit_amount.text),
         }
     }
 }
@@ -99,7 +100,8 @@ impl From<PoLineWrite> for LineWrite {
             description: line.description,
             notes: line.notes,
             qty: line.qty,
-            factory_unit_amount: line.factory_unit_amount,
+            factory_unit_amount: line.factory_unit_amount.value,
+            factory_amount_spelling: Some(line.factory_unit_amount.text),
         }
     }
 }
@@ -182,7 +184,7 @@ input! {
 input! {
     #[derive(Debug)]
     pub struct LandingForm {
-        pub fx_to_zar: Decimal;
+        pub fx_to_zar: SpelledDecimal;
         pub factory_invoice_number: String;
         pub factory_amount: Decimal;
         pub factory_currency: Option<String> = None;
@@ -216,7 +218,7 @@ impl FormFields for LandingForm {
 }
 
 impl LandingForm {
-    fn bills(self, mut uploads: Uploads) -> (Decimal, [LandingUpload; 3]) {
+    fn bills(self, mut uploads: Uploads) -> (SpelledDecimal, [LandingUpload; 3]) {
         let mut bill = |kind, invoice_number, amount, currency, field| LandingUpload {
             kind,
             invoice_number,
@@ -418,7 +420,7 @@ async fn land_purchase_order(staff: Staff, po_id: Path<Uuid>, form: Form<Landing
             (po_id, form),
             |tx, (id, (form, uploads))| {
                 let (fx, bills) = form.bills(uploads);
-                purchase_orders::land(tx, id, fx, &bills)
+                purchase_orders::land(tx, id, fx.value, fx.text, &bills)
             },
         )
         .await?)

@@ -16,6 +16,27 @@ pub(super) fn wide_decimal(value: Decimal) -> BigDecimal {
     BigDecimal::new(value.mantissa().into(), i64::from(value.scale()))
 }
 
+/// Python's Decimal text retains coefficient zeros and uses scientific notation
+/// for a positive exponent or an adjusted exponent below -6.
+pub(crate) fn python_decimal_text(digits: &str, exponent: i64, negative: bool) -> String {
+    let digits = if digits.is_empty() { "0" } else { digits };
+    let sign = if negative { "-" } else { "" };
+    let adjusted = exponent + digits.len() as i64 - 1;
+    if exponent > 0 || adjusted < -6 {
+        let (first, rest) = digits.split_at(1);
+        let point = if rest.is_empty() { "" } else { "." };
+        format!("{sign}{first}{point}{rest}E{adjusted:+}")
+    } else if exponent == 0 {
+        format!("{sign}{digits}")
+    } else if adjusted >= 0 {
+        let (whole, fraction) = digits.split_at(adjusted as usize + 1);
+        format!("{sign}{whole}.{fraction}")
+    } else {
+        let zeros = "0".repeat((-adjusted - 1) as usize);
+        format!("{sign}0.{zeros}{digits}")
+    }
+}
+
 pub const HALF_UP: RoundingStrategy = RoundingStrategy::MidpointAwayFromZero;
 /// Python's default, `ROUND_HALF_EVEN`.
 pub const HALF_EVEN: RoundingStrategy = RoundingStrategy::MidpointNearestEven;

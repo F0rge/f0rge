@@ -307,6 +307,7 @@ pub fn confirm(
                     notes: None,
                     qty: line.qty,
                     factory_unit_amount: line.unit_price,
+                    factory_amount_spelling: None,
                 })
                 .collect(),
         },

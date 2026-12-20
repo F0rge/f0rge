@@ -130,6 +130,8 @@ pub struct LineWrite {
     pub notes: Option<String>,
     pub qty: i64,
     pub factory_unit_amount: Decimal,
+    /// The caller's exact decimal text for the immediate mutation reply.
+    pub factory_amount_spelling: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -175,8 +177,8 @@ pub struct PoLineResponse {
     pub needs_sku: bool,
     pub carton_count: Option<i32>,
     pub qty: Quantity,
-    pub factory_unit_amount: Option<Decimal>,
-    pub unit_cost_zar: Option<Decimal>,
+    pub factory_unit_amount: Option<String>,
+    pub unit_cost_zar: Option<String>,
     pub source_cost: Option<String>,
     pub source_total: Option<String>,
 }
@@ -237,7 +239,7 @@ order_views! {
     proforma_id: Option<Uuid>,
     supplier_ref: Option<String>,
     notes: Option<String>,
-    fx_to_zar: Option<Decimal>,
+    fx_to_zar: Option<String>,
     received_location_id: Option<Uuid>,
     ordered_at: Option<UtcTimestamp>,
     on_water_at: Option<UtcTimestamp>,
@@ -277,7 +279,7 @@ impl PurchaseOrder {
             proforma_id: self.proforma_id,
             supplier_ref: self.supplier_ref,
             notes: self.notes,
-            fx_to_zar: self.fx_to_zar,
+            fx_to_zar: self.fx_to_zar.map(|amount| amount.to_string()),
             line_count,
             needs_sku_count,
             received_location_id: self.received_location_id,
@@ -367,8 +369,11 @@ impl OrderLine {
             needs_sku: self.row.sku_id.is_none(),
             carton_count: sku.map(|sku| sku.carton_count),
             qty: Quantity(self.row.qty),
-            factory_unit_amount: self.row.factory_unit_amount,
-            unit_cost_zar: self.row.unit_cost_zar,
+            factory_unit_amount: self
+                .row
+                .factory_unit_amount
+                .map(|amount| amount.to_string()),
+            unit_cost_zar: self.row.unit_cost_zar.map(|amount| amount.to_string()),
             source_cost: raw("Cost"),
             source_total: raw("Total"),
         }

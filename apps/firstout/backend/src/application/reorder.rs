@@ -115,6 +115,7 @@ pub fn create_drafts(
             notes: None,
             qty,
             factory_unit_amount: amount,
+            factory_amount_spelling: None,
         });
     }
     if !missing.is_empty() {

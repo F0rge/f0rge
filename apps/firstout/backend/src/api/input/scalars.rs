@@ -167,6 +167,10 @@ pub(super) struct ExactDecimal {
 }
 
 impl ExactDecimal {
+    pub(super) fn spelling(&self) -> String {
+        crate::domain::money::python_decimal_text(&self.digits, self.exponent, self.negative)
+    }
+
     pub(super) fn narrow(&self) -> Result<Decimal, Fault> {
         if self.digits.is_empty() {
             let places = u32::try_from(-self.exponent).ok().filter(|&n| n <= 28);
