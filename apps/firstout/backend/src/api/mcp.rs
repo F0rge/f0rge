@@ -994,6 +994,33 @@ mod tests {
         }
     }
 
+#[test]
+    fn delivery_docs_keep_nonnullable_defaulted_body_and_nullable_run_control() {
+        let document = serde_json::to_value(app::openapi()).unwrap();
+        for (suffix, model) in [("pack", "DeliveryPack"), ("complete", "DeliveryComplete")] {
+            let path = format!("/api/v1/deliveries/{{delivery_id}}/{suffix}");
+            let body = &document["paths"][path]["post"]["requestBody"];
+            assert_ne!(body["required"], true, "{suffix}");
+            let schema = &body["content"]["application/json"]["schema"];
+            assert_eq!(
+                schema,
+                &json!({
+                    "$ref": format!("#/components/schemas/{model}"),
+                    "default": {},
+                })
+            );
+        }
+        let run = registry()
+            .unwrap()
+            .actions
+            .get("run_repeating_invoice")
+            .unwrap();
+        assert!(
+            run.validate(&json!({"schedule_id": Uuid::nil(), "body": null}))
+                .is_ok()
+        );
+    }
+
     #[actix_web::test]
     async fn test_a_parameter_value_cannot_change_which_route_is_called() {
         use actix_web::{App, test};

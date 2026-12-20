@@ -820,6 +820,9 @@ fn format_issue(error: jsonschema::ValidationError<'_>) -> Vec<String> {
         ValidationErrorKind::Format { format } if format == "date" => {
             vec![format!("{place} (date_from_datetime_parsing)")]
         }
+        ValidationErrorKind::Type { .. } if place == "body" => {
+            vec!["body (model_type)".into()]
+        }
         other => {
             let code = match other {
                 ValidationErrorKind::MinLength { .. } => "string_too_short",

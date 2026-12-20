@@ -10,6 +10,7 @@ use uuid::Uuid;
 use crate::support::{
     Client, OWNER_EMAIL, TestApp,
     factories::{
+        fulfilment::{invoice_delivery, paid_till_sale},
         ledger::{id_of, post_empty, system_entry},
         mcp::{
             self, ACTIONS_URI, Mcp, TwoBusinesses, on_write, pause_inserts, remove_trigger, write,
@@ -1045,6 +1046,40 @@ async fn test_slow_generated_route_logs_template_and_redacts_client_data() {
                 "request data in captured {level} logs"
             );
         }
+    }
+}
+
+#[actix_web::test]
+async fn test_optional_delivery_actions_distinguish_omission_empty_object_and_null() {
+    let it = connection().await;
+    let sale = paid_till_sale(&it.app, &it.staff, "MCP-DELIVERY-BODY").await;
+    let draft = it
+        .staff
+        .post(
+            "/api/v1/deliveries",
+            invoice_delivery(&sale.invoice_id, &sale.location_id),
+        )
+        .await
+        .expect(201);
+    for (action, stage) in [
+        ("pack_delivery", "packed"),
+        ("complete_delivery", "delivered"),
+    ] {
+        let mut change = write(action, json!({"delivery_id": draft["id"], "body": null}));
+        it.mcp
+            .write_refused(&change, "Invalid arguments: body (model_type)")
+            .await;
+        assert_eq!(it.operation(&change), Value::Null);
+        change["arguments"].as_object_mut().unwrap().remove("body");
+        let mut result = it.mcp.write(&change).await;
+        assert_eq!(result["status"], "completed");
+        assert_eq!(response(&mut result)["status"], stage);
+        change["arguments"]["body"] = json!({});
+        it.mcp
+            .write_refused(&change, "already used for a different change")
+            .await;
+        change["arguments"].as_object_mut().unwrap().remove("body");
+        assert_eq!(it.mcp.write(&change).await, result);
     }
 }
 
