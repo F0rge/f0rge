@@ -6,7 +6,7 @@ use std::{
 };
 
 use jsonschema::{Validator, error::ValidationErrorKind};
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Value, json, value::RawValue};
 
 use super::mcp_route::Route;
 use crate::domain::{
@@ -28,7 +28,7 @@ pub struct BodyInput {
     pub receipt: Value,
 }
 
-pub type BodyParser = fn(&Value) -> Result<BodyInput, String>;
+pub type BodyParser = fn(&Value, Option<&RawValue>) -> Result<BodyInput, String>;
 pub type BodyModel = (&'static str, &'static str, &'static str, BodyParser);
 pub type ParameterParser = fn(&Value, &Value) -> Option<Value>;
 
@@ -86,6 +86,14 @@ impl Action {
     }
 
     pub fn validate(&self, arguments: &Value) -> Result<Value, String> {
+        self.validate_with_body(arguments, None)
+    }
+
+    pub fn validate_with_body(
+        &self,
+        arguments: &Value,
+        raw_body: Option<&RawValue>,
+    ) -> Result<Value, String> {
         let mut arguments = arguments.clone();
         let mut receipt_body = None;
         if self.route.is_some()
@@ -99,7 +107,7 @@ impl Action {
             if let Some(parse) = self.body_parser
                 && let Some(body) = fields.get_mut("body").filter(|body| !body.is_null())
             {
-                let parsed = parse(body)?;
+                let parsed = parse(body, raw_body)?;
                 *body = parsed.schema;
                 receipt_body = Some(parsed.receipt);
             }

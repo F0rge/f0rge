@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use serde_json::{Value, json};
+use serde_json::{Value, json, value::RawValue};
 use uuid::Uuid;
 
 use super::{mcp_domains, mcp_operations, mcp_tokens, staff_access};
@@ -104,6 +104,7 @@ impl Access {
         name: &str,
         arguments: Value,
         id: Option<Uuid>,
+        raw_body: Option<&RawValue>,
     ) -> Result<ToolAnswer> {
         let (token, actor) = self.enter(tx)?;
         if id.is_some() {
@@ -137,7 +138,7 @@ impl Access {
                 "Use the runner matching the action's effect".into(),
             );
         }
-        let parsed = match action.validate(&arguments) {
+        let parsed = match action.validate_with_body(&arguments, raw_body) {
             Ok(parsed) => parsed,
             Err(reason) => return reject(tx, "failed", reason),
         };
@@ -185,7 +186,6 @@ impl Access {
                 token,
                 action: action.clone(),
                 parsed,
-                body: arguments.get("body").cloned(),
                 id,
             }))),
             Err(Error::Refused(error)) => reject(
@@ -216,7 +216,6 @@ pub struct Invocation {
     pub token: Token,
     pub action: Arc<Action>,
     pub parsed: Value,
-    pub body: Option<Value>,
     pub id: Option<Uuid>,
 }
 

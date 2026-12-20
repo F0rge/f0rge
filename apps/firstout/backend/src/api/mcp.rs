@@ -27,7 +27,8 @@ use rmcp::{
         tower::{StreamableHttpServerConfig, StreamableHttpService},
     },
 };
-use serde_json::{Map, Value, json};
+use serde::{Deserialize, Deserializer};
+use serde_json::{Map, Value, json, value::RawValue};
 use tokio::sync::{mpsc, oneshot};
 use uuid::Uuid;
 
@@ -92,7 +93,15 @@ fn parse_parameter(schema: &Value, input: &Value) -> Option<Value> {
     }
 }
 
-fn parse_body<T: FromInput<Inner = T>>(body: &Value) -> Result<BodyInput, String> {
+fn parse_body<T: FromInput<Inner = T>>(
+    body: &Value,
+    raw: Option<&RawValue>,
+) -> Result<BodyInput, String> {
+    let decoded = raw
+        .map(|raw| serde_json::from_str::<Value>(raw.get()))
+        .transpose()
+        .map_err(|_| "Invalid arguments: body (json_invalid)".to_owned())?;
+    let body = decoded.as_ref().unwrap_or(body);
     let mut reader = Reader::capturing(json!({"body": body}));
     let model = reader.within("body", |reader| T::read(body, reader, &Ok));
     match reader.serialized(model) {
@@ -121,6 +130,37 @@ fn parse_body<T: FromInput<Inner = T>>(body: &Value) -> Result<BodyInput, String
         }
         Err(_) => Err("Invalid arguments: body (model_type)".into()),
     }
+}
+
+/// Retain the exact, bounded JSON for a generated route's body before the SDK
+/// reads arguments as Values. A JSON null remains distinguishable from omission.
+fn raw_argument_body(payload: &[u8]) -> Option<Arc<RawValue>> {
+    fn present<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> std::result::Result<Option<&'de RawValue>, D::Error> {
+        <&RawValue>::deserialize(deserializer).map(Some)
+    }
+
+    #[derive(Deserialize)]
+    struct Body<'a> {
+        #[serde(borrow, default, deserialize_with = "present")]
+        body: Option<&'a RawValue>,
+    }
+    #[derive(Deserialize)]
+    struct Arguments<T> {
+        arguments: T,
+    }
+    #[derive(Deserialize)]
+    struct Request<'a> {
+        #[serde(borrow)]
+        params: Arguments<Arguments<Body<'a>>>,
+    }
+    let rpc: Request<'_> = serde_json::from_slice(payload).ok()?;
+    rpc.params
+        .arguments
+        .arguments
+        .body
+        .map(|body| Arc::from(body.to_owned()))
 }
 
 fn registry() -> Result<&'static Registry> {
@@ -237,6 +277,7 @@ async fn endpoint(
         access,
         dispatch,
         modern,
+        raw_body: raw_argument_body(&payload),
     };
     // Host, origin and the Python JSON-only Accept negotiation were checked above. The
     // SDK handles both JSON-RPC dialects and emits the Streamable HTTP response.
@@ -267,8 +308,13 @@ async fn endpoint(
     let response = service.handle(request);
     let run_route = async {
         if let Some(request) = requests.recv().await {
-            let outcome =
-                dispatch_route(state.get_ref().clone(), &routes, &request.invocation).await;
+            let outcome = dispatch_route(
+                state.get_ref().clone(),
+                &routes,
+                &request.invocation,
+                request.raw_body.as_deref(),
+            )
+            .await;
             let _ = request.response.send(outcome);
         }
     };
@@ -455,16 +501,22 @@ async fn transact<T: Send + 'static>(
 struct Dispatch {
     invocation: Arc<Invocation>,
     response: oneshot::Sender<RouteOutcome>,
+    raw_body: Option<Arc<RawValue>>,
 }
 
-async fn dispatch_route(state: AppState, routes: &RouteService, call: &Invocation) -> RouteOutcome {
+async fn dispatch_route(
+    state: AppState,
+    routes: &RouteService,
+    call: &Invocation,
+    raw_body: Option<&RawValue>,
+) -> RouteOutcome {
     let Ok(route) = call.route() else {
         return RouteOutcome::unsafe_path("route");
     };
     run_route(
         route,
         &call.parsed,
-        call.body.as_ref(),
+        raw_body,
         Duration::from_secs(30),
         |req| async {
             let app = routes.get_or_init(|| InProcess::staff_routes(state)).await;
@@ -508,7 +560,7 @@ fn route_diagnostic(
 async fn run_route<F>(
     route: &Route,
     parsed: &Value,
-    body: Option<&Value>,
+    body: Option<&RawValue>,
     limit: Duration,
     send: impl FnOnce(actix_http::Request) -> F,
 ) -> RouteOutcome
@@ -526,9 +578,11 @@ where
             .method(method)
             .uri(&uri);
         if let Some(body) = body
-            && !body.is_null()
+            && body.get() != "null"
         {
-            req = req.set_json(body);
+            req = req
+                .insert_header((header::CONTENT_TYPE, "application/json"))
+                .set_payload(web::Bytes::copy_from_slice(body.get().as_bytes()));
         }
         let (status, body) = send(req.to_request()).await?;
         if status >= 500 {
@@ -578,6 +632,7 @@ struct Firstout {
     access: Arc<Access>,
     dispatch: mpsc::Sender<Dispatch>,
     modern: bool,
+    raw_body: Option<Arc<RawValue>>,
 }
 
 fn server_meta() -> MetaObject {
@@ -885,8 +940,19 @@ impl Firstout {
                     let ReadRequest { action, arguments } = decode(name, &arguments)?;
                     (action, arguments, None)
                 };
+                let raw_body = self.raw_body.clone();
+                if arguments.contains_key("body") != raw_body.is_some() {
+                    return Err("Invalid arguments: body (json_invalid)".into());
+                }
                 transact(state, team, move |tx| {
-                    access.execute(tx, &registry.actions, &action, Value::Object(arguments), id)
+                    access.execute(
+                        tx,
+                        &registry.actions,
+                        &action,
+                        Value::Object(arguments),
+                        id,
+                        raw_body.as_deref(),
+                    )
                 })
                 .await
             }
@@ -902,6 +968,7 @@ impl Firstout {
             .send(Dispatch {
                 invocation: Arc::clone(&call),
                 response,
+                raw_body: self.raw_body.clone(),
             })
             .await
             .map_err(|_| "Firstout could not route this action".to_owned())?;
@@ -957,9 +1024,12 @@ mod tests {
         let strict = serde_json::to_value(StrictInt::schema_ref()).unwrap();
         let lax = serde_json::to_value(i64::schema_ref()).unwrap();
         assert_eq!(strict, lax);
-        assert_eq!(parse_body::<i64>(&json!("10")).unwrap().receipt, json!(10));
         assert_eq!(
-            parse_body::<StrictInt>(&json!("10")).err().as_deref(),
+            parse_body::<i64>(&json!("10"), None).unwrap().receipt,
+            json!(10)
+        );
+        assert_eq!(
+            parse_body::<StrictInt>(&json!("10"), None).err().as_deref(),
             Some("Invalid arguments: body (int_type)"),
         );
 
@@ -968,9 +1038,10 @@ mod tests {
         assert_eq!(quantity["properties"]["qty"], decimal["properties"]["qty"]);
         let id = Uuid::nil();
         let quantity =
-            parse_body::<TransferLineCreate>(&json!({"sku_id": id, "qty": "1"})).unwrap();
+            parse_body::<TransferLineCreate>(&json!({"sku_id": id, "qty": "1"}), None).unwrap();
         let decimal =
-            parse_body::<SkuBomLineWrite>(&json!({"component_sku_id": id, "qty": 1})).unwrap();
+            parse_body::<SkuBomLineWrite>(&json!({"component_sku_id": id, "qty": 1}), None)
+                .unwrap();
         assert_eq!(quantity.receipt["qty"].to_string(), "1.0");
         assert_eq!(decimal.receipt["qty"], "1");
     }
@@ -1180,6 +1251,45 @@ mod tests {
     }
 
     #[actix_web::test]
+    async fn dispatch_preserves_exact_json_number_tokens_from_the_mcp_envelope() {
+        use actix_web::{App, test};
+
+        let payload = br#"{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"run_write","arguments":{"action":"fixture","arguments":{"body":{"amount":1.1475999999999999e2,"count":18446744073709551617,"zero":-0.00}}}}}"#;
+        let raw = raw_argument_body(payload).unwrap();
+        let exact = r#"{"amount":1.1475999999999999e2,"count":18446744073709551617,"zero":-0.00}"#;
+        assert_eq!(raw.get(), exact);
+        let explicit = br#"{"params":{"arguments":{"arguments":{"body":null}}}}"#;
+        let absent = br#"{"params":{"arguments":{"arguments":{}}}}"#;
+        assert_eq!(raw_argument_body(explicit).unwrap().get(), "null");
+        assert!(raw_argument_body(absent).is_none());
+        let app = test::init_service(App::new().route(
+            "/fixture",
+            web::post().to(|body: web::Bytes| async move {
+                HttpResponse::Ok().json(json!({"raw": std::str::from_utf8(&body).unwrap()}))
+            }),
+        ))
+        .await;
+        let route = Route {
+            method: "POST".into(),
+            path: "/fixture".into(),
+            path_fields: Vec::new(),
+            query_fields: Vec::new(),
+        };
+        let outcome = run_route(
+            &route,
+            &json!({}),
+            Some(&raw),
+            Duration::from_secs(1),
+            |request| async {
+                let response = test::call_service(&app, request).await;
+                Some((response.status().as_u16(), test::read_body(response).await))
+            },
+        )
+        .await;
+        assert_eq!(outcome.result.unwrap()["raw"], exact);
+    }
+
+    #[actix_web::test]
     async fn dispatch_diagnostics_keep_status_and_template_without_request_data() {
         use std::{io::Write, sync::Mutex};
         use tracing::instrument::WithSubscriber;
@@ -1212,7 +1322,8 @@ mod tests {
             query_fields: Vec::new(),
         };
         let parsed = json!({"supplier_id": "fixture-resource-sentinel"});
-        let body = json!({"name": "fixture-argument-sentinel"});
+        let body =
+            serde_json::value::to_raw_value(&json!({"name": "fixture-argument-sentinel"})).unwrap();
         run_route(
             &route,
             &parsed,
