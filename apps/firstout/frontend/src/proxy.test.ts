@@ -56,3 +56,35 @@ describe("frontend deployment liveness", () => {
     expect(clerkDispatch).toHaveBeenCalledOnce();
   });
 });
+
+describe("public Firstout landing page", () => {
+  it.each(["GET", "HEAD"])("redirects %s on www to the HTTPS apex before Clerk", async (method) => {
+    const query = "?utm_source=summer%20sale&next=https%3A%2F%2Fother.example";
+    const response = await request(`/${query}`, "WWW.firstout.co.za", method);
+    expect(response.status).toBe(308);
+    expect(response.headers.get("Location")).toBe(`https://firstout.co.za/${query}`);
+    expect(response.headers.get("Set-Cookie")).toBeNull();
+    expect(clerkDispatch).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["firstout.co.za", "/", "GET"],
+    ["example.app.firstout.co.za", "/", "GET"],
+    ["www.firstout.co.za", "/", "POST"],
+    ["www.firstout.co.za", "/clerk-login", "GET"],
+    ["www.firstout.co.za", "/trade/login", "GET"],
+    ["www.firstout.co.za", "/api/v1/auth/me", "GET"],
+  ])("keeps the normal Clerk path for %s%s (%s)", async (host, path, method) => {
+    const response = await request(path, host, method);
+    expect(response.status).toBe(204);
+    expect(response.headers.get("Location")).toBeNull();
+    expect(clerkDispatch).toHaveBeenCalledOnce();
+  });
+
+  it("rejects a lookalike www host", async () => {
+    const response = await request("/", "www.firstout.co.za.example");
+    expect(response.status).toBe(404);
+    expect(response.headers.get("Location")).toBeNull();
+    expect(clerkDispatch).not.toHaveBeenCalled();
+  });
+});

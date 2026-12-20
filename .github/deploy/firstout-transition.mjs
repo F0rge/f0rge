@@ -107,6 +107,23 @@ function active(state) {
   return state.active.filter((item) => item.status !== 'REMOVED');
 }
 
+function identified(deployment) {
+  const { id, createdAt } = deployment ?? {};
+  return typeof id === 'string' && id.trim().length > 0 && id === id.trim() &&
+    typeof createdAt === 'string' && createdAt.length === 24 && Number.isFinite(Date.parse(createdAt)) &&
+    new Date(createdAt).toISOString() === createdAt;
+}
+
+// Railway can expose an older failure at any point after removal. Pin it
+// on first sight, then require the same stopped failure before each start.
+function bindLatest(latest, id, fence) {
+  if (!fence?.history && (latest === null || latest?.id === id)) return true;
+  if (!fence || !identified(latest) || latest.status !== 'FAILED' || latest.deploymentStopped !== true ||
+      latest.createdAt >= fence.deployment.createdAt) return false;
+  fence.history ??= latest;
+  return latest.id === fence.history.id && latest.createdAt === fence.history.createdAt;
+}
+
 function healthy(state, deployment) {
   const live = active(state);
   return deployment?.status === 'SUCCESS' && deployment.deploymentStopped === false &&
@@ -191,14 +208,18 @@ export async function firstoutTransition({
   const backend = await snapshot(api);
   const origin = backend.origin;
   const crossing = origin.runtime !== destination.runtime;
+  if (crossing && !identified(backend.deployment))
+    throw new Error('Firstout transition requires an API deployment ID and creation time');
   if (recoverFrom && !crossing) throw new Error('Python recovery requires a confirmed running Rust pair');
   if (crossing && !recoverFrom && (env.GITHUB_EVENT_NAME !== 'push' || env.GITHUB_RUN_ATTEMPT !== '1' ||
       env.GITHUB_SHA !== commit || !revision.isCutover?.(commit)))
     throw new Error('Crossing from Python requires the first automatic run of a reviewed cutover commit');
-  if (crossing && (origin.schema !== BASELINE || destination.schema !== BASELINE || backend.state.replicas !== 1 ||
+  if (crossing && (origin.schema !== BASELINE || destination.schema !== BASELINE ||
       backend.state.deployment.id !== backend.deployment.id ||
       (recoverFrom ? backend.current !== recoverFrom : backend.current !== env.FIRSTOUT_PYTHON_RECOVERY_COMMIT)))
     throw new Error('Firstout transition is outside the approved cutover/recovery window');
+  if (crossing && !(await read(backend, { checkReplicas: true })).singleReplica)
+    throw new Error('Firstout transition requires exactly one configured API replica');
   const expectedStarts = origin.runtime === 'python' ? [PYTHON_START] : [null, RUST_START];
   if (!expectedStarts.includes(backend.config.startCommand) || backend.config.healthcheckPath !== api.healthcheckPath)
     throw new Error('Firstout active API commands do not match the reviewed runtime');
@@ -246,25 +267,27 @@ export async function firstoutTransition({
     return true;
   }
 
-  async function read(record) {
+  async function read(record, options) {
     for (let attempt = 1; attempt <= ATTEMPTS; attempt += 1) {
-      try { return await host.inspect(record.id); }
+      try { return await host.inspect(record.id, options); }
       catch (error) {
         if ((error.rejected && !error.retryable) || !(await backOff(error, attempt))) throw error;
       }
     }
   }
 
-  async function fence(record, deployment) {
+  async function fence(record, target, image) {
+    const { deployment } = target;
     for (let attempt = 1; attempt <= ATTEMPTS; attempt += 1) {
-      const before = await read(record);
+      const before = await read(record, { checkReplicas: true });
       const live = active(before);
-      if (before.replicas !== 1 || (before.deployment ? before.deployment.id !== deployment.id : live.length > 0) ||
+      if (!before.singleReplica || before.image !== image || !bindLatest(before.deployment, deployment.id, record.candidate && target) ||
+          (before.deployment?.id !== deployment.id && live.length > 0) ||
           live.some((item) => item.id !== deployment.id))
         throw new Error(`${record.service.name}: deployment identity changed before fencing ${deployment.id}`);
       // A retired candidate can disappear from latest before recovery. Never
       // issue a removal or start on the strength of the missing pointer alone.
-      if (before.deployment && before.deployment.status !== 'REMOVED') {
+      if (before.deployment?.id === deployment.id && before.deployment.status !== 'REMOVED') {
         record.fenceUncertain = true;
         try {
           await host.remove(deployment.id);
@@ -278,13 +301,14 @@ export async function firstoutTransition({
       }
       const removed = await poll(STOP, async () => {
         const state = await host.inspect(record.id).catch(() => undefined);
-        if (!state || active(state).length || (state.deployment && state.deployment.id !== deployment.id)) return;
+        if (!state || state.image !== image || active(state).length) return;
+        if (!bindLatest(state.deployment, deployment.id, target)) return;
         const old = await host.deployment(deployment.id).catch(() => undefined);
         return old?.id === deployment.id && old.status === 'REMOVED';
       });
       if (!removed) throw new Error(`${record.service.name}: cannot confirm teardown of ${deployment.id}; no replacement may start`);
       record.fenceUncertain = false;
-      record.fencedId = deployment.id;
+      record.fence = target;
       return;
     }
   }
@@ -300,12 +324,12 @@ export async function firstoutTransition({
     };
     for (let attempt = 1; attempt <= ATTEMPTS; attempt += 1) {
       // Re-read before each possible mutation, including after a definite rate-limit rejection.
-      const now = await read(record);
+      const now = await read(record, { checkReplicas: fenced });
       const live = active(now);
       const unexpected = fenced
-        ? now.replicas !== 1 || live.length > 0 || record.fencedId !== beforeId
+        ? !now.singleReplica || live.length > 0 || record.fence?.deployment.id !== beforeId
         : live.some(({ id }) => id !== beforeId && id !== record.deployment.id);
-      if (now.image !== beforeImage || unexpected || (now.deployment && now.deployment.id !== beforeId))
+      if (now.image !== beforeImage || unexpected || !bindLatest(now.deployment, beforeId, record.fence))
         throw new Error(`${record.service.name}: deployment changed or writer fence is no longer clear`);
       // Recheck failed frontend attempts before either accepting the original
       // or starting a replacement. A crash can still appear in the active set.
@@ -364,6 +388,9 @@ export async function firstoutTransition({
         const state = await host.inspect(record.id).catch(() => undefined);
         const deployment = state?.deployment;
         if (!deployment || deployment.id === beforeId || state.image !== image || (redeploy && requested && requested !== deployment.id)) return;
+        // The source can change before latest shows the new attempt.
+        if (fenced && (!identified(deployment) || deployment.id === record.fence.history?.id ||
+            deployment.createdAt <= record.fence.deployment.createdAt)) return;
         if (observedId && observedId !== deployment.id) {
           record.startUncertain = true;
           return { failed: true };
@@ -398,11 +425,13 @@ export async function firstoutTransition({
     }
     const beforeId = record.candidate?.id ?? record.state.deployment.id;
     const expectedImage = record.candidate ? record.target.image : record.state.image;
-    if ((state.deployment && state.deployment.id !== beforeId) || state.image !== expectedImage ||
+    // A failed candidate can already be retired when recovery first reads it.
+    const target = fenced && record.candidate ? { deployment: record.candidate } : record.fence;
+    if (!bindLatest(state.deployment, beforeId, target) || state.image !== expectedImage ||
         active(state).some(({ id }) => id !== beforeId && (fenced || id !== record.deployment.id)))
       throw new Error('unexpected deployment or configured image; previous image was not restarted');
     // Only an API crossing runtimes needs to remove its candidate writer.
-    if (fenced && record.candidate) await fence(record, record.candidate);
+    if (fenced && record.candidate) await fence(record, target, expectedImage);
     const config = fenced && origin.runtime === 'rust' && record.candidate
       ? { ...record.config, startCommand: RUST_START }
       : record.config;
@@ -436,7 +465,7 @@ export async function firstoutTransition({
       touched.push(record);
       if (crossing && record === backend) {
         log(`firstout-api: fencing ${record.deployment.id} for the ${origin.runtime}-to-${destination.runtime} transition`);
-        await fence(record, record.deployment);
+        await fence(record, { deployment: record.deployment }, record.state.image);
       }
       const config = record === backend
         ? { ...api, startCommand: recoverFrom ? PYTHON_START : crossing ? RUST_START : record.config.startCommand }

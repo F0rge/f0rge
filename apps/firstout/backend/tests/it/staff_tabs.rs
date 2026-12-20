@@ -4,7 +4,7 @@ use futures_util::future::join;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::support::{Client, OWNER_EMAIL, TestApp};
+use crate::support::{Client, OWNER_EMAIL, TestApp, clerk::unix_now};
 
 const ROOT: &str = "/api/v1/auth/staff-tab";
 const SIGN_OUT: &str = "/api/v1/auth/staff-tab/sign-out";
@@ -26,6 +26,19 @@ async fn tabs(app: &TestApp) -> (Client, Client, Client) {
     let tab = || owner.clone().with_header(TAB, &Uuid::new_v4().to_string());
     let (first, second) = (tab(), tab());
     (owner, first, second)
+}
+
+#[actix_web::test]
+async fn test_staff_tab_survives_clerk_token_renewal() {
+    let app = TestApp::new().await;
+    let (_, tab, other) = tabs(&app).await;
+    assert_eq!(claim(&tab, false).await, 204);
+
+    let renewed = app.token_for(OWNER_EMAIL).sign_renewal(unix_now() - 60);
+    let tab = tab.with_bearer(&renewed);
+    assert_eq!(tab.get(ROOT).await.status(), 204);
+    assert_eq!(tab.get(ME).await.status(), 200);
+    assert_eq!(other.with_bearer(&renewed).get(ROOT).await.status(), 409);
 }
 
 #[actix_web::test]
