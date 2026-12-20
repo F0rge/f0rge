@@ -262,6 +262,116 @@ async fn logo_save_cleans_up_an_unacknowledged_storage_write() {
 }
 
 #[actix_web::test]
+async fn logo_put_404_keeps_the_live_key_bytes_and_etag() {
+    use std::{
+        net::TcpListener,
+        sync::atomic::{AtomicBool, Ordering},
+    };
+
+    use actix_web::{App, HttpRequest, HttpResponse, HttpServer, web};
+    use firstout_backend::{
+        app::InProcess, application::settings, infrastructure::storage::BucketStorage,
+        state::AppState,
+    };
+
+    #[derive(Default)]
+    struct Bucket {
+        refuse_put: AtomicBool,
+        object: Mutex<Option<(String, web::Bytes)>>,
+        requests: Mutex<Vec<(Method, String)>>,
+    }
+
+    async fn object(req: HttpRequest, body: web::Bytes, bucket: web::Data<Bucket>) -> HttpResponse {
+        let path = req.path().to_owned();
+        bucket
+            .requests
+            .lock()
+            .unwrap()
+            .push((req.method().clone(), path.clone()));
+        let mut object = bucket.object.lock().unwrap();
+        let exists = object.as_ref().is_some_and(|(key, _)| *key == path);
+        match *req.method() {
+            Method::PUT if bucket.refuse_put.load(Ordering::SeqCst) => {
+                HttpResponse::NotFound().finish()
+            }
+            Method::PUT => {
+                *object = Some((path, body));
+                HttpResponse::Ok().finish()
+            }
+            Method::GET if exists => HttpResponse::Ok().body(object.as_ref().unwrap().1.clone()),
+            Method::DELETE if exists => {
+                object.take();
+                HttpResponse::NoContent().finish()
+            }
+            _ => HttpResponse::NotFound().finish(),
+        }
+    }
+
+    let app = TestApp::new().await;
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let endpoint = format!("http://{}", listener.local_addr().unwrap());
+    let bucket = web::Data::new(Bucket::default());
+    let bucket_data = bucket.clone();
+    let server = HttpServer::new(move || {
+        App::new()
+            .app_data(bucket_data.clone())
+            .default_service(web::to(object))
+    })
+    .workers(1)
+    .disable_signals()
+    .listen(listener)
+    .unwrap()
+    .run();
+    let handle = server.handle();
+    let running = actix_web::rt::spawn(server);
+
+    let base = app.state();
+    let mut config = base.config().clone();
+    config.bucket_name = "test-bucket".into();
+    config.aws_endpoint_url_s3 = endpoint;
+    config.aws_s3_url_style = Some("path".into());
+    config.aws_access_key_id = "fixture-access".into();
+    config.aws_secret_access_key = "fixture-secret".into();
+    let mut ports = base.ports().clone();
+    ports.storage = Arc::new(BucketStorage::new(&config));
+    let state = AppState::new(config, ports, base.db().clone());
+    let token = app.token_for("owner@example.com").sign();
+    let client = Client::new(InProcess::new(state).await).with_bearer(&token);
+    let path = "/api/v1/settings/logo";
+    let file = [("logo", "logo.jpg", "image/jpeg", TINY_JPEG)];
+    let upload = || {
+        client
+            .request(Method::POST, path)
+            .multipart(&[], &file)
+            .send()
+    };
+    upload().await.expect(200);
+    let old_key = app.tx(settings::logo_key).unwrap();
+    let old = client.get(path).await;
+    assert_eq!(old.status(), 200);
+    bucket.refuse_put.store(true, Ordering::SeqCst);
+    let failed = upload().await;
+    let key = app.tx(settings::logo_key);
+    let stored = client.get(path).await;
+    let requests = bucket.requests.lock().unwrap().clone();
+    handle.stop(false).await;
+    running.await.unwrap().unwrap();
+
+    assert_eq!(failed.status(), 500, "{}", failed.text());
+    assert_eq!(key.as_deref(), Some(old_key.as_str()));
+    assert_eq!(stored.status(), 200);
+    assert_eq!(stored.bytes(), old.bytes());
+    assert_eq!(stored.header("etag"), old.header("etag"));
+    let old_path = format!("/test-bucket/{old_key}");
+    assert!(
+        requests
+            .iter()
+            .any(|(method, key)| *method == Method::PUT && *key != old_path)
+    );
+    assert!(!requests.contains(&(Method::DELETE, old_path)));
+}
+
+#[actix_web::test]
 async fn multipart_logo_uses_the_last_scalar_part() {
     let app = TestApp::new().await;
     let owner = app.owner().await;

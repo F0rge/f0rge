@@ -302,7 +302,7 @@ impl BucketStorage {
         )
     }
 
-    /// `None` when the object does not exist.
+    /// A missing object is expected on lookup or delete. A write requires a successful response.
     fn response(
         &self,
         method: Method,
@@ -310,6 +310,7 @@ impl BucketStorage {
         body: Option<&[u8]>,
     ) -> Result<Option<reqwest::blocking::Response>> {
         let url = self.signed_url(&method, key, 300, Utc::now());
+        let allow_missing = matches!(method, Method::GET | Method::HEAD | Method::DELETE);
         let mut request = HTTP.request(method, url).timeout(Duration::from_secs(60));
         if let Some(body) = body {
             request = request.body(body.to_vec());
@@ -319,7 +320,7 @@ impl BucketStorage {
             .send()
             .map_err(|cause| Error::internal(cause.without_url()))?;
         match response.status() {
-            StatusCode::NOT_FOUND => Ok(None),
+            StatusCode::NOT_FOUND if allow_missing => Ok(None),
             status if status.is_success() => Ok(Some(response)),
             status => Err(StorageError::Refused(status.as_u16()).into()),
         }
@@ -474,6 +475,60 @@ mod tests {
             aws_s3_url_style: style.map(str::to_owned),
             ..Config::default()
         })
+    }
+
+    #[test]
+    fn bucket_requires_success_for_put_even_when_the_object_is_missing() {
+        use std::{
+            io::{BufRead, BufReader, Write},
+            net::TcpListener,
+        };
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut storage = bucket(None);
+        storage.scheme = "http".into();
+        storage.host = listener.local_addr().unwrap().to_string();
+        let server = std::thread::spawn(move || {
+            for method in ["HEAD", "PUT", "PUT", "GET", "DELETE"] {
+                let (mut socket, _) = listener.accept().unwrap();
+                socket
+                    .set_read_timeout(Some(Duration::from_secs(5)))
+                    .unwrap();
+                let mut request = BufReader::new(&socket);
+                let mut line = String::new();
+                request.read_line(&mut line).unwrap();
+                assert_eq!(line.split_whitespace().next(), Some(method));
+                loop {
+                    line.clear();
+                    assert_ne!(request.read_line(&mut line).unwrap(), 0);
+                    if line == "\r\n" {
+                        break;
+                    }
+                }
+                if method == "PUT" {
+                    let mut body = [0; 4];
+                    request.read_exact(&mut body).unwrap();
+                    assert_eq!(&body, b"logo");
+                }
+                socket
+                    .write_all(
+                        b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                    )
+                    .unwrap();
+            }
+        });
+
+        let tenant = Uuid::new_v4();
+        let key = storage.reference(tenant, "logo.jpg").unwrap();
+        let created = storage.save(tenant, "logo.jpg", b"logo");
+        let replaced = storage.overwrite(tenant, &key, b"logo");
+        assert!(storage.read(tenant, &key).unwrap().is_none());
+        storage.delete(tenant, &key).unwrap();
+        server.join().unwrap();
+        for error in [created.unwrap_err(), replaced.unwrap_err()] {
+            assert!(matches!(error, Error::Internal(cause)
+                if matches!(cause.downcast_ref(), Some(StorageError::Refused(404)))));
+        }
     }
 
     #[test]
