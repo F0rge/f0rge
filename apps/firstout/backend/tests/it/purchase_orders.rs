@@ -1484,6 +1484,14 @@ async fn check_wide_landing_form(case: WideLandingFormCase) {
         row(&read["bills"], "invoice_number", "WIDTH-FORM-FACTORY")["amount"],
         case.stored_factory,
     );
+    eprintln!(
+        "multipart POST fx={} cost={} GET fx={} cost={} factory={}",
+        reply["fx_to_zar"],
+        reply["lines"][0]["unit_cost_zar"],
+        read["fx_to_zar"],
+        read["lines"][0]["unit_cost_zar"],
+        case.stored_factory,
+    );
     assert_linked_cost_audit(&app, &order, &read["lines"][0], "land", case.stored_cost);
     let location = app.location_id(&owner, "Kramerville").await;
     receive_order(&owner, &order, &location).await.expect(200);
@@ -1494,17 +1502,21 @@ async fn check_wide_landing_form(case: WideLandingFormCase) {
     assert_linked_cost_audit(&app, &order, &read["lines"][0], "receive", case.stored_cost);
 }
 
-#[actix_web::test]
-async fn landing_accepts_positive_multipart_fx_below_the_fixed_decimal_scale() {
+async fn check_tiny_landing_fx(fx: &'static str, reply_cost: &'static str) {
     check_wide_landing_form(WideLandingFormCase {
-        fx: "1e-29",
+        fx,
         bills: [["0.01", "USD"]; 3],
-        reply_cost: "3E-31",
+        reply_cost,
         stored_cost: "0.0000",
         stored_fx: "0.000000",
         stored_factory: "0.0100",
     })
     .await;
+}
+
+#[actix_web::test]
+async fn landing_accepts_positive_multipart_fx_below_the_fixed_decimal_scale() {
+    check_tiny_landing_fx("1e-29", "3E-31").await;
 }
 
 #[actix_web::test]
@@ -1798,4 +1810,103 @@ async fn landing_uses_exact_converted_factory_bill_when_it_exceeds_line_subtotal
         [200, 200, 409, 200, 409]
     };
     assert_eq!(decisions, expected, "below, equal, and above exact cap");
+}
+
+#[actix_web::test]
+async fn landing_multipart_accepts_fx_beyond_eighty_four_places() {
+    check_tiny_landing_fx("1e-85", "3E-87").await;
+}
+
+#[actix_web::test]
+async fn landing_multipart_keeps_an_fx_tail_past_eighty_four_places() {
+    check_wide_landing_form(WideLandingFormCase {
+        fx: "1.0000500000000000000000000000000000000000000000000000000000000000000000000000000000001",
+        bills: [["1", "USD"], ["0.01", "ZAR"], ["0.01", "ZAR"]],
+        reply_cost: "1.02005000000000000000000",
+        stored_cost: "1.0201",
+        stored_fx: "1.000050",
+        stored_factory: "1.0000",
+    })
+    .await;
+}
+
+#[actix_web::test]
+async fn landing_multipart_keeps_plain_and_padded_fx_reply_costs_distinct() {
+    check_tiny_landing_fx("1e-84", "3E-86").await;
+    check_tiny_landing_fx("1.000000e-84", "3.00E-86").await;
+}
+
+#[actix_web::test]
+async fn landing_multipart_accepts_the_postgresql_numeric_scale_boundary() {
+    // ZAR bills isolate the submitted FX from the computed cost's NUMERIC scale.
+    for fx in ["1e-16383", "1.000000e-16377"] {
+        check_wide_landing_form(WideLandingFormCase {
+            fx,
+            bills: [["0.01", "ZAR"]; 3],
+            reply_cost: "0.03",
+            stored_cost: "0.0300",
+            stored_fx: "0.000000",
+            stored_factory: "0.0100",
+        })
+        .await;
+    }
+    // USD conversion moves this rate two places further, to the cost parameter limit.
+    check_tiny_landing_fx("1e-16381", "3E-16383").await;
+}
+
+#[actix_web::test]
+async fn landing_multipart_excessive_scale_leaves_the_order_available_to_retry() {
+    let legacy = std::env::var_os("FO_BRIDGE").is_some();
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let supplier = create_supplier(&owner, "Landing multipart scale boundary supplier").await;
+    let sku = sku("LAND-FORM-SCALE-LIMIT").create(&owner).await;
+    let order = raise_order(&owner, &supplier, json!([order_line(&sku, 1, "1.0000")])).await;
+    ship_order(&owner, &order).await;
+    let path = order_path(&order);
+    let before = owner.get(&path).await.expect(200);
+    let storage = app.fakes().storage.calls();
+    let stock = inventory_row(&owner, text(&sku["id"])).await;
+    let bills = [
+        ["LIMIT-FACTORY", "0.01", "ZAR"],
+        ["LIMIT-FREIGHT", "0.01", "ZAR"],
+        ["LIMIT-CLEARANCE", "0.01", "ZAR"],
+    ];
+    let fx = "1e-16384";
+    let refused = land_order(
+        &owner,
+        &order,
+        &landing_form(fx, bills[0], bills[1], bills[2]),
+    )
+    .await;
+    if legacy {
+        assert_eq!(refused.status(), 500, "{}", refused.text());
+    } else {
+        assert_eq!(
+            refused.expect(422),
+            json!({"detail":[{
+                "type":"decimal_parsing", "loc":["body","fx_to_zar"],
+                "msg":"Input should be a valid decimal", "input":fx,
+            }]})
+        );
+    }
+    assert_eq!(owner.get(&path).await.expect(200), before);
+    assert_eq!(inventory_row(&owner, text(&sku["id"])).await, stock);
+    assert_eq!(app.fakes().storage.calls(), storage);
+    assert!(
+        app.rows(
+            "SELECT id FROM unit_cost_audit WHERE po_id = $1::uuid",
+            &[text(&order["id"])]
+        )
+        .is_empty()
+    );
+
+    let landed = land_order(
+        &owner,
+        &order,
+        &landing_form("1", bills[0], bills[1], bills[2]),
+    )
+    .await
+    .expect(200);
+    assert_landing_first_receipt(&app, &owner, &order, &landed, "0.0300", Some("0.03")).await;
 }

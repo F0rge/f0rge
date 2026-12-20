@@ -740,21 +740,31 @@ mod tests {
 
     /// Too long for the golden file. Recorded from Pydantic as the cases there.
     #[test]
-    fn wide_landing_forms_bound_meaningful_scale_and_keep_exact_padding() {
+    fn wide_landing_forms_keep_exact_padding_within_the_numeric_scale_limit() {
+        let read = |text| decimal(&text).unwrap().wide_landing_value();
         let padded = json!(format!("1{}e-200", "0".repeat(200)));
-        let wide = decimal(&padded).unwrap().wide_landing_value().unwrap();
+        let wide = read(padded).unwrap();
         assert_eq!(wide, BigDecimal::from(1));
+        assert_eq!(wide.fractional_digit_count(), 200);
 
-        let tiny = decimal(&json!("1e-29"))
-            .unwrap()
-            .wide_landing_value()
-            .unwrap();
-        assert_eq!(tiny.to_string(), "1E-29");
-        let extreme = decimal(&json!("1e-999999999999999999")).unwrap();
-        assert_eq!(
-            extreme.wide_landing_value().unwrap_err().kind,
-            "decimal_parsing"
-        );
+        for (text, scale) in [("1e-85", 85), ("1.000000e-84", 90), ("1e-16383", 16_383)] {
+            let value = read(json!(text)).unwrap();
+            assert_eq!(value.fractional_digit_count(), scale, "{text}");
+        }
+        for text in [
+            "1e-16384",
+            "1.000000e-16378",
+            "1e-999999999999999999",
+            "1e+999999999999999999",
+        ] {
+            assert_eq!(
+                read(json!(text)).unwrap_err().kind,
+                "decimal_parsing",
+                "{text}"
+            );
+        }
+        let zero = read(json!("0e-999999999999999999")).unwrap();
+        assert_eq!(zero, BigDecimal::from(0));
     }
 
     #[test]
