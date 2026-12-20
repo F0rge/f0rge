@@ -551,12 +551,12 @@ fn seed_base(tx: &mut Tx<'_>, actor: Uuid, pdf: &[u8]) -> Result<()> {
     let supplier = create_supplier(tx, SUPPLIER, "ZAR")?;
     let create_item =
         |tx: &mut Tx<'_>, reference, name, design, fabric, retail: i32, wholesale: i32| {
-            let sku = skus::create(
+            let sku = skus::create_and_reload(
                 tx,
                 &new_sku(reference, name, design, fabric, format!("{reference}-1")),
                 actor,
             )?;
-            skus::update(
+            skus::update_and_reload(
                 tx,
                 sku.id,
                 &SkuChange {
@@ -707,8 +707,8 @@ fn create_opening_skus(
             unit_cost_zar: row.unit_cost,
             date: None,
         });
-        let sku = skus::create(tx, &new, actor)?;
-        skus::update(
+        let sku = skus::create_and_reload(tx, &new, actor)?;
+        skus::update_and_reload(
             tx,
             sku.id,
             &SkuChange {
@@ -731,7 +731,7 @@ fn seed_demo_pack(tx: &mut Tx<'_>, actor: Uuid, photos: &Photos) -> Result<()> {
     sku_classification::seed_categories(tx, CATEGORIES)?;
     for (reference, category) in [(TABLE, "Tables"), (CHAIR, "Seating")] {
         if let Some(id) = sku_id(tx, reference)? {
-            skus::update(
+            skus::update_and_reload(
                 tx,
                 id,
                 &SkuChange {

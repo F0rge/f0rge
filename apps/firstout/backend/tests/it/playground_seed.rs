@@ -634,3 +634,116 @@ async fn playground_restart_preserves_demo_data_and_loopback_permissions() {
     }
     handle.stop(false).await;
 }
+
+#[actix_web::test]
+async fn playground_required_photo_failure_preserves_the_sofa_marker_on_restart() {
+    use firstout_backend::{
+        config::{Config, TenantIsolation},
+        state::AppState,
+    };
+    use serde_json::json;
+    use std::{fs, path::Path, process::Command};
+
+    // Run startup in a child with its own working directory. Parallel tests keep
+    // using the repository samples, and the child's config has no remote adapters.
+    if let Ok(url) = std::env::var("FO_PLAYGROUND_PHOTO_TEST_DATABASE") {
+        let address = reqwest::Url::parse(&url).unwrap();
+        assert!(
+            matches!(
+                address.host_str(),
+                Some("127.0.0.1" | "localhost" | "[::1]")
+            ) && address.path().starts_with("/fo_")
+                && address.username() == "fo_test_app"
+        );
+        let state = AppState::production(Config {
+            database_url: url,
+            tenant_isolation_mode: TenantIsolation::Enforced,
+            seed_playground: true,
+            frontend_proxy_secret: "test-local-playground-photo".into(),
+            ..Config::default()
+        });
+        let result = startup::run(&state);
+        if std::env::var_os("FO_PLAYGROUND_EXPECT_MISSING").is_some() {
+            assert!(
+                result
+                    .unwrap_err()
+                    .to_string()
+                    .starts_with("Cannot read playground sample photo:")
+            );
+        } else {
+            result.unwrap();
+        }
+        return;
+    }
+
+    let app = TestApp::new().await;
+    let working = ScratchDir::new();
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("data/playground_photos");
+    let photos = working.0.join("data/playground_photos");
+    fs::create_dir_all(&photos).unwrap();
+    let required = "london-3s.jpg";
+    for entry in fs::read_dir(&source).unwrap() {
+        let entry = entry.unwrap();
+        if entry.path().extension().is_some_and(|ext| ext == "jpg") && entry.file_name() != required
+        {
+            fs::copy(entry.path(), photos.join(entry.file_name())).unwrap();
+        }
+    }
+
+    let start = |missing: bool| {
+        let mut command = Command::new(std::env::current_exe().unwrap());
+        command
+            .args(["playground_seed::playground_required_photo_failure_preserves_the_sofa_marker_on_restart", "--exact", "--nocapture"])
+            .current_dir(&working.0)
+            .env_clear()
+            .env("FO_PLAYGROUND_PHOTO_TEST_DATABASE", app.app_url());
+        if missing {
+            command.env("FO_PLAYGROUND_EXPECT_MISSING", "1");
+        }
+        let output = command.output().unwrap();
+        assert!(
+            output.status.success(),
+            "{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr),
+        );
+    };
+    let marker_state = || {
+        app.rows(
+        "SELECT k.id, k.category, k.retail_ex_vat::text AS retail, k.wholesale_ex_vat::text AS wholesale,
+                k.photo_storage_key, s.on_hand::text AS on_hand, s.unit_cost_zar::text AS cost
+         FROM skus k JOIN location_stock s ON k.id = s.sku_id
+         JOIN locations l ON l.id = s.location_id
+         WHERE k.our_ref = $1 AND l.name = 'Bedfordview'",
+        &[SOFA_PACK_MARKER],
+    )
+    };
+    let minotti = || {
+        app.rows(
+            "SELECT id FROM bills WHERE supplier_ref = 'VEL-MINOTTI-001'",
+            &[],
+        )
+    };
+
+    start(true);
+    let stopped = marker_state();
+    let london = sku(&app, SOFA_PACK_MARKER);
+    assert_eq!(
+        stopped,
+        [json!({
+            "id": london["id"], "category": "Seating", "retail": "68500.0000",
+            "wholesale": "47950.00", "photo_storage_key": null,
+            "on_hand": "2.0000", "cost": "27400.0000",
+        })]
+    );
+    assert_eq!(skus_starting(&app, "VEL-SOFA-"), 1);
+    assert_eq!(skus_starting(&app, "VEL-BI-"), 0);
+    assert!(minotti().is_empty());
+
+    fs::copy(source.join(required), photos.join(required)).unwrap();
+    start(false);
+    assert_eq!(marker_state(), stopped);
+    assert_eq!(skus_starting(&app, "VEL-SOFA-"), 1);
+    assert_eq!(skus_starting(&app, "VEL-BI-"), BI_SKUS);
+    assert!(minotti().is_empty());
+}

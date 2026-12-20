@@ -141,8 +141,8 @@ fn create_skus(
         );
         new.catalogue.category = Some(Some(item.category.clone()));
         new.supplier_ref = Some(spec.supplier_ref.clone());
-        let id = skus::create(tx, &new, actor)?.id;
-        skus::update(
+        let id = skus::create_and_reload(tx, &new, actor)?.id;
+        skus::update_and_reload(
             tx,
             id,
             &SkuChange {
