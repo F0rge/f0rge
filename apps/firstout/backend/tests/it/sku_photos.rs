@@ -973,6 +973,54 @@ async fn a_png_with_a_wrong_data_crc_is_stored_and_a_corrupt_one_refused() {
 }
 
 #[actix_web::test]
+async fn test_photo_and_stock_adjustment_from_the_same_staff_member_both_commit() {
+    use std::time::Duration;
+
+    use crate::support::factories::concurrency::RowLock;
+
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let path = create_sku(&owner).await;
+    let location_id = app.location_id(&owner, "Kramerville").await;
+    let mut row = RowLock::hold(
+        &app,
+        "SELECT id FROM skus WHERE id = $1::uuid",
+        sku_id(&path),
+    );
+    let url = format!("{path}/photo");
+    let image = jpeg(20, 20, GREY);
+    let send_photo = owner
+        .request(Method::POST, &url)
+        .multipart(&[], &[("photo", "photo.jpg", "image/jpeg", &image)])
+        .send();
+    let send_adjustment = async {
+        tokio::time::timeout(Duration::from_secs(10), row.wait_for_waiting(1))
+            .await
+            .expect("photo write should wait for the SKU");
+        let adjust = owner.post(
+            "/api/v1/adjustments",
+            json!({"location_id": location_id, "reason": "opening"}),
+        );
+        let release = async {
+            let waited =
+                tokio::time::timeout(Duration::from_secs(10), row.wait_for_waiting(2)).await;
+            row.release();
+            waited.expect("adjustment should wait behind the photo write");
+        };
+        let (adjustment, ()) = futures_util::future::join(adjust, release).await;
+        adjustment
+    };
+    let (photo, adjustment) = futures_util::future::join(send_photo, send_adjustment).await;
+    assert_eq!(
+        (photo.status(), adjustment.status()),
+        (200, 201),
+        "photo: {}; adjustment: {}",
+        photo.text(),
+        adjustment.text()
+    );
+}
+
+#[actix_web::test]
 async fn test_photo_writes_recheck_authority_after_the_team_lock() {
     use std::time::Duration;
 

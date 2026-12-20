@@ -528,6 +528,20 @@ pub fn lock_staff_tab(
         .optional()
 }
 
+/// Keeps an active person's tab and status stable while allowing foreign key checks.
+pub fn lock_active_staff_for_photo(
+    conn: &mut PgConnection,
+    user_id: Uuid,
+) -> QueryResult<Option<Uuid>> {
+    users::table
+        .find(user_id)
+        .filter(users::is_disabled.eq(false))
+        .select(users::id)
+        .for_share()
+        .first(conn)
+        .optional()
+}
+
 /// Leaves `updated_at` alone: a tab is not a change to the person.
 pub fn save_staff_tab(
     conn: &mut PgConnection,
