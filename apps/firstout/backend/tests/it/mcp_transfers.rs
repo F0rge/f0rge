@@ -12,7 +12,7 @@ use crate::support::{
     factories::{
         concurrency::RowLock,
         ledger::{id_of, post_empty},
-        mcp::{self, Mcp, pause_inserts, remove_trigger, write},
+        mcp::{self, Mcp, remove_trigger, write},
         rows::{business_with_owner, insert, owner_id},
         skus::insert_sku,
         stock::add_receipt,
@@ -221,10 +221,20 @@ async fn test_stocktake_start_waits_for_committed_dispatch() {
 
     // The dispatch has moved the stock and is about to save its receipt and audit entry. A
     // count that starts now must not take the opening quantity from before.
-    let mut receipts = pause_inserts(&shop.app, "mcp_operations");
+    let sku = shop.sku_id.parse::<Uuid>().unwrap();
+    let source = shop.source.parse::<Uuid>().unwrap();
+    let moved = format!(
+        "IF (SELECT on_hand FROM location_stock
+             WHERE sku_id = '{sku}' AND location_id = '{source}') IS DISTINCT FROM 0 THEN
+             RAISE EXCEPTION 'receipt before stock movement';
+         END IF;"
+    );
+    let mut receipts = mcp::pause_inserts_after(&shop.app, "mcp_operations", &moved);
     let count = json!({"location_id": shop.source});
     let (dispatched, sheet) = join(shop.mcp.write(&dispatch), async {
         receipts.wait_for_waiting(1).await;
+        // The movement is visible to the receipt writer but still private to it.
+        assert_eq!(decimal(&shop.on_hand(&shop.source)), dec("1.25"));
         let start = shop.owner.post("/api/v1/stocktakes", count);
         let (sheet, ()) = join(start, async {
             receipts.wait_for_waiting(2).await;
