@@ -1,8 +1,8 @@
 # Rust projects in Nx
 
 This is shared build/test groundwork for the accepted Rust stack. Today it
-covers the shared verified-identity and error crates under `libs/rust/`; green
-checks do not prove an app migration complete.
+covers the Firstout backend with its generated-tables crate, and the shared
+verified-identity and error crates under `libs/rust/`.
 
 ## Run the checks
 
@@ -46,7 +46,10 @@ CI Rust job; incremental builds hit an internal compiler error on its closures.
 2. Use the fixed targets shown below. Keep their commands, inputs, outputs and
    cache setting exact; do not add command/cwd/env/configuration overrides.
 3. Generate and commit the applicable Cargo lockfile. Standalone packages may
-   own a lockfile; a root virtual Cargo workspace shares its root lockfile.
+   own a lockfile; a root virtual Cargo workspace shares its root lockfile. An
+   app package can also be the root of its own workspace (`[workspace]` in its
+   `Cargo.toml`) with helper crates in folders below it: they share its lockfile
+   and are registered like any other crate. `apps/firstout/backend` does this.
    This foundation does not choose a production workspace layout in advance.
    Nested virtual workspace-only manifests are not supported by the initial
    registration contract; expand and test that contract before adopting them.
@@ -106,7 +109,8 @@ fixture suite checks that behavior through Nx.
 
 The named `rust` input in [`nx.json`](../../nx.json) includes crate source and
 tests, Cargo manifests/locks, toolchain/configuration and the shared runner.
-`^rust` covers declared dependency inputs. Cargo metadata/configuration changes
+`^rust` covers declared dependency inputs. The runner starts Cargo in the crate's
+folder, so a crate's own `.cargo/config.toml` counts. Cargo metadata/configuration changes
 are intentionally conservative and may select more Rust projects than the
 minimal set. Project-local named-input overrides must not hide these inputs.
 
