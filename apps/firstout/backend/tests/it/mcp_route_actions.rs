@@ -1668,3 +1668,320 @@ async fn test_fresh_mcp_delivery_empty_bodies_and_ordinary_delivery_controls() {
         }
     }
 }
+/// The bridge routes the default client to Python and the opted-in client to
+/// this Actix app. Native runs use Actix for both ends of the same assertions.
+struct AliasReplay<'a> {
+    writer: Mcp,
+    reader: Mcp,
+    it: &'a Connection,
+    uppercase_first: bool,
+}
+
+impl<'a> AliasReplay<'a> {
+    fn new(it: &'a Connection, native_writer: bool, uppercase_first: bool) -> Self {
+        let native = it.mcp.clone().with_header("X-Fo-Native", "1");
+        let bridge = it.mcp.clone();
+        let (writer, reader) = if native_writer {
+            (native, bridge)
+        } else {
+            (bridge, native)
+        };
+        Self {
+            writer,
+            reader,
+            it,
+            uppercase_first,
+        }
+    }
+
+    async fn completed(
+        &self,
+        action: &str,
+        body: Value,
+        aliased: (&str, &str),
+        alternatives: [Value; 2],
+        distinct: (&str, Value),
+        route_tables: &[&str],
+    ) -> Value {
+        let (field, key) = aliased;
+        let mut alias = key.to_ascii_uppercase();
+        if alias == key {
+            alias = key.replace('-', "");
+        }
+        let (first, last) = if self.uppercase_first {
+            (alias.as_str(), key)
+        } else {
+            (key, alias.as_str())
+        };
+        let [earlier, winner] = alternatives;
+        let (other, other_value) = distinct;
+        let mut change = write(action, json!({"body":body}));
+        change["arguments"]["body"][field] = json!({
+            (first): earlier,
+            (other): other_value,
+            (last): winner,
+        });
+        let request_id = change["request_id"].clone();
+        let route_entered = |statements: Vec<String>| {
+            statements.iter().any(|statement| {
+                let statement = statement.to_ascii_lowercase();
+                route_tables.iter().any(|table| statement.contains(table))
+            })
+        };
+        self.it.app.take_statements();
+        let mut first_receipt = self.writer.write(&change).await;
+        assert_eq!(
+            first_receipt["status"], "completed",
+            "{action}: {first_receipt}"
+        );
+        assert!(
+            route_entered(self.it.app.take_statements()),
+            "{action}: missing business SQL on first write"
+        );
+        let answer = response(&mut first_receipt);
+        let stored = self.it.operation(&change);
+        assert_eq!(stored["id"], first_receipt["operation_id"]);
+        assert!(stored["arguments"]["sha256"].is_string());
+
+        // Use the canonical key and change the insertion order of distinct keys.
+        for canonical in [
+            json!({(other): other_value, (key): winner}),
+            json!({(key): winner, (other): other_value}),
+        ] {
+            change["arguments"]["body"][field] = canonical;
+            assert_eq!(self.reader.write(&change).await, first_receipt, "{action}");
+        }
+        change["arguments"]["body"][field] = json!({
+            (last): winner,
+            (other): other_value,
+            (first): earlier,
+        });
+        self.reader
+            .write_refused(&change, "already used for a different change")
+            .await;
+        assert!(
+            !route_entered(self.it.app.take_statements()),
+            "{action}: replay or conflict reached business SQL"
+        );
+        assert_eq!(
+            self.writer.lookup(&request_id).await,
+            first_receipt,
+            "{action}"
+        );
+        assert_eq!(
+            self.reader.lookup(&request_id).await,
+            first_receipt,
+            "{action}"
+        );
+        assert_eq!(self.it.operation(&change), stored, "{action}");
+        answer
+    }
+}
+
+#[actix_web::test]
+async fn test_mcp_successful_reorder_uuid_alias_replay() {
+    use crate::support::factories::{
+        purchase_orders::order_path,
+        purchasing::create_supplier,
+        reorder::low_sku,
+        values::{dec, decimal},
+    };
+
+    for native_writer in [false, true] {
+        for uppercase_first in [false, true] {
+            let it = connection().await;
+            let replay = AliasReplay::new(&it, native_writer, uppercase_first);
+            let supplier = create_supplier(&it.staff, "Alias reorder supplier").await;
+            let item = low_sku(
+                &it.app,
+                &it.staff,
+                "MCP-RO-ALIAS",
+                2,
+                Some(10),
+                Some(&supplier),
+            )
+            .await;
+            let other = low_sku(
+                &it.app,
+                &it.staff,
+                "MCP-RO-DISTINCT",
+                3,
+                Some(10),
+                Some(&supplier),
+            )
+            .await;
+            let (item, other) = (id_of(&item), id_of(&other));
+            let (earlier, winner) = if uppercase_first {
+                ("74.25", "83.50")
+            } else {
+                ("83.50", "74.25")
+            };
+            let price = |amount| json!({"supplier_id":supplier,"amount":amount});
+            let answer = replay
+                .completed(
+                    "create_reorder_draft_po",
+                    json!({"sku_ids":[item,other]}),
+                    ("factory_unit_amounts", item),
+                    [price(earlier), price(winner)],
+                    (other, price("63.25")),
+                    &["purchase_orders", "po_lines"],
+                )
+                .await;
+            let orders = answer["purchase_orders"].as_array().unwrap();
+            assert_eq!(orders.len(), 1);
+            let stored = it.staff.get(&order_path(&orders[0])).await.expect(200);
+            let lines = stored["lines"].as_array().unwrap();
+            assert_eq!(lines.len(), 2);
+            for (sku, amount) in [(item, winner), (other, "63.25")] {
+                let line = lines.iter().find(|line| line["sku_id"] == sku).unwrap();
+                assert_eq!(decimal(&line["factory_unit_amount"]), dec(amount));
+            }
+        }
+    }
+}
+
+#[actix_web::test]
+async fn test_mcp_successful_bank_uuid_alias_replay() {
+    use crate::support::factories::bank::{customer_invoice, import_path, upload};
+
+    for native_writer in [false, true] {
+        for uppercase_first in [false, true] {
+            let it = connection().await;
+            let replay = AliasReplay::new(&it, native_writer, uppercase_first);
+            let first = customer_invoice(&it.staff, "Alias first target", "100.00").await;
+            let second = customer_invoice(&it.staff, "Alias second target", "200.00").await;
+            let other = customer_invoice(&it.staff, "Distinct target", "300.00").await;
+            let (earlier, winner) = if uppercase_first {
+                (&first, &second)
+            } else {
+                (&second, &first)
+            };
+            let csv_line = |invoice: &Value, day| {
+                format!(
+                    "2026-09-{day},EFT {},{}\n",
+                    text(&invoice["invoice_number"]),
+                    text(&invoice["total_inc_vat"]),
+                )
+            };
+            let csv = format!(
+                "Date,Description,Amount\n{}{}",
+                csv_line(winner, 10),
+                csv_line(&other, 11)
+            );
+            let statement = upload(&it.staff, &csv).await;
+            let line_for = |invoice: &Value| {
+                let number = text(&invoice["invoice_number"]);
+                statement["lines"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|line| line["description"] == format!("EFT {number}"))
+                    .unwrap()
+            };
+            let (line, distinct) = (line_for(winner), line_for(&other));
+            let target = |invoice: &Value| json!({"kind":"invoice", "document_id":invoice["id"]});
+            let answer = replay
+                .completed(
+                    "confirm_auto_match",
+                    json!({"line_ids":[line["id"],distinct["id"]]}),
+                    ("expected_targets", id_of(line)),
+                    [target(earlier), target(winner)],
+                    (id_of(distinct), target(&other)),
+                    &[
+                        "bank_import_lines",
+                        "bank_import_line_allocations",
+                        "payments",
+                    ],
+                )
+                .await;
+            assert_eq!(answer["skipped"], json!([]));
+            assert_eq!(answer["applied"].as_array().unwrap().len(), 2);
+            let stored = it.staff.get(&import_path(&statement)).await.expect(200);
+            for (line, invoice) in [(line, winner), (distinct, &other)] {
+                let applied = answer["applied"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|item| item["line_id"] == line["id"])
+                    .unwrap();
+                assert_eq!(applied["document_id"], invoice["id"]);
+                let matched = stored["lines"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|item| item["id"] == line["id"])
+                    .unwrap();
+                assert!(matched["matched_payment_id"].is_string());
+                assert_eq!(matched["allocations"].as_array().unwrap().len(), 1);
+                assert_eq!(
+                    matched["allocations"][0]["document_number"],
+                    invoice["invoice_number"]
+                );
+            }
+        }
+    }
+}
+
+#[actix_web::test]
+async fn test_mcp_successful_till_uuid_alias_replay() {
+    use crate::support::factories::{
+        skus::{opening_sku, priced_sku, put_bom},
+        till::HELD,
+    };
+    use actix_web::http::Method;
+
+    async fn till_pick(staff: &Client, kit_id: &str) -> Value {
+        staff
+            .post("/api/v1/picks", json!({"sku_id":kit_id,"qty":1}))
+            .await
+            .expect(201)
+    }
+
+    for native_writer in [false, true] {
+        for uppercase_first in [false, true] {
+            let it = connection().await;
+            let replay = AliasReplay::new(&it, native_writer, uppercase_first);
+            let warehouse = it.app.location_id(&it.staff, "Kramerville").await;
+            let showroom = it.app.location_id(&it.staff, "Bedfordview").await;
+            let part =
+                opening_sku(&it.staff, "MCP-ALIAS-PART", &warehouse, 20, "40.00", None).await;
+            let kit = priced_sku(&it.staff, "MCP-ALIAS-KIT", "300.00").await;
+            let other = priced_sku(&it.staff, "MCP-DISTINCT-KIT", "400.00").await;
+            let (kit, other) = (id_of(&kit), id_of(&other));
+            for sku in [kit, other] {
+                put_bom(&it.staff, sku, &[(id_of(&part), 1)]).await;
+            }
+            let first = till_pick(&it.staff, kit).await;
+            let second = till_pick(&it.staff, kit).await;
+            let distinct = till_pick(&it.staff, other).await;
+            let (earlier, winner) = if uppercase_first {
+                (&first, &second)
+            } else {
+                (&second, &first)
+            };
+            let held_id = Uuid::new_v4();
+            let answer = replay.completed(
+                "create_held_sale",
+                json!({"id":held_id,"location_id":showroom,"lines":[{"sku_id":kit,"qty":1},{"sku_id":other,"qty":1}]}),
+                ("linked_pick_ids", kit),
+                [earlier["id"].clone(), winner["id"].clone()],
+                (other, distinct["id"].clone()),
+                &["held_sales", "stock_reservations", "picks"],
+            ).await;
+            assert_eq!(answer["id"], json!(held_id));
+            let expected = json!({(kit): winner["id"], (other): distinct["id"]});
+            assert_eq!(answer["linked_pick_ids"], expected);
+            let stored = it
+                .staff
+                .request(Method::GET, HELD)
+                .query(&[("location_id", &showroom)])
+                .send()
+                .await
+                .expect(200);
+            let rows = stored.as_array().unwrap();
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0]["id"], json!(held_id));
+            assert_eq!(rows[0]["linked_pick_ids"], expected);
+        }
+    }
+}
