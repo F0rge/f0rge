@@ -342,3 +342,55 @@ async fn test_cancel_draft_allows_new_return() {
 
     owner.post(RETURNS, payload).await.expect(201);
 }
+
+/// The sale's lines, last one first, as a write-off.
+fn reversed_return(sale: &Value, location_id: &str) -> Value {
+    let mut payload = return_of(sale, location_id, "write_off");
+    payload["lines"] = list(&sale["lines"])
+        .iter()
+        .rev()
+        .map(|line| json!({"invoice_line_id": line["id"], "qty": 1}))
+        .collect();
+    payload
+}
+
+fn returned_lines(body: &Value) -> Vec<&str> {
+    let lines = list(&body["lines"]).iter();
+    lines.map(|line| text(&line["invoice_line_id"])).collect()
+}
+
+/// PostgreSQL reorders a join once it has statistics, as every live database does. Only
+/// tables with some rows in them show it, so this fills them first.
+#[actix_web::test]
+async fn test_return_lines_keep_the_order_entered_on_an_analysed_database() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let location = app.location_id(&owner, "Bedfordview").await;
+    let service = priced_sku(&owner, "RTN-ORDER", "100.00").await;
+    app.sql(
+        "UPDATE skus SET till_no_stock_required = true WHERE id = $1::uuid",
+        &[id_of(&service)],
+    );
+    let mut sales = Vec::new();
+    for size in [2, 30, 150] {
+        let lines = vec![json!({"sku_id": service["id"], "qty": 1}); size];
+        let sale = json!({"location_id": location, "lines": lines, "tender": "cash"});
+        let sale = owner.post("/api/v1/till/sales", sale).await.expect(201);
+        let draft = owner.post(RETURNS, reversed_return(&sale, &location)).await;
+        let cancel = format!("{RETURNS}/{}/cancel", id_of(&draft.expect(201)));
+        post_empty(&owner, &cancel).await.expect(200);
+        sales.push(sale);
+    }
+    app.sql("ANALYZE", &[]);
+    for sale in &sales {
+        let entered: Vec<&str> = list(&sale["lines"]).iter().rev().map(id_of).collect();
+        let created = owner.post(RETURNS, reversed_return(sale, &location)).await;
+        let created = created.expect(201);
+        assert_eq!(returned_lines(&created), entered);
+        let path = format!("{RETURNS}/{}", id_of(&created));
+        let read = owner.get(&path).await.expect(200);
+        assert_eq!(returned_lines(&read), entered);
+        let completed = complete(&owner, id_of(&created)).await.expect(200);
+        assert_eq!(returned_lines(&completed), entered);
+    }
+}

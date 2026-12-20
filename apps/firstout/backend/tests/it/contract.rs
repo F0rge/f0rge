@@ -155,6 +155,10 @@ fn shared_input_schemas_expose_decoder_types_and_constraints() {
     assert_eq!(props("SalesStaffCreate")["name"]["maxLength"], 120);
     assert_eq!(schemas["SalesStaffCreate"]["additionalProperties"], false);
     assert_eq!(
+        props("TillSaleCreate")["price_revision"]["anyOf"][0]["pattern"],
+        "^[0-9a-f]{64}$"
+    );
+    assert_eq!(
         props("SalesStaffCreate")["commission_rate"]["anyOf"][0]["minimum"],
         0
     );

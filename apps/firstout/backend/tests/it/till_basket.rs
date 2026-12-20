@@ -218,3 +218,54 @@ async fn test_hold_empties_basket_and_resume_fills_it() {
     let replay = owner.post(&path, resume).await.expect(200);
     assert_eq!(replay["basket"], result["basket"]);
 }
+
+#[actix_web::test]
+async fn test_too_many_linked_picks_are_reported_beside_other_faults() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let location = app.location_id(&owner, "Bedfordview").await;
+    let open = basket(&owner, &location).await;
+    let too_long = |linked: &Value| {
+        json!([{
+            "type": "too_long",
+            "loc": ["body", "linked_pick_ids"],
+            "msg": "Dictionary should have at most 100 items after validation, not 101",
+            "input": linked,
+            "ctx": {"field_type": "Dictionary", "max_length": 100, "actual_length": 101},
+        }])
+    };
+    let mut body = basket_body(&open, &[]);
+    body["linked_pick_ids"] = (0..101)
+        .map(|_| (Uuid::new_v4().to_string(), json!(Uuid::new_v4())))
+        .collect::<serde_json::Map<_, _>>()
+        .into();
+    let refused = put_basket(&owner, &open, body.clone()).await.expect(422);
+    assert_eq!(refused["detail"], too_long(&body["linked_pick_ids"]));
+
+    body["version"] = json!(0);
+    let refused = put_basket(&owner, &open, body.clone()).await.expect(422);
+    let issues = refused["detail"].as_array().unwrap();
+    assert_eq!(issues.len(), 2, "{refused}");
+    assert_eq!(issues[0]["loc"], json!(["body", "version"]));
+    assert_eq!(json!([issues[1]]), too_long(&body["linked_pick_ids"]));
+}
+
+/// One SKU written two ways is one link, as in Python's dictionary: the last one counts.
+#[actix_web::test]
+async fn test_linked_picks_spelled_twice_are_one_link() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let location = app.location_id(&owner, "Bedfordview").await;
+    let open = basket(&owner, &location).await;
+    let sku = Uuid::new_v4();
+    let mut body = basket_body(&open, &[]);
+    body["linked_pick_ids"] = json!({
+        sku.to_string(): Uuid::new_v4(), sku.simple().to_string(): Uuid::new_v4(),
+    });
+    let refused = put_basket(&owner, &open, body).await.expect(422);
+    assert_eq!(refused["detail"].as_array().unwrap().len(), 1, "{refused}");
+    assert_eq!(
+        refused["detail"][0]["msg"],
+        "Value error, Linked picks must correspond to lines in the basket"
+    );
+}

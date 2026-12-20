@@ -312,3 +312,51 @@ async fn test_last_unit_race_has_exactly_one_winner() {
     );
     assert_eq!(total, 1);
 }
+
+/// Different showroom rows cannot serialize these requests. Hold the legacy SKU advisory
+/// lock until both requests are queued, so the result does not depend on scheduler timing.
+#[actix_web::test]
+async fn test_two_showrooms_serialize_the_last_unit_on_the_sku_lock() {
+    use firstout_backend::domain::stock_reservations::sku_lock_key;
+    use uuid::Uuid;
+
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let first = app.location_id(&owner, "Bedfordview").await;
+    let second = owner
+        .post(
+            "/api/v1/locations",
+            json!({"name": "Second showroom", "type": "showroom"}),
+        )
+        .await
+        .expect(201);
+    let second = text(&second["id"]);
+    let sku = stocked_with(&owner, "RACE-TWO-SHOWROOMS", &first, 1).await;
+    let cashier = app.staff("other-showroom@example.com", "till").await;
+    let (mine, theirs) = (basket(&owner, &first).await, basket(&cashier, second).await);
+    let one = [line(&sku, 1, "0")];
+
+    let key = sku_lock_key(app.team_id(), Uuid::parse_str(&sku).unwrap()).to_string();
+    let mut held = RowLock::hold_as_written(&app, "SELECT pg_advisory_xact_lock($1::bigint)", &key);
+    let release = async {
+        held.wait_for_waiting(2).await;
+        held.release();
+    };
+    let (left, right, ()) = join3(
+        put_basket(&owner, &mine, basket_body(&mine, &one)),
+        put_basket(&cashier, &theirs, basket_body(&theirs, &one)),
+        release,
+    )
+    .await;
+    let (winner, loser, winning_location) = if left.status() == 200 {
+        (left, right, first.as_str())
+    } else {
+        (right, left, second)
+    };
+    assert_eq!(winner.expect(200)["location_id"], winning_location);
+    let detail = &loser.expect(409)["detail"];
+    assert_eq!(detail["code"], "stock_reserved");
+    assert_eq!(detail["available"], 0);
+    assert_eq!(detail["blocking"]["location_id"], winning_location);
+    assert_eq!(detail["basket"]["lines"], json!([]));
+}
