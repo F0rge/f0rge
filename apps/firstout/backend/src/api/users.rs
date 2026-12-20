@@ -74,7 +74,7 @@ impl From<StaffRecord> for UserResponse {
     fn from(staff: StaffRecord) -> Self {
         Self {
             id: staff.id,
-            email: staff.email,
+            email: crate::domain::email::normalize_email(&staff.email).unwrap_or(staff.email),
             display_name: staff.display_name,
             role: staff.role,
             is_disabled: staff.is_disabled,
