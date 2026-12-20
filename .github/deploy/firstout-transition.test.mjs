@@ -22,7 +22,7 @@ const reply = (data, status = 200) => ({ ok: status < 400, status, json: async (
 function rehearsal({
   from = PY, to = RUST, recoverFrom = '', refName = 'refs/heads/main', event = 'workflow_dispatch',
   fault = () => undefined, outcome = () => 'SUCCESS', missing, ready = {}, activeMismatch,
-  approved = PY, pinnedFrom = false, legacyPolicy = BASELINE, digestMismatch, noTransitionApproval, forbidActive,
+  approved = PY, apiReplicas = 1, pinnedFrom = false, legacyPolicy = BASELINE, digestMismatch, noTransitionApproval, forbidActive,
 } = {}) {
   const traces = [];
   const logs = [];
@@ -35,7 +35,7 @@ function rehearsal({
     const deploy = { startCommand, healthcheckPath, preDeployCommand: [] };
     const deployment = { id: `${id}-old`, status: 'SUCCESS', deploymentStopped: false, meta: { imageDigest: digest(id, from), serviceManifest: { deploy } } };
     records.set(deployment.id, deployment);
-    return [id, { source: { image: pinnedFrom ? ref(id, from) : image(id, from) }, deploy, latestDeployment: deployment, activeDeployments: [deployment] }];
+    return [id, { numReplicas: id === 'api' ? apiReplicas : 1, source: { image: pinnedFrom ? ref(id, from) : image(id, from) }, deploy, latestDeployment: deployment, activeDeployments: [deployment] }];
   }));
   const present = (id) => services[id].activeDeployments.filter((d) => !d.deploymentStopped && d.status !== 'REMOVED');
   const launch = (id, config, kind) => {
@@ -276,6 +276,7 @@ for (const [label, args] of Object.entries({
   'missing Python frontend image': { missing: image('web', PY) },
   'schema ahead of baseline': { ready: { schema_revision: '00000000000001' } },
   'policy ahead of baseline': { legacyPolicy: '00000000000001' },
+  'multiple API replicas': { apiReplicas: 2 },
   'different active deployment': { activeMismatch: true },
   'different running image digest': { digestMismatch: true },
   'transition capability unapproved': { noTransitionApproval: true },
@@ -293,12 +294,17 @@ test('transition: classify only reviewed first-parent commits without a historic
   const git = (...args) => execFileSync('git', ['-C', root, ...args], { encoding: 'utf8' }).trim();
   const backend = join(root, 'apps/firstout/backend');
   const config = (startCommand, preDeployCommand) => JSON.stringify({
-    metadata: { deploy: { services: [{ name: 'firstout-api', startCommand, preDeployCommand }] } },
+    metadata: { deploy: { services: [{ name: 'firstout-api', startCommand, preDeployCommand, healthcheckPath: '/api/v1/ready' }] } },
   });
   git('init', '-q', '-b', 'main');
   git('config', 'user.email', 'synthetic@example.test');
   git('config', 'user.name', 'Synthetic');
   mkdirSync(join(backend, 'migrations/versions'), { recursive: true });
+  const frontend = join(root, 'apps/firstout/frontend');
+  mkdirSync(frontend);
+  writeFileSync(join(frontend, 'project.json'), JSON.stringify({
+    metadata: { deploy: { services: [{ name: 'firstout-frontend', startCommand: webStart, healthcheckPath: '/healthz' }] } },
+  }));
   writeFileSync(join(backend, 'migrations/versions/153_home_page.py'), 'raise AssertionError("never executed")');
   writeFileSync(join(backend, 'project.json'), config(pythonStart, 'uv run --no-sync python -m app.commands.release_migrate'));
   git('add', '.');

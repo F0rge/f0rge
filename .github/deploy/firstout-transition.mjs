@@ -4,6 +4,7 @@ import { execFileSync } from 'node:child_process';
 const BASELINE = '00000000000000';
 const ALEMBIC_HEAD = '153_home_page';
 const PYTHON_START = 'uv run --no-sync uvicorn app.main:app --host 0.0.0.0 --port 8000';
+const WEB_START = 'node apps/firstout/frontend/server.js';
 const PYTHON_MIGRATION = 'uv run --no-sync python -m app.commands.release_migrate';
 const RUST_MIGRATION = '/app/release';
 // Make the transition independent of whether Railway clears an old override on null.
@@ -35,6 +36,10 @@ export function mainRevisions(root, env) {
       return { runtime: 'rust', schema: policy.target_revision };
     }
     if (api.preDeployCommand === PYTHON_MIGRATION && api.startCommand === PYTHON_START) {
+      const frontPath = 'apps/firstout/frontend/project.json';
+      const frontend = JSON.parse(git('show', `${commit}:${frontPath}`)).metadata.deploy.services.find((s) => s.name === 'firstout-frontend');
+      if (api.healthcheckPath !== '/api/v1/ready' || frontend.startCommand !== WEB_START || frontend.healthcheckPath !== '/healthz')
+        throw new Error('Python-era API or frontend commands do not match the reviewed recovery configuration');
       const last = git('ls-tree', '--name-only', `${commit}:${path}/migrations/versions`).split('\n').at(-1);
       return { runtime: 'python', schema: last === `${ALEMBIC_HEAD}.py` ? BASELINE : undefined };
     }
@@ -96,7 +101,7 @@ export async function firstoutTransition({
   revision ??= mainRevisions(root, env);
   const api = services.find((s) => s.name === 'firstout-api' && s.runtimeTransition === true);
   const frontend = services.find((s) => s.name === 'firstout-frontend');
-  if (!api || !frontend || services.length !== 2) throw new Error('Unexpected Firstout deploy block');
+  if (!api || !frontend || frontend.startCommand !== WEB_START || services.length !== 2) throw new Error('Unexpected Firstout deploy block');
   const destination = revision(commit);
   if (destination.runtime !== (recoverFrom ? 'python' : 'rust'))
     throw new Error('Python images require explicit Firstout recovery mode');
@@ -137,6 +142,7 @@ export async function firstoutTransition({
       origin.schema !== BASELINE || destination.schema !== BASELINE ||
       (recoverFrom ? backend.current !== recoverFrom : backend.current !== env.FIRSTOUT_PYTHON_RECOVERY_COMMIT))
     throw new Error('Firstout transition is outside the approved cutover/recovery window');
+  if (backend.state.replicas !== 1) throw new Error('Firstout transition requires one API replica');
   const web = await snapshot(frontend);
   const approvedDigests = [env.FIRSTOUT_PYTHON_API_DIGEST, env.FIRSTOUT_PYTHON_FRONTEND_DIGEST];
   if (!approvedDigests.every((digest) => DIGEST.test(digest ?? '')))
@@ -197,7 +203,7 @@ export async function firstoutTransition({
   async function fence(record, deployment) {
     for (let attempt = 1; attempt <= ATTEMPTS; attempt += 1) {
       const before = await read(record);
-      if (before.deployment?.id !== deployment.id || active(before).some((item) => item.id !== deployment.id))
+      if (before.replicas !== 1 || before.deployment?.id !== deployment.id || active(before).some((item) => item.id !== deployment.id))
         throw new Error(`${record.service.name}: deployment identity changed before fencing ${deployment.id}`);
       if (before.deployment.status !== 'REMOVED') {
         record.fenceUncertain = true;
@@ -229,7 +235,7 @@ export async function firstoutTransition({
     for (let attempt = 1; attempt <= ATTEMPTS; attempt += 1) {
       // Re-read before each possible mutation, including after a definite rate-limit rejection.
       const now = await read(record);
-      if (now.image !== beforeImage || (now.deployment?.id ?? beforeId) !== beforeId || (apiWriter && active(now).length))
+      if (now.image !== beforeImage || (now.deployment?.id ?? beforeId) !== beforeId || (apiWriter && (now.replicas !== 1 || active(now).length)))
         throw new Error(`${record.service.name}: deployment changed or writer fence is no longer clear`);
       const previousPreDeploy = record.deployment.meta.serviceManifest.deploy.preDeployCommand;
       const samePinned = restore && now.image === image && beforeId === record.deployment.id &&
