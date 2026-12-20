@@ -73,7 +73,7 @@ RLS is already active on the other tables, enable and force it too.
 
 ## Firstout cutover
 
-**Draft pending the P-046 decision.** This Firstout path uses digest-qualified pulls and CI digest receipts. P-046 currently specifies commit-tag releases. Review the Firstout-only departure alongside the release and provider evidence before arming a merge to main.
+The [Firstout exception to P-046](../../../../docs/adr/delivery.md#p-046) keeps commit tags and pins API and frontend deployments by digest. Verify both digests against the intended commit. A moved or missing tag must never select a different image during recovery. Approval of this policy grants no permission to change production.
 
 Before approving the reviewed squash merge, verify the Railway environment and the live Python API and paired frontend. Record their shared, successful `main` commit and OCI manifest digests in the Firstout GitHub environment as `FIRSTOUT_PYTHON_RECOVERY_COMMIT`, `FIRSTOUT_PYTHON_API_DIGEST` and `FIRSTOUT_PYTHON_FRONTEND_DIGEST`. Validate the database schema, Alembic head, receipts, roles and grants, then complete the [provider rehearsal](#provider-rehearsal).
 

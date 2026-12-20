@@ -14,7 +14,7 @@ The decisions were reconstructed from the 7 November 2026 architecture conversat
 - **Conditional** is not accepted policy. Do not make it mandatory.
 - **Proposed enforcement** names a check that is not installed. Do not describe it as CI.
 - **Static evidence** is what a read-only look at `f155a2ba` found. It is not a live Railway, Coolify, Pi, or database grant check.
-- **Approved exception:** none. Legacy apps are migration inventory. Do not call them grandfathered.
+- **Approved exception.** [P-046](delivery.md#p-046) permits digest pinning for Firstout API and frontend images. Legacy apps remain migration inventory.
 
 ## New work versus what is already here
 
@@ -93,7 +93,7 @@ Every pull request into `main` includes an ADR Check for the domains it touches 
 | P-043 | Tests use the actual database engine | Accepted | Test against the actual chosen database engine, not a convenient substitute. | [P-043](development.md#p-043) |
 | P-044 | Reviewed dependency upgrades | Accepted | Shared dependency upgrades are reviewed and tested against affected apps; no silent production upgrades. | [P-044](development.md#p-044) |
 | P-045 | Host recorded per Project | Accepted | No release tags. The Host is recorded once per deployable Project in its `project.json` deploy block; release history is the App's GitHub environment. | [P-045](delivery.md#p-045) |
-| P-046 | Artifacts built once in CI | Accepted | Each Artifact is built once in CI and released by commit tag; public unless a build needs a secret. | [P-046](delivery.md#p-046) |
+| P-046 | Artifacts built once in CI | Accepted | CI builds each Artifact once. Releases use commit tags. Firstout also pins API and frontend digests. Artifacts are public unless a build needs a secret. | [P-046](delivery.md#p-046) |
 | P-047 | Approved host migration | Accepted | Moving an app between Pi and Railway needs explicit migration, cutover and recovery approval. | [P-047](delivery.md#p-047) |
 | P-048 | Coolify pulls on the Pi | Accepted | Coolify is the Pi's managed puller; no custom release agent and no routine agent SSH for Releases. | [P-048](delivery.md#p-048) |
 | P-049 | Protected gateway and origins | Accepted | One protected gateway with app subdomains; block origin bypass. | [P-049](delivery.md#p-049) |
