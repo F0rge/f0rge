@@ -47,26 +47,40 @@ fn exact_line_weight((qty, amount): (Decimal, Decimal)) -> BigDecimal {
     wide_decimal(qty) * wide_decimal(amount)
 }
 
-/// Round the exact subtotal once so line retrieval order cannot change either
-/// the approval decision or the denominator used for allocation.
-pub(crate) fn landing_factory_total(lines: &[(Decimal, Decimal)]) -> BigDecimal {
-    let subtotal = lines
+/// Sum the factory weights before either approval or allocation applies FX or a context.
+pub(crate) fn exact_factory_subtotal(lines: &[(Decimal, Decimal)]) -> BigDecimal {
+    lines
         .iter()
         .copied()
         .map(exact_line_weight)
-        .fold(BigDecimal::from(0), |sum, weight| sum + weight);
-    landing_context(subtotal)
+        .fold(BigDecimal::from(0), |sum, weight| sum + weight)
+}
+
+/// Both approval operands use the factory currency and the validated positive rate.
+pub(crate) fn landing_approval_total_zar(
+    line_subtotal: &BigDecimal,
+    factory_bill: &BigDecimal,
+    currency: &str,
+    fx_to_zar: &BigDecimal,
+) -> BigDecimal {
+    let greater = std::cmp::max(line_subtotal, factory_bill);
+    if currency.eq_ignore_ascii_case("ZAR") {
+        greater.clone()
+    } else {
+        greater * fx_to_zar
+    }
 }
 
 /// Spread the converted bills by factory value, retaining precision for positivity and storage.
-/// `total_weight` is the factory total for these lines, also used in the approval check.
+/// Apply the allocation context once to the exact subtotal, independent of line order.
 pub(crate) fn compute_landed_unit_costs(
     lines: &[(Decimal, Decimal)],
     [factory, freight, clearance]: [BigDecimal; 3],
-    total_weight: &BigDecimal,
+    exact_subtotal: BigDecimal,
 ) -> Result<Vec<BigDecimal>> {
+    let total_weight = landing_context(exact_subtotal);
     let total_zar = landing_context(landing_context(factory + freight) + clearance);
-    if *total_weight <= 0 {
+    if total_weight <= 0 {
         // Python raises a ValueError here, which is a 500.
         return Err(Error::internal("Total line weight must be positive"));
     }
@@ -81,7 +95,7 @@ pub(crate) fn compute_landed_unit_costs(
                 ));
             }
             let weight = landing_context(exact_line_weight(line));
-            let share = divide(weight, total_weight);
+            let share = divide(weight, &total_weight);
             let line_zar = landing_context(share * &total_zar);
             Ok(divide(line_zar, &wide_decimal(qty)))
         })
@@ -143,7 +157,7 @@ mod tests {
         compute_landed_unit_costs(
             lines,
             bills.map(wide_decimal),
-            &landing_factory_total(lines),
+            exact_factory_subtotal(lines),
         )
     }
 

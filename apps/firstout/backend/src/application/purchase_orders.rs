@@ -15,8 +15,8 @@ use crate::{
         cost_audit::{CostChange, OrderLine as AuditLine, UnitCostAuditSource},
         error::{Error, Found, Result},
         landed_cost::{
-            compute_landed_unit_costs, convert_landing_amount_to_zar, landed_cost_spelling,
-            landing_factory_total, stored_unit_cost,
+            compute_landed_unit_costs, convert_landing_amount_to_zar, exact_factory_subtotal,
+            landed_cost_spelling, landing_approval_total_zar, stored_unit_cost,
         },
         money::wide_decimal,
         numbering::DocumentType,
@@ -357,9 +357,6 @@ pub fn land(
             "One exchange rate can only convert one foreign currency.",
         ));
     }
-    let bills_zar = std::array::from_fn(|i| {
-        convert_landing_amount_to_zar(uploads[i].amount.clone(), &currencies[i], fx)
-    });
     let line_amounts: Vec<_> = lines
         .iter()
         .map(|line| {
@@ -369,11 +366,13 @@ pub fn land(
                 .ok_or_else(|| Error::internal("Missing factory unit amount on a landing line"))
         })
         .collect::<Result<_>>()?;
-    let line_factory = landing_factory_total(&line_amounts);
-    let line_zar = convert_landing_amount_to_zar(line_factory.clone(), &currencies[0], fx);
-    let zar = std::cmp::max(&line_zar, &bills_zar[0]);
+    let exact_subtotal = exact_factory_subtotal(&line_amounts);
     let cap = team_settings::get_or_create(tx)?.po_approval_threshold_zar;
-    if let Some(cap) = cap.filter(|cap| !tx.may(USERS_MANAGE) && *zar > wide_decimal(*cap)) {
+    if let Some(cap) = cap.filter(|cap| {
+        !tx.may(USERS_MANAGE)
+            && landing_approval_total_zar(&exact_subtotal, &uploads[0].amount, &currencies[0], fx)
+                > wide_decimal(*cap)
+    }) {
         return Err(Error::conflict(format!(
             "Purchase order total exceeds approval threshold ({cap} ZAR)"
         )));
@@ -381,7 +380,10 @@ pub fn land(
     if uploads.iter().any(|file| file.pdf.is_empty()) {
         return Err(Error::validation("All three bill PDFs are required"));
     }
-    let landed = compute_landed_unit_costs(&line_amounts, bills_zar, &line_factory)?;
+    let bills_zar = std::array::from_fn(|i| {
+        convert_landing_amount_to_zar(uploads[i].amount.clone(), &currencies[i], fx)
+    });
+    let landed = compute_landed_unit_costs(&line_amounts, bills_zar, exact_subtotal)?;
     let now = tx.now();
     let user_id = tx.user_id()?;
     let note = format!("Landed on {}", order.po_number);
