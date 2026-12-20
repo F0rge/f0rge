@@ -20,6 +20,7 @@ use crate::support::{
         transfers::complete_transfer,
         values::{day, decimal, text},
     },
+    row,
 };
 
 const PERFORMANCE: &str = "/api/v1/home/performance";
@@ -46,6 +47,45 @@ async fn view_tomorrow(app: &TestApp, client: &Client, query: &[(&str, &str)]) -
 #[track_caller]
 fn last(rows: &Value) -> &Value {
     list(rows).last().unwrap()
+}
+
+#[actix_web::test]
+async fn fx_core_6_home_keeps_the_sign_of_a_small_loss() {
+    let app = TestApp::new().await;
+    app.fakes().clock.freeze("2026-03-16T22:30:00Z");
+    let owner = app.owner().await;
+    let customer = create_customer(&owner, "Margin check").await;
+    let invoice = insert(
+        &app,
+        "tax_invoices",
+        json!({
+            "invoice_number": "HOME-MARGIN", "customer_id": customer,
+            "issue_date": "2026-03-15", "subtotal_ex_vat": "100000.00", "vat_amount": "0",
+            "total_inc_vat": "100000.00", "amount_paid": "0", "is_archive": false,
+            "payment_status": "unpaid", "source": "manual", "amount_credited": "0",
+            "vat_rate": "0.15", "prices_include_vat": true, "reminders_paused": false,
+            "on_account": false
+        }),
+    );
+    let entry = Uuid::new_v4().to_string();
+    let team = app.team_id().to_string();
+    app.sql(
+        "INSERT INTO journal_entries (id, team_id, document_type, document_id, status, entry_date)
+         VALUES ($1::uuid, $2::uuid, 'invoice', $3::uuid, 'posted', '2026-03-15')",
+        &[&entry, &team, &invoice],
+    );
+    app.sql(
+        "INSERT INTO journal_lines (id, team_id, entry_id, account_id, debit_zar, credit_zar)
+         SELECT gen_random_uuid(), team_id, $1::uuid, id, 0, 100001.00
+         FROM accounts WHERE team_id = $2::uuid AND code = '1300'",
+        &[&entry, &team],
+    );
+    let data = view(&owner, &[("days", "30")]).await;
+    let current = &data["current"];
+    assert_eq!(current["totals"]["net_sales_zar"], "100000.00");
+    assert_eq!(current["totals"]["gross_margin_percent"], "-0.00");
+    let yesterday = row(&current["daily"], "date", "2026-03-15");
+    assert_eq!(yesterday["gross_margin_percent"], "-0.00");
 }
 
 #[actix_web::test]
@@ -344,4 +384,86 @@ async fn test_category_ranking_merges_other_sales_per_location() {
         other["locations"],
         json!([{"location_id": null, "sales_zar": "300.00"}])
     );
+}
+
+#[actix_web::test]
+async fn test_home_uses_booked_cost_and_hides_margin_while_a_till_pick_waits() {
+    let app = TestApp::new().await;
+    app.fakes().clock.freeze("2026-03-16T22:30:00Z");
+    let owner = app.owner().await;
+    let customer_id = create_customer(&owner, "Home cost customer").await;
+    let invoice = owner
+        .post(
+            "/api/v1/invoices",
+            json!({
+                "customer_id": customer_id,
+                "issue_date": "2026-03-16",
+                "lines": [{"description": "Home cost sale", "qty": 1, "unit_ex_vat": "100"}],
+            }),
+        )
+        .await
+        .expect(201);
+    let invoice_id = id_of(&invoice);
+    let entry = Uuid::new_v4().to_string();
+    app.sql(
+        "INSERT INTO journal_entries (id, team_id, document_type, document_id, status, entry_date, created_at)
+         VALUES ($1::uuid, $2::uuid, 'invoice', $3::uuid, 'posted', '2026-03-16', '2026-03-16 20:00:00')",
+        &[&entry, &app.team_id().to_string(), invoice_id],
+    );
+    app.sql(
+        "INSERT INTO journal_lines (id, team_id, entry_id, account_id, debit_zar, credit_zar)
+         SELECT gen_random_uuid(), team_id, $1::uuid, id,
+                CASE WHEN code = '5000' THEN 30 ELSE 0 END,
+                CASE WHEN code = '1300' THEN 30 ELSE 0 END
+         FROM accounts WHERE team_id = $2::uuid AND code IN ('5000', '1300')",
+        &[&entry, &app.team_id().to_string()],
+    );
+    let ready = view(&owner, &[]).await;
+    assert_eq!(ready["current"]["totals"]["gross_margin_percent"], "70.00");
+    assert_eq!(last(&ready["current"]["daily"])["date"], "2026-03-16");
+
+    let pick = insert(
+        &app,
+        "picks",
+        json!({
+            "number": "PICK-HOME-COST", "source_type": "till", "status": "draft", "invoice_id": invoice_id
+        }),
+    );
+    let waiting = view(&owner, &[]).await;
+    assert_eq!(
+        waiting["current"]["totals"]["gross_margin_percent"],
+        Value::Null
+    );
+    assert_eq!(waiting["current"]["totals"]["net_sales_zar"], "100.00");
+    assert_eq!(waiting["current"]["totals"]["orders"], 1);
+
+    app.sql(
+        "UPDATE picks SET status = 'confirmed' WHERE id = $1::uuid",
+        &[&pick],
+    );
+    let picked = view(&owner, &[]).await;
+    assert_eq!(picked["current"]["totals"], ready["current"]["totals"]);
+
+    let role = owner
+        .post(
+            "/api/v1/roles",
+            json!({
+                "name": "Home without costs", "permissions": ["books.mutate"]
+            }),
+        )
+        .await
+        .expect(201);
+    let reader = app
+        .staff(
+            "home-cost-hidden@example.com",
+            role["slug"].as_str().unwrap(),
+        )
+        .await;
+    let masked = view(&reader, &[]).await;
+    assert_eq!(masked["can_view_margin"], false);
+    assert_eq!(
+        masked["current"]["totals"]["gross_margin_percent"],
+        Value::Null
+    );
+    assert_eq!(masked["current"]["totals"]["net_sales_zar"], "100.00");
 }

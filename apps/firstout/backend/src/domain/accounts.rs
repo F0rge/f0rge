@@ -121,6 +121,7 @@ pub struct AccountResponse {
     pub is_archived: bool,
     pub is_bank: bool,
     pub tax_treatment: TaxTreatment,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub balance_zar: Decimal,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,

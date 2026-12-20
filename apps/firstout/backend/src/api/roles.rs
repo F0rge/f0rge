@@ -29,7 +29,7 @@ input! {
     #[derive(Debug)]
     pub struct RoleCreate {
         pub name: String, [min_length(1), max_length(255)];
-        pub permissions: Vec<String> = vec![];
+        pub permissions: Vec<String> = vec![] => factory;
     }
 }
 

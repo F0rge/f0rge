@@ -57,7 +57,7 @@ input! {
     #[derive(Debug)]
     pub struct BillLineCreate {
         pub description: String, [min_length(1)];
-        pub qty: i32, [gt(0)];
+        pub qty: i64, [gt(0)];
         pub unit_amount: Decimal, [gt(0)];
         /// Where the net is debited: 1300 Inventory, or an expense or asset account.
         pub account_code: String = CODE_INVENTORY.to_owned(), [min_length(1), max_length(16)];

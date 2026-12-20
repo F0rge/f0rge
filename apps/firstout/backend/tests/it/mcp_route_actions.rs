@@ -10,11 +10,13 @@ use uuid::Uuid;
 use crate::support::{
     Client, OWNER_EMAIL, TestApp,
     factories::{
+        fulfilment::{invoice_delivery, paid_till_sale},
         ledger::{id_of, post_empty, system_entry},
         mcp::{
             self, ACTIONS_URI, Mcp, TwoBusinesses, on_write, pause_inserts, remove_trigger, write,
         },
         photos::sha256,
+        price_lists::price_list,
         rows::insert,
         skus::insert_sku,
         stock::add_receipt,
@@ -457,11 +459,13 @@ async fn test_route_refusals_are_reported_and_saved_as_failed() {
         json!({"state": "failed", "http_status": 409, "message": message})
     );
     // The request ID is spent. A replay reports the refusal and changes nothing.
+    it.app.take_statements();
     let replay = mcp.write(&duplicate).await;
     assert_eq!(replay["status"], "failed");
     let told = text(&replay["message"]);
     assert!(told.starts_with(message) && told.contains("new request ID"));
     assert_eq!(mcp.lookup(&duplicate["request_id"]).await, replay);
+    assert_eq!(it.supplier_statements(), (0, 0));
     assert_eq!(it.suppliers("Archive race supplier"), 1);
     // Never a success for a write that failed.
     assert_eq!(
@@ -605,6 +609,90 @@ async fn test_same_request_id_in_parallel_makes_one_record_and_holds_no_lock() {
 }
 
 #[actix_web::test]
+async fn test_disconnected_write_replays_without_leaking_its_actor() {
+    use actix_web::HttpServer;
+    use std::io::Write;
+
+    let it = connection().await;
+    let app = &it.app;
+    let issued = mcp::issue(&it.staff, "Disconnect fixture", 30)
+        .await
+        .expect(201);
+    let secret = text(&issued["secret"]);
+    let mcp = Mcp::new(app.anonymous(), secret);
+    let state = app.state().clone();
+    let server = HttpServer::new(move || firstout_backend::app::create(state.clone()))
+        .workers(1)
+        .disable_signals()
+        .bind(("127.0.0.1", 0))
+        .unwrap();
+    let address = server.addrs()[0];
+    let running = server.run();
+    let handle = running.handle();
+    let worker = actix_web::rt::spawn(running);
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(3))
+        .build()
+        .unwrap();
+    let anon = || {
+        client
+            .get(format!("http://{address}/api/v1/auth/me"))
+            .header("Host", "localhost:8003")
+    };
+
+    let mut route = pause_inserts(app, "suppliers");
+    let change = supplier("Disconnected write fixture");
+    let call = json!({"jsonrpc":"2.0","id":9,"method":"tools/call","params":{
+        "name":"run_write","arguments": change,
+    }})
+    .to_string();
+    let headers = format!(
+        "POST /mcp HTTP/1.1\r\nHost: localhost:8003\r\nAuthorization: Bearer {}\r\nAccept: application/json\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n",
+        secret,
+        call.len()
+    );
+    let mut socket =
+        std::net::TcpStream::connect_timeout(&address, Duration::from_secs(3)).unwrap();
+    socket
+        .set_write_timeout(Some(Duration::from_secs(3)))
+        .unwrap();
+    socket
+        .write_all(format!("{headers}{call}").as_bytes())
+        .unwrap();
+
+    route.wait_for_waiting(1).await;
+    assert_eq!(it.operation(&change)["result"]["state"], "started");
+    assert_eq!(anon().send().await.unwrap().status(), 401);
+    drop(socket);
+    assert_eq!(anon().send().await.unwrap().status(), 401);
+    route.release();
+
+    actix_web::rt::time::timeout(Duration::from_secs(5), async {
+        while it.suppliers("Disconnected write fixture") == 0 {
+            actix_web::rt::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    remove_trigger(app);
+    assert_eq!(anon().send().await.unwrap().status(), 401);
+    let replay = mcp.write(&change).await;
+    assert!(
+        matches!(text(&replay["status"]), "completed" | "unknown"),
+        "{replay}"
+    );
+    assert_eq!(
+        mcp.lookup(&change["request_id"]).await["operation_id"],
+        replay["operation_id"]
+    );
+    assert_eq!(it.supplier_statements().0, 1);
+    assert_eq!(it.suppliers("Disconnected write fixture"), 1);
+    handle.stop(false).await;
+    worker.await.unwrap().unwrap();
+}
+
+#[actix_web::test]
 async fn test_unknown_body_keys_are_refused_before_the_route_runs() {
     let it = connection().await;
     let mcp = &it.mcp;
@@ -707,6 +795,402 @@ async fn test_route_writes_keep_a_digest_and_identifiers_only() {
     assert_eq!(kept["sha256"], sha256(canonical.as_bytes()));
 }
 
+#[actix_web::test]
+async fn test_generated_transfer_receipt_uses_legacy_quantity_and_unset_fields() {
+    let it = connection().await;
+    let from = it.app.location_id(&it.staff, "Kramerville").await;
+    let to = it.app.location_id(&it.staff, "Bedfordview").await;
+    let mut change = write(
+        "create_transfer",
+        json!({"body": {
+            "from_location_id": from, "to_location_id": to,
+            "lines": [{"sku_id": it.sku_id, "qty": 1}],
+            "notes": null,
+        }}),
+    );
+    let mut saved = it.mcp.write(&change).await;
+    assert_eq!(saved["status"], "completed");
+    response(&mut saved);
+    // Pydantic's Quantity serializer uses float even for whole values.
+    let canonical = format!(
+        r#"{{"body":{{"from_location_id":"{from}","lines":[{{"qty":1.0,"sku_id":"{}"}}],"notes":null,"to_location_id":"{to}"}}}}"#,
+        it.sku_id
+    );
+    assert_eq!(
+        it.operation(&change)["arguments"],
+        json!({"sha256": sha256(canonical.as_bytes()), "path": {}})
+    );
+    it.app.take_statements();
+    for equivalent in [json!("1"), json!("1.0000"), json!(1.0)] {
+        change["arguments"]["body"]["lines"][0]["qty"] = equivalent;
+        assert_eq!(it.mcp.write(&change).await, saved);
+    }
+    change["arguments"]["body"]["lines"][0]["qty"] = json!(2);
+    it.mcp
+        .write_refused(&change, "already used for a different change")
+        .await;
+    change["arguments"]["body"]["lines"][0]["qty"] = json!(1);
+    change["arguments"]["body"]
+        .as_object_mut()
+        .unwrap()
+        .remove("notes");
+    it.mcp
+        .write_refused(&change, "already used for a different change")
+        .await;
+    assert!(
+        !it.app
+            .take_statements()
+            .iter()
+            .any(|sql| sql.replace('"', "").contains("INSERT INTO transfers"))
+    );
+    assert_eq!(
+        it.app
+            .value("SELECT to_jsonb(count(*)) AS value FROM transfers", &[]),
+        1
+    );
+}
+
+#[actix_web::test]
+async fn test_generated_price_receipt_uses_legacy_decimal_text() {
+    let it = connection().await;
+    let list = price_list(&it.staff, "MCP compatibility list", &[]).await;
+    let mut change = write(
+        "upsert_price_list_item",
+        json!({
+            "price_list_id": list, "body": {"sku_id": it.sku_id, "unit_ex_vat": 10.5},
+        }),
+    );
+    let mut saved = it.mcp.write(&change).await;
+    assert_eq!(saved["status"], "completed");
+    response(&mut saved);
+    let canonical = format!(
+        r#"{{"body":{{"sku_id":"{}","unit_ex_vat":"10.5"}},"price_list_id":"{list}"}}"#,
+        it.sku_id
+    );
+    assert_eq!(
+        it.operation(&change)["arguments"],
+        json!({"sha256": sha256(canonical.as_bytes()), "path": {"price_list_id": list}})
+    );
+    it.app.take_statements();
+    change["arguments"]["body"]["unit_ex_vat"] = json!("10.5");
+    assert_eq!(it.mcp.write(&change).await, saved);
+    change["arguments"]["body"]["unit_ex_vat"] = json!("10.6");
+    it.mcp
+        .write_refused(&change, "already used for a different change")
+        .await;
+    assert!(
+        !it.app
+            .take_statements()
+            .iter()
+            .any(|sql| sql.replace('"', "").contains("price_list_items"))
+    );
+    assert_eq!(
+        it.app.value("SELECT to_jsonb(unit_ex_vat::text) AS value FROM price_list_items WHERE price_list_id = $1::uuid", &[&list]),
+        "10.50",
+    );
+}
+
+#[actix_web::test]
+async fn test_generated_validation_accepts_typed_query_and_refuses_zero_before_receipt() {
+    let it = connection().await;
+    let expected = it.mcp.read("list_journals", json!({"limit": 10})).await;
+    assert_eq!(
+        it.mcp.read("list_journals", json!({"limit": "10"})).await,
+        expected
+    );
+    let from = it.app.location_id(&it.staff, "Kramerville").await;
+    let to = it.app.location_id(&it.staff, "Bedfordview").await;
+    let mut change = write(
+        "create_transfer",
+        json!({"body": {
+            "from_location_id": from, "to_location_id": to,
+            "lines": [{"sku_id": it.sku_id, "qty": "0"}],
+        }}),
+    );
+    it.app.take_statements();
+    let error = it
+        .mcp
+        .write_refused(&change, "body.lines.0.qty (greater_than)")
+        .await;
+    assert!(
+        error.ends_with("Invalid arguments: body.lines.0.qty (greater_than)"),
+        "{error}"
+    );
+    assert_eq!(it.operation(&change), Value::Null);
+    assert!(
+        !it.app
+            .take_statements()
+            .iter()
+            .any(|sql| sql.replace('"', "").contains("INSERT INTO mcp_operations"))
+    );
+    it.mcp
+        .read_refused(
+            "operations_lookup",
+            json!({"request_id": change["request_id"]}),
+            "No operation found",
+        )
+        .await;
+    change["arguments"]["body"]["lines"][0]["qty"] = json!("1");
+    assert_eq!(it.mcp.write(&change).await["status"], "completed");
+}
+
+#[actix_web::test]
+async fn test_sku_colour_clear_replays_blank_and_null_as_the_same_receipt() {
+    let it = connection().await;
+    let mut change = write(
+        "update_sku",
+        json!({
+            "sku_id": it.sku_id, "body": {"colour_name": " \t ", "swatch_hex": "   "},
+        }),
+    );
+    let mut receipt = it.mcp.write(&change).await;
+    assert_eq!(receipt["status"], "completed");
+    response(&mut receipt);
+    let canonical = format!(
+        r#"{{"body":{{"colour_name":null,"swatch_hex":null}},"sku_id":"{}"}}"#,
+        it.sku_id
+    );
+    assert_eq!(
+        it.operation(&change)["arguments"]["sha256"],
+        sha256(canonical.as_bytes())
+    );
+    it.app.take_statements();
+    change["arguments"]["body"] = json!({"colour_name": null, "swatch_hex": null});
+    assert_eq!(it.mcp.write(&change).await, receipt);
+    change["arguments"]["body"] = json!({"swatch_hex": null});
+    it.mcp
+        .write_refused(&change, "already used for a different change")
+        .await;
+    change["arguments"]["body"] = json!({"colour_name": "Blue", "swatch_hex": null});
+    it.mcp
+        .write_refused(&change, "already used for a different change")
+        .await;
+    assert!(
+        !it.app
+            .take_statements()
+            .iter()
+            .any(|sql| sql.replace('"', "").contains("UPDATE skus"))
+    );
+}
+
+#[actix_web::test]
+async fn test_python_whitespace_clears_the_stored_sku_colour_and_swatch() {
+    let it = connection().await;
+    let path = format!("/api/v1/skus/{}", it.sku_id);
+    let seeded = it
+        .staff
+        .patch(
+            &path,
+            json!({
+                "colour_name": "Indigo", "swatch_hex": "#1a2b3c",
+            }),
+        )
+        .await
+        .expect(200);
+    assert_eq!(seeded["colour_name"], "Indigo");
+    assert_eq!(seeded["swatch_hex"], "#1a2b3c");
+    let mut change = write(
+        "update_sku",
+        json!({
+            "sku_id": it.sku_id, "body": {"colour_name": "\u{1c}\u{1f}", "swatch_hex": "\u{1e}\u{1d}"},
+        }),
+    );
+    let mut first = it.mcp.write(&change).await;
+    assert_eq!(first["status"], "completed");
+    let answer = response(&mut first);
+    let row = it.staff.get(&path).await.expect(200);
+    for field in ["colour_name", "swatch_hex"] {
+        assert_eq!(answer.get(field), Some(&Value::Null));
+        assert_eq!(row.get(field), Some(&Value::Null));
+    }
+    it.app.take_statements();
+    change["arguments"]["body"] = json!({"colour_name":null,"swatch_hex":null});
+    assert_eq!(it.mcp.write(&change).await, first);
+    for body in [
+        json!({"swatch_hex":null}),
+        json!({"colour_name":"Indigo","swatch_hex":null}),
+    ] {
+        change["arguments"]["body"] = body;
+        it.mcp
+            .write_refused(&change, "already used for a different change")
+            .await;
+    }
+    assert!(
+        !it.app
+            .take_statements()
+            .iter()
+            .any(|sql| sql.replace('"', "").contains("UPDATE skus"))
+    );
+}
+
+#[actix_web::test]
+async fn test_mcp_rejects_unknown_fields_under_either_spelling_of_a_uuid_key() {
+    let it = connection().await;
+    let lowercase = "abcdef01-abcd-4030-8000-0123456789ab";
+    let uppercase = lowercase.to_uppercase();
+    let reference = Uuid::nil();
+    for (action, field, root, entry) in [
+        (
+            "create_reorder_draft_po",
+            "factory_unit_amounts",
+            json!({"sku_ids":[lowercase]}),
+            json!({"supplier_id":reference,"amount":"10.50"}),
+        ),
+        (
+            "confirm_auto_match",
+            "expected_targets",
+            json!({"line_ids":[lowercase]}),
+            json!({"kind":"invoice","document_id":reference}),
+        ),
+    ] {
+        for keys in [[lowercase, &uppercase], [&uppercase, lowercase]] {
+            for invalid in keys {
+                let mut body = root.clone();
+                let mut map = serde_json::Map::new();
+                for key in keys {
+                    let mut value = entry.clone();
+                    if key == invalid {
+                        value["unknown_field"] = json!("fixture-private-extra-value");
+                    }
+                    map.insert(key.into(), value);
+                }
+                body[field] = Value::Object(map);
+                let change = write(action, json!({"body":body}));
+                it.app.take_statements();
+                let error = it.mcp.write_refused(&change, &format!(
+                    "Invalid arguments: body.{field}.{invalid}.unknown_field (extra_forbidden)"
+                )).await;
+                assert!(!error.contains("fixture-private-extra-value"));
+                let statements = it.app.take_statements();
+                assert!(
+                    !statements.iter().any(|sql| {
+                        let sql = sql.replace('"', "");
+                        [
+                            "INSERT INTO mcp_operations",
+                            "purchase_orders",
+                            "bank_import_lines",
+                        ]
+                        .iter()
+                        .any(|table| sql.contains(table))
+                    }),
+                    "route or receipt was reached for {action}"
+                );
+                assert_eq!(it.operation(&change), Value::Null);
+            }
+        }
+    }
+}
+
+#[actix_web::test]
+async fn test_slow_generated_route_logs_template_and_redacts_client_data() {
+    use crate::support::factories::concurrency::RowLock;
+    use std::{
+        io::Write,
+        sync::{Arc, Mutex},
+    };
+    use tracing::instrument::WithSubscriber;
+    use tracing_subscriber::{EnvFilter, Layer, filter::filter_fn, layer::SubscriberExt};
+
+    #[derive(Clone, Default)]
+    struct Log(Arc<Mutex<Vec<u8>>>);
+    impl Write for Log {
+        fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().write(data)
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    let it = connection().await;
+    let token = mcp::issue(&it.staff, "Diagnostic fixture", 30)
+        .await
+        .expect(201);
+    let secret = text(&token["secret"]);
+    let mcp = Mcp::new(it.app.anonymous(), secret);
+    for level in ["info", "trace"] {
+        let log = Log::default();
+        let writer = log.clone();
+        let subscriber = tracing_subscriber::registry()
+            .with(EnvFilter::new(level))
+            .with(
+                tracing_subscriber::fmt::layer()
+                    .json()
+                    .with_writer(move || writer.clone())
+                    .with_filter(filter_fn(|metadata| {
+                        metadata.target() != "rmcp" && !metadata.target().starts_with("rmcp::")
+                    })),
+            );
+        let mut row = RowLock::hold(
+            &it.app,
+            "SELECT id FROM skus WHERE id = $1::uuid",
+            &it.sku_id,
+        );
+        let change = write(
+            "update_sku",
+            json!({
+                "sku_id": it.sku_id, "body": {"name": format!("fixture-private-name-{level}")}
+            }),
+        );
+        let (receipt, ()) = bounded(join(
+            mcp.write(&change).with_subscriber(subscriber),
+            async {
+                row.wait_for_waiting(1).await;
+                actix_web::rt::time::sleep(Duration::from_millis(1100)).await;
+                row.release();
+            },
+        ))
+        .await;
+        assert_eq!(receipt["status"], "completed");
+        let bytes = log.0.lock().unwrap();
+        let log = std::str::from_utf8(&bytes).unwrap();
+        assert!(
+            log.contains("Slow request PATCH /api/v1/skus/{sku_id} status=200 duration="),
+            "{log}"
+        );
+        for secret_value in [secret, &it.sku_id, "fixture-private-name-"] {
+            assert!(
+                !log.contains(secret_value),
+                "request data in captured {level} logs"
+            );
+        }
+    }
+}
+
+#[actix_web::test]
+async fn test_optional_delivery_actions_distinguish_omission_empty_object_and_null() {
+    let it = connection().await;
+    let sale = paid_till_sale(&it.app, &it.staff, "MCP-DELIVERY-BODY").await;
+    let draft = it
+        .staff
+        .post(
+            "/api/v1/deliveries",
+            invoice_delivery(&sale.invoice_id, &sale.location_id),
+        )
+        .await
+        .expect(201);
+    for (action, stage) in [
+        ("pack_delivery", "packed"),
+        ("complete_delivery", "delivered"),
+    ] {
+        let mut change = write(action, json!({"delivery_id": draft["id"], "body": null}));
+        it.mcp
+            .write_refused(&change, "Invalid arguments: body (model_type)")
+            .await;
+        assert_eq!(it.operation(&change), Value::Null);
+        change["arguments"].as_object_mut().unwrap().remove("body");
+        let mut result = it.mcp.write(&change).await;
+        assert_eq!(result["status"], "completed");
+        assert_eq!(response(&mut result)["status"], stage);
+        change["arguments"]["body"] = json!({});
+        it.mcp
+            .write_refused(&change, "already used for a different change")
+            .await;
+        change["arguments"].as_object_mut().unwrap().remove("body");
+        assert_eq!(it.mcp.write(&change).await, result);
+    }
+}
+
 async fn instructions_and_resource(mcp: Mcp, hello: Value, it: &Connection) {
     assert_eq!(hello["instructions"], INSTRUCTIONS);
     let listed = mcp.rpc("resources/list", json!({})).await;
@@ -792,4 +1276,712 @@ async fn test_route_actions_stay_inside_the_token_business() {
     assert_eq!(mcp.write(&change).await, preview);
     let owners = app.rows("SELECT team_id FROM mcp_operations", &[]);
     assert_eq!(owners, [json!({"team_id": businesses.teams[0].id})]);
+}
+
+// Appended to tests/it/mcp_route_actions.rs only for verification of the joined Core 6 artifact.
+#[actix_web::test]
+async fn test_core6_exact_numbers_reach_mcp_validation_and_dispatch() {
+    use actix_web::HttpServer;
+
+    let it = connection().await;
+    let location = it.app.location_id(&it.staff, "Kramerville").await;
+    let adjustment = it
+        .staff
+        .post(
+            "/api/v1/adjustments",
+            json!({
+                "location_id": location, "reason": "opening",
+            }),
+        )
+        .await
+        .expect(201);
+    let adjustment_id = id_of(&adjustment);
+    let issued = mcp::issue(&it.staff, "Exact number fixture", 30)
+        .await
+        .expect(201);
+    let secret = text(&issued["secret"]);
+    let state = it.app.state().clone();
+    let server = HttpServer::new(move || firstout_backend::app::create(state.clone()))
+        .workers(1)
+        .disable_signals()
+        .bind(("127.0.0.1", 0))
+        .unwrap();
+    let endpoint = format!("http://{}/mcp", server.addrs()[0]);
+    let running = server.run();
+    let handle = running.handle();
+    let worker = actix_web::rt::spawn(running);
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(5))
+        .build()
+        .unwrap();
+    let request_id = Uuid::new_v4();
+    let sku = &it.sku_id;
+    let send = |name, path: Value, body: &str| {
+        let mut path = path.as_object().unwrap().clone();
+        path.insert("body".into(), json!("fixture-raw-json-body"));
+        let request = json!({
+            "jsonrpc":"2.0","id":9,"method":"tools/call","params":{
+                "name":"run_write","arguments":{
+                    "action":name,"request_id":request_id,"arguments":path,
+                }
+            }
+        })
+        .to_string()
+        .replace("\"fixture-raw-json-body\"", body);
+        let client = client.clone();
+        let endpoint = endpoint.clone();
+        async move {
+            let response = client
+                .post(endpoint)
+                .header("Host", "localhost:8003")
+                .header("Accept", "application/json")
+                .header("Content-Type", "application/json")
+                .bearer_auth(secret)
+                .body(request)
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(response.status(), 200);
+            response.json::<Value>().await.unwrap()["result"].clone()
+        }
+    };
+    let path = json!({"adjustment_id": adjustment_id});
+    for token in [
+        "114.75999999999999",
+        "1.1475999999999999e2",
+        "18446744073709551617",
+    ] {
+        let body = format!(r#"{{"sku_id":"{sku}","qty_delta":{token},"unit_cost_zar":1}}"#);
+        let result = send("add_adjustment_line", path.clone(), body.as_str()).await;
+        assert_eq!(result["isError"], true, "{token}: {result}");
+        assert!(
+            text(&result["content"][0]["text"])
+                .contains("Invalid arguments: body.qty_delta (decimal_"),
+            "{token}: {result}"
+        );
+        assert_eq!(
+            it.operation(&json!({"request_id": request_id})),
+            Value::Null
+        );
+    }
+
+    // The first corrected request moves both exact tokens through the normal route.
+    // These are opposite sides of the cost rounding boundary in the Core 6 route test.
+    let body = format!(
+        r#"{{"sku_id":"{sku}","qty_delta":11476e-2,"unit_cost_zar":1.0004999999999999e-1}}"#
+    );
+    let result = send("add_adjustment_line", path.clone(), body.as_str()).await;
+    assert_eq!(result["isError"], false, "{result}");
+    assert_eq!(
+        result["structuredContent"]["response"]["qty_delta"].as_f64(),
+        Some(114.76)
+    );
+    let path = format!("/api/v1/adjustments/{adjustment_id}");
+    let saved = it.staff.get(&path).await.expect(200);
+    assert_eq!(saved["lines"].as_array().unwrap().len(), 1);
+    assert_eq!(saved["lines"][0]["unit_cost_zar"], "0.1000");
+    handle.stop(false).await;
+    worker.await.unwrap().unwrap();
+}
+
+// Extra joined controls for the same exact-number decoder and raw MCP relay.
+#[actix_web::test]
+async fn test_core6_signed_and_duplicate_number_admission_matches_ordinary_http() {
+    use actix_web::http::Method;
+
+    let it = connection().await;
+    let location = it.app.location_id(&it.staff, "Kramerville").await;
+    let adjustment = it
+        .staff
+        .post(
+            "/api/v1/adjustments",
+            json!({
+                "location_id": location, "reason": "count_fix",
+            }),
+        )
+        .await
+        .expect(201);
+    let adjustment = id_of(&adjustment);
+    let line_path = format!("/api/v1/adjustments/{adjustment}/lines");
+    let issued = mcp::issue(&it.staff, "Literal JSON fixture", 30)
+        .await
+        .expect(201);
+    let secret = text(&issued["secret"]);
+    let client = it
+        .app
+        .anonymous()
+        .with_bearer(secret)
+        .with_header("Host", "localhost:8003")
+        .with_header("Accept", "application/json");
+    let mcp = Mcp::new(it.app.anonymous(), secret);
+    let raw_call = |action: &str, id: Uuid, arguments: String| {
+        let template = json!({
+            "jsonrpc":"2.0","id":9,"method":"tools/call","params":{
+                "name":"run_write","arguments":{
+                    "action":action,"request_id":id,
+                    "arguments":"fixture-raw-json-arguments",
+                },
+            }
+        })
+        .to_string();
+        let body = template.replace("\"fixture-raw-json-arguments\"", &arguments);
+        let client = client.clone();
+        async move {
+            client
+                .request(Method::POST, "/mcp")
+                .bytes("application/json", body.into_bytes())
+                .send()
+                .await
+                .expect(200)["result"]
+                .clone()
+        }
+    };
+    let send = |id: Uuid, argument_fields: String| {
+        raw_call(
+            "add_adjustment_line",
+            id,
+            format!(r#"{{"adjustment_id":"{adjustment}",{argument_fields}}}"#),
+        )
+    };
+    let sku = &it.sku_id;
+    let with_body = |entries: &str| format!(r#""body":{{"sku_id":"{sku}",{entries}}}"#);
+    let ordinary = |entries: &str| {
+        it.staff.request(Method::POST, &line_path).bytes(
+            "application/json",
+            format!(r#"{{"sku_id":"{sku}",{entries}}}"#).into_bytes(),
+        )
+    };
+    let receipt_row = |request_id| it.operation(&json!({"request_id":request_id}));
+
+    for (number, cost) in [("0.10004999999999999", "0.1000"), ("0.10005", "0.1001")] {
+        let ordinary_fields = format!(r#""qty_delta":11476e-2,"unit_cost_zar":{number}"#);
+        let direct = ordinary(&ordinary_fields).send().await.expect(201);
+        let id = Uuid::new_v4();
+        let outcome = send(id, with_body(&ordinary_fields)).await;
+        assert_eq!(outcome["isError"], false, "{outcome}");
+        let created = &outcome["structuredContent"]["response"];
+        let current = it
+            .staff
+            .get(&format!("/api/v1/adjustments/{adjustment}"))
+            .await
+            .expect(200);
+        let stored = |id: &Value| {
+            current["lines"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|line| line["id"] == *id)
+                .unwrap()
+        };
+        assert_eq!(stored(&direct["id"])["unit_cost_zar"], cost);
+        assert_eq!(stored(&created["id"])["unit_cost_zar"], cost);
+        let before = current["lines"].as_array().unwrap().len();
+        let replay = send(id, with_body(&ordinary_fields)).await;
+        assert_eq!(
+            replay["structuredContent"]["operation_id"],
+            outcome["structuredContent"]["operation_id"]
+        );
+        assert!(replay["structuredContent"].get("response").is_none());
+        assert_eq!(
+            it.staff
+                .get(&format!("/api/v1/adjustments/{adjustment}"))
+                .await
+                .expect(200)["lines"]
+                .as_array()
+                .unwrap()
+                .len(),
+            before
+        );
+    }
+
+    for literal in [
+        "114.75999999999999",
+        "1.1475999999999999e2",
+        "18446744073709551617",
+        "-18446744073709551617",
+    ] {
+        let fields = format!(r#""qty_delta":{literal}"#);
+        let direct = ordinary(&fields).send().await.expect(422);
+        assert_eq!(
+            direct["detail"][0]["type"], "decimal_max_digits",
+            "{direct}"
+        );
+        it.app.take_statements();
+        let id = Uuid::new_v4();
+        let outcome = send(id, with_body(&fields)).await;
+        let error = text(&outcome["content"][0]["text"]);
+        assert!(
+            error.ends_with("Invalid arguments: body.qty_delta (decimal_max_digits)"),
+            "{error}"
+        );
+        assert!(!error.contains(literal));
+        assert_eq!(receipt_row(id), Value::Null);
+        assert!(
+            !it.app.take_statements().iter().any(|sql| {
+                let sql = sql.replace('"', "");
+                sql.contains("INSERT INTO mcp_operations") || sql.contains("stock_adjustment_lines")
+            }),
+            "typed refusal reached an operation or adjustment route"
+        );
+    }
+
+    let id = Uuid::new_v4();
+    let signed = send(id, with_body(r#""qty_delta":-0.0"#)).await;
+    assert_eq!(signed["isError"], true, "{signed}");
+    assert!(text(&signed["content"][0]["text"]).contains("qty_delta must not be zero"));
+    let digest = format!(
+        r#"{{"adjustment_id":"{adjustment}","body":{{"qty_delta":-0.0,"sku_id":"{sku}"}}}}"#
+    );
+    assert_eq!(
+        receipt_row(id)["arguments"]["sha256"],
+        sha256(digest.as_bytes())
+    );
+    let signed_receipt = mcp.lookup(&json!(id)).await;
+    assert_eq!(signed_receipt["status"], "failed");
+    let same = send(id, with_body(r#""qty_delta":"-0.00""#)).await;
+    assert_eq!(same["structuredContent"], signed_receipt);
+    let unsigned = send(id, with_body(r#""qty_delta":-0"#)).await;
+    assert!(text(&unsigned["content"][0]["text"]).contains("already used for a different change"));
+
+    let last_normal = r#""qty_delta":18446744073709551617,"q\u0074y_delta":-1.2345"#;
+    let last_wide = r#""q\u0074y_delta":-1.2345,"qty_delta":18446744073709551617"#;
+    let direct = ordinary(last_normal).send().await.expect(201);
+    assert_eq!(direct["qty_delta"].as_f64(), Some(-1.2345));
+    let good = send(Uuid::new_v4(), with_body(last_normal)).await;
+    assert_eq!(
+        good["structuredContent"]["response"]["qty_delta"].as_f64(),
+        Some(-1.2345)
+    );
+    assert_eq!(
+        ordinary(last_wide).send().await.expect(422)["detail"][0]["type"],
+        "decimal_max_digits"
+    );
+    let id = Uuid::new_v4();
+    let bad = send(id, with_body(last_wide)).await;
+    assert!(
+        text(&bad["content"][0]["text"])
+            .ends_with("Invalid arguments: body.qty_delta (decimal_max_digits)")
+    );
+    assert_eq!(receipt_row(id), Value::Null);
+
+    // Spell the same envelope member twice, with the invalid body in either position.
+    let first = with_body(r#""qty_delta":18446744073709551617"#);
+    let second = format!(r#""b\u006fdy":{{"sku_id":"{sku}","qty_delta":-1.2345}}"#);
+    let accepted = send(Uuid::new_v4(), format!("{first},{second}")).await;
+    assert_eq!(accepted["isError"], false, "{accepted}");
+    let id = Uuid::new_v4();
+    let rejected = send(id, format!("{second},{first}")).await;
+    assert!(
+        text(&rejected["content"][0]["text"])
+            .ends_with("Invalid arguments: body.qty_delta (decimal_max_digits)"),
+        "{rejected}"
+    );
+    assert_eq!(receipt_row(id), Value::Null);
+
+    // In a nested array item the escaped spelling addresses the same quantity
+    // and the wide-number sidecar must also track the last occurrence there.
+    let destination = it.app.location_id(&it.staff, "Bedfordview").await;
+    let transfer_body = |entries: &str| {
+        format!(
+            r#"{{"from_location_id":"{location}","to_location_id":"{destination}","lines":[{{"sku_id":"{sku}",{entries}}}]}}"#,
+        )
+    };
+    let valid_array = r#""qty":18446744073709551617,"q\u0074y":1.2345"#;
+    let wrong_array = r#""q\u0074y":1.2345,"qty":18446744073709551617"#;
+    let direct = it
+        .staff
+        .request(Method::POST, "/api/v1/transfers")
+        .bytes("application/json", transfer_body(wrong_array).into_bytes())
+        .send()
+        .await
+        .expect(422);
+    assert_eq!(direct["detail"][0]["type"], "decimal_max_digits");
+    assert_eq!(
+        direct["detail"][0]["loc"],
+        json!(["body", "lines", 0, "qty"])
+    );
+    let id = Uuid::new_v4();
+    let rejected = raw_call(
+        "create_transfer",
+        id,
+        format!(r#"{{"body":{}}}"#, transfer_body(wrong_array)),
+    )
+    .await;
+    assert!(
+        text(&rejected["content"][0]["text"])
+            .ends_with("Invalid arguments: body.lines.0.qty (decimal_max_digits)")
+    );
+    assert_eq!(receipt_row(id), Value::Null);
+    let corrected = raw_call(
+        "create_transfer",
+        id,
+        format!(r#"{{"body":{}}}"#, transfer_body(valid_array)),
+    )
+    .await;
+    assert_eq!(
+        corrected["structuredContent"]["response"]["lines"][0]["qty_dispatched"].as_f64(),
+        Some(1.2345),
+        "{corrected}"
+    );
+}
+
+#[actix_web::test]
+async fn test_fresh_mcp_delivery_empty_bodies_and_ordinary_delivery_controls() {
+    let it = connection().await;
+    for (name, request) in [
+        ("BODY-MCP-EMPTY", "mcp"),
+        ("BODY-HTTP-OMIT", "omit"),
+        ("BODY-HTTP-NULL", "null"),
+    ] {
+        let sale = paid_till_sale(&it.app, &it.staff, name).await;
+        let draft = it
+            .staff
+            .post(
+                "/api/v1/deliveries",
+                invoice_delivery(&sale.invoice_id, &sale.location_id),
+            )
+            .await
+            .expect(201);
+        let id = id_of(&draft);
+        for (transition, action, status) in [
+            ("pack", "pack_delivery", "packed"),
+            ("complete", "complete_delivery", "delivered"),
+        ] {
+            let uri = format!("/api/v1/deliveries/{id}/{transition}");
+            let answer = match request {
+                "omit" => post_empty(&it.staff, &uri).await.expect(200),
+                "null" => it.staff.post(&uri, Value::Null).await.expect(200),
+                _ => {
+                    let mut change = write(action, json!({"delivery_id":id,"body":{}}));
+                    let mut result = it.mcp.write(&change).await;
+                    let first = response(&mut result);
+                    assert_eq!(it.mcp.write(&change).await, result);
+                    change["arguments"].as_object_mut().unwrap().remove("body");
+                    it.mcp
+                        .write_refused(&change, "already used for a different change")
+                        .await;
+                    first
+                }
+            };
+            assert_eq!(answer["status"], status, "{name}");
+        }
+    }
+}
+/// The bridge routes the default client to Python and the opted-in client to
+/// this Actix app. Native runs use Actix for both ends of the same assertions.
+struct AliasReplay<'a> {
+    writer: Mcp,
+    reader: Mcp,
+    it: &'a Connection,
+    uppercase_first: bool,
+}
+
+impl<'a> AliasReplay<'a> {
+    fn new(it: &'a Connection, native_writer: bool, uppercase_first: bool) -> Self {
+        let native = it.mcp.clone().with_header("X-Fo-Native", "1");
+        let bridge = it.mcp.clone();
+        let (writer, reader) = if native_writer {
+            (native, bridge)
+        } else {
+            (bridge, native)
+        };
+        Self {
+            writer,
+            reader,
+            it,
+            uppercase_first,
+        }
+    }
+
+    async fn completed(
+        &self,
+        action: &str,
+        body: Value,
+        aliased: (&str, &str),
+        alternatives: [Value; 2],
+        distinct: (&str, Value),
+        route_tables: &[&str],
+    ) -> Value {
+        let (field, key) = aliased;
+        let mut alias = key.to_ascii_uppercase();
+        if alias == key {
+            alias = key.replace('-', "");
+        }
+        let (first, last) = if self.uppercase_first {
+            (alias.as_str(), key)
+        } else {
+            (key, alias.as_str())
+        };
+        let [earlier, winner] = alternatives;
+        let (other, other_value) = distinct;
+        let mut change = write(action, json!({"body":body}));
+        change["arguments"]["body"][field] = json!({
+            (first): earlier,
+            (other): other_value,
+            (last): winner,
+        });
+        let request_id = change["request_id"].clone();
+        let route_entered = |statements: Vec<String>| {
+            statements.iter().any(|statement| {
+                let statement = statement.to_ascii_lowercase();
+                route_tables.iter().any(|table| statement.contains(table))
+            })
+        };
+        self.it.app.take_statements();
+        let mut first_receipt = self.writer.write(&change).await;
+        assert_eq!(
+            first_receipt["status"], "completed",
+            "{action}: {first_receipt}"
+        );
+        assert!(
+            route_entered(self.it.app.take_statements()),
+            "{action}: missing business SQL on first write"
+        );
+        let answer = response(&mut first_receipt);
+        let stored = self.it.operation(&change);
+        assert_eq!(stored["id"], first_receipt["operation_id"]);
+        assert!(stored["arguments"]["sha256"].is_string());
+
+        // Use the canonical key and change the insertion order of distinct keys.
+        for canonical in [
+            json!({(other): other_value, (key): winner}),
+            json!({(key): winner, (other): other_value}),
+        ] {
+            change["arguments"]["body"][field] = canonical;
+            assert_eq!(self.reader.write(&change).await, first_receipt, "{action}");
+        }
+        change["arguments"]["body"][field] = json!({
+            (last): winner,
+            (other): other_value,
+            (first): earlier,
+        });
+        self.reader
+            .write_refused(&change, "already used for a different change")
+            .await;
+        assert!(
+            !route_entered(self.it.app.take_statements()),
+            "{action}: replay or conflict reached business SQL"
+        );
+        assert_eq!(
+            self.writer.lookup(&request_id).await,
+            first_receipt,
+            "{action}"
+        );
+        assert_eq!(
+            self.reader.lookup(&request_id).await,
+            first_receipt,
+            "{action}"
+        );
+        assert_eq!(self.it.operation(&change), stored, "{action}");
+        answer
+    }
+}
+
+#[actix_web::test]
+async fn test_mcp_successful_reorder_uuid_alias_replay() {
+    use crate::support::factories::{
+        purchase_orders::order_path,
+        purchasing::create_supplier,
+        reorder::low_sku,
+        values::{dec, decimal},
+    };
+
+    for native_writer in [false, true] {
+        for uppercase_first in [false, true] {
+            let it = connection().await;
+            let replay = AliasReplay::new(&it, native_writer, uppercase_first);
+            let supplier = create_supplier(&it.staff, "Alias reorder supplier").await;
+            let item = low_sku(
+                &it.app,
+                &it.staff,
+                "MCP-RO-ALIAS",
+                2,
+                Some(10),
+                Some(&supplier),
+            )
+            .await;
+            let other = low_sku(
+                &it.app,
+                &it.staff,
+                "MCP-RO-DISTINCT",
+                3,
+                Some(10),
+                Some(&supplier),
+            )
+            .await;
+            let (item, other) = (id_of(&item), id_of(&other));
+            let (earlier, winner) = if uppercase_first {
+                ("74.25", "83.50")
+            } else {
+                ("83.50", "74.25")
+            };
+            let price = |amount| json!({"supplier_id":supplier,"amount":amount});
+            let answer = replay
+                .completed(
+                    "create_reorder_draft_po",
+                    json!({"sku_ids":[item,other]}),
+                    ("factory_unit_amounts", item),
+                    [price(earlier), price(winner)],
+                    (other, price("63.25")),
+                    &["purchase_orders", "po_lines"],
+                )
+                .await;
+            let orders = answer["purchase_orders"].as_array().unwrap();
+            assert_eq!(orders.len(), 1);
+            let stored = it.staff.get(&order_path(&orders[0])).await.expect(200);
+            let lines = stored["lines"].as_array().unwrap();
+            assert_eq!(lines.len(), 2);
+            for (sku, amount) in [(item, winner), (other, "63.25")] {
+                let line = lines.iter().find(|line| line["sku_id"] == sku).unwrap();
+                assert_eq!(decimal(&line["factory_unit_amount"]), dec(amount));
+            }
+        }
+    }
+}
+
+#[actix_web::test]
+async fn test_mcp_successful_bank_uuid_alias_replay() {
+    use crate::support::factories::bank::{customer_invoice, import_path, upload};
+
+    for native_writer in [false, true] {
+        for uppercase_first in [false, true] {
+            let it = connection().await;
+            let replay = AliasReplay::new(&it, native_writer, uppercase_first);
+            let first = customer_invoice(&it.staff, "Alias first target", "100.00").await;
+            let second = customer_invoice(&it.staff, "Alias second target", "200.00").await;
+            let other = customer_invoice(&it.staff, "Distinct target", "300.00").await;
+            let (earlier, winner) = if uppercase_first {
+                (&first, &second)
+            } else {
+                (&second, &first)
+            };
+            let csv_line = |invoice: &Value, day| {
+                format!(
+                    "2026-09-{day},EFT {},{}\n",
+                    text(&invoice["invoice_number"]),
+                    text(&invoice["total_inc_vat"]),
+                )
+            };
+            let csv = format!(
+                "Date,Description,Amount\n{}{}",
+                csv_line(winner, 10),
+                csv_line(&other, 11)
+            );
+            let statement = upload(&it.staff, &csv).await;
+            let line_for = |invoice: &Value| {
+                let number = text(&invoice["invoice_number"]);
+                statement["lines"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|line| line["description"] == format!("EFT {number}"))
+                    .unwrap()
+            };
+            let (line, distinct) = (line_for(winner), line_for(&other));
+            let target = |invoice: &Value| json!({"kind":"invoice", "document_id":invoice["id"]});
+            let answer = replay
+                .completed(
+                    "confirm_auto_match",
+                    json!({"line_ids":[line["id"],distinct["id"]]}),
+                    ("expected_targets", id_of(line)),
+                    [target(earlier), target(winner)],
+                    (id_of(distinct), target(&other)),
+                    &[
+                        "bank_import_lines",
+                        "bank_import_line_allocations",
+                        "payments",
+                    ],
+                )
+                .await;
+            assert_eq!(answer["skipped"], json!([]));
+            assert_eq!(answer["applied"].as_array().unwrap().len(), 2);
+            let stored = it.staff.get(&import_path(&statement)).await.expect(200);
+            for (line, invoice) in [(line, winner), (distinct, &other)] {
+                let applied = answer["applied"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|item| item["line_id"] == line["id"])
+                    .unwrap();
+                assert_eq!(applied["document_id"], invoice["id"]);
+                let matched = stored["lines"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|item| item["id"] == line["id"])
+                    .unwrap();
+                assert!(matched["matched_payment_id"].is_string());
+                assert_eq!(matched["allocations"].as_array().unwrap().len(), 1);
+                assert_eq!(
+                    matched["allocations"][0]["document_number"],
+                    invoice["invoice_number"]
+                );
+            }
+        }
+    }
+}
+
+#[actix_web::test]
+async fn test_mcp_successful_till_uuid_alias_replay() {
+    use crate::support::factories::{
+        skus::{opening_sku, priced_sku, put_bom},
+        till::HELD,
+    };
+    use actix_web::http::Method;
+
+    async fn till_pick(staff: &Client, kit_id: &str) -> Value {
+        staff
+            .post("/api/v1/picks", json!({"sku_id":kit_id,"qty":1}))
+            .await
+            .expect(201)
+    }
+
+    for native_writer in [false, true] {
+        for uppercase_first in [false, true] {
+            let it = connection().await;
+            let replay = AliasReplay::new(&it, native_writer, uppercase_first);
+            let warehouse = it.app.location_id(&it.staff, "Kramerville").await;
+            let showroom = it.app.location_id(&it.staff, "Bedfordview").await;
+            let part =
+                opening_sku(&it.staff, "MCP-ALIAS-PART", &warehouse, 20, "40.00", None).await;
+            let kit = priced_sku(&it.staff, "MCP-ALIAS-KIT", "300.00").await;
+            let other = priced_sku(&it.staff, "MCP-DISTINCT-KIT", "400.00").await;
+            let (kit, other) = (id_of(&kit), id_of(&other));
+            for sku in [kit, other] {
+                put_bom(&it.staff, sku, &[(id_of(&part), 1)]).await;
+            }
+            let first = till_pick(&it.staff, kit).await;
+            let second = till_pick(&it.staff, kit).await;
+            let distinct = till_pick(&it.staff, other).await;
+            let (earlier, winner) = if uppercase_first {
+                (&first, &second)
+            } else {
+                (&second, &first)
+            };
+            let held_id = Uuid::new_v4();
+            let answer = replay.completed(
+                "create_held_sale",
+                json!({"id":held_id,"location_id":showroom,"lines":[{"sku_id":kit,"qty":1},{"sku_id":other,"qty":1}]}),
+                ("linked_pick_ids", kit),
+                [earlier["id"].clone(), winner["id"].clone()],
+                (other, distinct["id"].clone()),
+                &["held_sales", "stock_reservations", "picks"],
+            ).await;
+            assert_eq!(answer["id"], json!(held_id));
+            let expected = json!({(kit): winner["id"], (other): distinct["id"]});
+            assert_eq!(answer["linked_pick_ids"], expected);
+            let stored = it
+                .staff
+                .request(Method::GET, HELD)
+                .query(&[("location_id", &showroom)])
+                .send()
+                .await
+                .expect(200);
+            let rows = stored.as_array().unwrap();
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0]["id"], json!(held_id));
+            assert_eq!(rows[0]["linked_pick_ids"], expected);
+        }
+    }
 }

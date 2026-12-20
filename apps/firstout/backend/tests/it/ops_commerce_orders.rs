@@ -3,6 +3,7 @@
 use actix_web::http::Method;
 use chrono::Utc;
 use serde_json::{Value, json};
+use uuid::Uuid;
 
 use crate::support::{
     Client, OWNER_EMAIL, TestApp,
@@ -776,6 +777,77 @@ async fn test_late_already_paid_order_is_recorded_after_sku_archive() {
 }
 
 #[actix_web::test]
+async fn malformed_capture_offsets_leave_the_paid_order_unrecorded() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let shop = shop(&app, false).await;
+    let (order, sku_id) = paid_order(&app, &owner, "capture-offset").await;
+    let snapshot = || {
+        let counts = [
+            "ops_commerce_orders",
+            "sales_orders",
+            "tax_invoices",
+            "journal_entries",
+            "ops_commerce_acknowledgements",
+        ]
+        .map(|table| count_rows(&app, table));
+        (counts, on_hand(&app, &sku_id))
+    };
+    let before = snapshot();
+    for at in [
+        "2026-09-28T18:00:00+02:99",
+        "2026-09-28T18:00:00+02:00trailing",
+    ] {
+        let mut bad = order.clone();
+        bad["payment"]["captured_at"] = json!(at);
+        let refused = shop.post(PAID_ORDERS, bad).await.expect(422);
+        let reason = "unexpected extra characters at the end of the input";
+        assert_eq!(
+            refused["detail"],
+            json!([{
+                "type": "datetime_from_date_parsing",
+                "loc": ["body", "payment", "captured_at"],
+                "msg": format!("Input should be a valid datetime or date, {reason}"),
+                "input": at,
+                "ctx": {"error": reason}
+            }])
+        );
+        assert_eq!(snapshot(), before);
+    }
+    assert_eq!(import(&shop, &order).await["status"], "imported");
+    assert_eq!(on_hand(&app, &sku_id), [1.0]);
+}
+
+#[actix_web::test]
+async fn malformed_stock_report_offset_preserves_the_previous_report() {
+    let app = TestApp::new().await;
+    let shop = shop(&app, false).await;
+    let path = format!("{MACHINE}/stock-requests");
+    let sku = Uuid::new_v4();
+    let report = |waiting: i64, at: &str| {
+        json!({"items": [{
+            "source_sku_id": sku, "waiting": waiting, "oldest_at": at
+        }]})
+    };
+    shop.put(&path, report(3, "2026-03-04T05:06:07+02:00"))
+        .await
+        .expect(200);
+    let rows = || app.rows("SELECT * FROM storefront_stock_request_reports", &[]);
+    let before = rows();
+    assert!(!before.is_empty());
+    let refused = shop
+        .put(&path, report(1, "2026-03-04T05:06:07+02:99"))
+        .await
+        .expect(422);
+    assert_eq!(
+        refused["detail"][0]["loc"],
+        json!(["body", "items", 0, "oldest_at"])
+    );
+    assert_eq!(refused["detail"][0]["type"], "datetime_from_date_parsing");
+    assert_eq!(rows(), before);
+}
+
+#[actix_web::test]
 async fn test_paid_order_captured_in_locked_books_period_is_retryable_and_writes_nothing() {
     let app = TestApp::new().await;
     let owner = app.owner().await;
@@ -812,4 +884,436 @@ async fn test_paid_order_imports_even_when_its_quantity_breaks_the_selling_rule(
         &[&sku_id],
     );
     assert_eq!(lines, [json!({"qty": 1})]);
+}
+
+#[actix_web::test]
+async fn late_acknowledgement_failure_rolls_back_invoice_and_components_then_retries_once() {
+    use crate::support::factories::skus::{opening_sku, put_bom};
+
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let shop = shop(&app, false).await;
+    let (order, parent) = paid_order(&app, &owner, "atomic-kit").await;
+    let location = app.location_id(&owner, "Kramerville").await;
+    let table = opening_sku(&owner, "ATOMIC-TABLE", &location, 2, "200.00", None).await;
+    let chair = opening_sku(&owner, "ATOMIC-CHAIR", &location, 4, "50.00", None).await;
+    put_bom(&owner, &parent, &[(id(&table), 1), (id(&chair), 2)]).await;
+    let component_rows = || {
+        app.rows(
+            "SELECT sku_id, on_hand::float8 AS units FROM bin_stock
+             WHERE sku_id IN ($1::uuid, $2::uuid) ORDER BY sku_id",
+            &[id(&table), id(&chair)],
+        )
+    };
+    let components_before = component_rows();
+    let audit_before = count_rows(&app, "unit_cost_audit");
+    let journals_before = count_rows(&app, "journal_entries");
+    app.sql(
+        "ALTER TABLE ops_commerce_acknowledgements
+         ADD CONSTRAINT fixture_reject_late_ack CHECK (false) NOT VALID",
+        &[],
+    );
+    let failed = shop.post(PAID_ORDERS, order.clone()).await.expect(202);
+    assert_eq!(failed["status"], "failed");
+    assert_eq!(failed["failure_code"], "handoff_processing_failed");
+    assert_eq!(count_rows(&app, "sales_orders"), 1);
+    assert_eq!(count_rows(&app, "tax_invoices"), 0);
+    assert_eq!(count_rows(&app, "ops_commerce_acknowledgements"), 0);
+    assert_eq!(count_rows(&app, "unit_cost_audit"), audit_before);
+    assert_eq!(count_rows(&app, "journal_entries"), journals_before + 1);
+    assert_eq!(component_rows(), components_before);
+    assert!(record(&app, "sales_orders", &failed["sales_order_id"])["invoice_id"].is_null());
+
+    app.sql(
+        "ALTER TABLE ops_commerce_acknowledgements DROP CONSTRAINT fixture_reject_late_ack",
+        &[],
+    );
+    let imported = shop.post(PAID_ORDERS, order.clone()).await.expect(200);
+    assert_eq!(imported["status"], "imported");
+    assert_eq!(imported["id"], failed["id"]);
+    assert_eq!(imported["payment_journal_id"], failed["payment_journal_id"]);
+    assert_eq!(shop.post(PAID_ORDERS, order).await.expect(200), imported);
+    assert_eq!(count_rows(&app, "sales_orders"), 1);
+    assert_eq!(count_rows(&app, "tax_invoices"), 1);
+    assert_eq!(count_rows(&app, "ops_commerce_acknowledgements"), 1);
+    assert_eq!(count_rows(&app, "unit_cost_audit"), audit_before + 2);
+    assert_eq!(on_hand(&app, id(&table)), [1.0]);
+    assert_eq!(on_hand(&app, id(&chair)), [2.0]);
+}
+
+#[actix_web::test]
+async fn storefront_capture_and_replay_over_loopback_reject_wrong_host() {
+    use actix_web::HttpServer;
+    use firstout_backend::{app, state::AppState};
+
+    let fixture = TestApp::new().await;
+    let owner = fixture.owner().await;
+    let (order, sku_id) = paid_order(&fixture, &owner, "http-smoke").await;
+    let company = fixture.team_id().to_string();
+    let mut config = fixture.state().config().clone();
+    config.ops_commerce_token = "storefront-loopback-fixture".into();
+    config.ops_commerce_company_id = company.clone();
+    config.ops_commerce_allowed_host = "test".into();
+    let state = AppState::new(
+        config,
+        fixture.state().ports().clone(),
+        fixture.state().db().clone(),
+    );
+    let server = HttpServer::new(move || app::create(state.clone()))
+        .workers(1)
+        .bind(("127.0.0.1", 0))
+        .unwrap();
+    let endpoint = format!("http://{}{PAID_ORDERS}", server.addrs()[0]);
+    let server = server.run();
+    let handle = server.handle();
+    actix_web::rt::spawn(server);
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let send = |host: &str| {
+        client
+            .post(&endpoint)
+            .header(reqwest::header::HOST, host)
+            .header(COMPANY_HEADER, &company)
+            .bearer_auth("storefront-loopback-fixture")
+            .json(&order)
+            .send()
+    };
+
+    let denied = send("wrong.example.test").await.unwrap();
+    assert_eq!(denied.status(), 403);
+    assert_eq!(
+        denied.json::<Value>().await.unwrap()["detail"],
+        "Wrong operational host"
+    );
+    assert_eq!(count_rows(&fixture, "ops_commerce_orders"), 0);
+    let created = send("test").await.unwrap();
+    assert_eq!(created.status(), 201);
+    let first: Value = created.json().await.unwrap();
+    let replay = send("test").await.unwrap();
+    handle.stop(false).await;
+    assert_eq!(replay.status(), 200);
+    assert_eq!(replay.json::<Value>().await.unwrap(), first);
+    assert_eq!(first["status"], "imported");
+    assert_eq!(count_rows(&fixture, "tax_invoices"), 1);
+    assert_eq!(count_rows(&fixture, "ops_commerce_acknowledgements"), 1);
+    assert_eq!(on_hand(&fixture, &sku_id), [1.0]);
+}
+
+#[actix_web::test]
+async fn unreadable_import_response_keeps_capture_invoice_and_acknowledgement_committed() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let shop = shop(&app, false).await;
+    let (order, sku_id) = paid_order(&app, &owner, "response-read").await;
+
+    // Keep the row visible to the transaction that imported it, but refuse its first
+    // post-commit read. The fixture owner can still inspect the durable writes.
+    app.sql(
+        "CREATE FUNCTION fixture_allow_handoff_write() RETURNS trigger LANGUAGE plpgsql
+         AS $$ BEGIN
+           PERFORM set_config('fixture.visible_handoff', '1', true);
+           RETURN NEW;
+         END; $$",
+        &[],
+    );
+    app.sql(
+        "CREATE TRIGGER fixture_allow_handoff_write BEFORE UPDATE ON ops_commerce_orders
+         FOR EACH ROW WHEN (OLD.status <> 'imported' AND NEW.status = 'imported')
+         EXECUTE FUNCTION fixture_allow_handoff_write()",
+        &[],
+    );
+    app.sql(
+        "CREATE POLICY fixture_refuse_response ON ops_commerce_orders AS RESTRICTIVE FOR SELECT
+         USING (status <> 'imported' OR current_setting('fixture.visible_handoff', true) = '1')",
+        &[],
+    );
+    let refused = shop.post(PAID_ORDERS, order.clone()).await;
+    assert_eq!(refused.status(), 404);
+    assert_eq!(refused.detail(), "Storefront handoff not found");
+    assert_eq!(count_rows(&app, "sales_orders"), 1);
+    assert_eq!(count_rows(&app, "tax_invoices"), 1);
+    assert_eq!(count_rows(&app, "ops_commerce_acknowledgements"), 1);
+    assert_eq!(on_hand(&app, &sku_id), [1.0]);
+    let stored = app.rows(
+        "SELECT id, payment_journal_id, status FROM ops_commerce_orders",
+        &[],
+    );
+    assert_eq!(stored.len(), 1);
+    assert_eq!(stored[0]["status"], "imported");
+
+    app.sql(
+        "DROP POLICY fixture_refuse_response ON ops_commerce_orders",
+        &[],
+    );
+    let replayed = shop.post(PAID_ORDERS, order).await.expect(200);
+    assert_eq!(replayed["id"], stored[0]["id"]);
+    assert_eq!(
+        replayed["payment_journal_id"],
+        stored[0]["payment_journal_id"]
+    );
+    assert_eq!(count_rows(&app, "tax_invoices"), 1);
+    assert_eq!(count_rows(&app, "ops_commerce_acknowledgements"), 1);
+    assert_eq!(on_hand(&app, &sku_id), [1.0]);
+}
+
+/// Python commits the status and its event, then reads the order again for the response.
+#[actix_web::test]
+async fn unreadable_collection_response_keeps_the_status_and_its_event_committed() {
+    let app = TestApp::new().await;
+    let shop = shop(&app, false).await;
+    let owner = staff_of(&app, &shop, OWNER_EMAIL);
+    let (mut order, _) = paid_order(&app, &owner, "collection-read").await;
+    order["fulfillment"]["type"] = json!("collection");
+    let handoff = import(&shop, &order).await;
+
+    // As above: the writing transaction still sees its row, the one after it does not.
+    app.sql(
+        "CREATE FUNCTION fixture_allow_collection_write() RETURNS trigger LANGUAGE plpgsql
+         AS $$ BEGIN
+           PERFORM set_config('fixture.visible_handoff', '1', true);
+           RETURN NEW;
+         END; $$",
+        &[],
+    );
+    app.sql(
+        "CREATE TRIGGER fixture_allow_collection_write BEFORE UPDATE ON ops_commerce_orders
+         FOR EACH ROW EXECUTE FUNCTION fixture_allow_collection_write()",
+        &[],
+    );
+    app.sql(
+        "CREATE POLICY fixture_refuse_collection_response ON ops_commerce_orders
+         AS RESTRICTIVE FOR SELECT USING (fulfillment_status = 'confirmed'
+           OR current_setting('fixture.visible_handoff', true) = '1')",
+        &[],
+    );
+    let path = format!("{HANDOFFS}/{}/collection-status", id(&handoff));
+    let ready = || json!({"status": "ready_for_collection"});
+    let unread = owner.patch(&path, ready()).await;
+    assert_eq!(unread.status(), 500, "{}", unread.text());
+    let stored = record(&app, "ops_commerce_orders", &handoff["id"]);
+    assert_eq!(stored["fulfillment_status"], "ready_for_collection");
+    assert_eq!(stored["fulfillment_revision"], 1);
+    assert_eq!(count_rows(&app, "ops_commerce_fulfillment_events"), 1);
+
+    app.sql(
+        "DROP POLICY fixture_refuse_collection_response ON ops_commerce_orders",
+        &[],
+    );
+    let retried = owner.patch(&path, ready()).await.expect(200);
+    assert_eq!(retried["fulfillment_status"], "ready_for_collection");
+    assert_eq!(retried["fulfillment_revision"], 1);
+    assert_eq!(count_rows(&app, "ops_commerce_fulfillment_events"), 1);
+}
+
+/// The date is a field rule, so it is reported beside other faults and before the duplicates.
+#[actix_web::test]
+async fn stock_report_lists_implausible_dates_beside_other_faults() {
+    let app = TestApp::new().await;
+    let shop = shop(&app, false).await;
+    let path = format!("{MACHINE}/stock-requests");
+    let sku = Uuid::new_v4();
+    let item = |waiting: i64, oldest_at: &str| json!({"source_sku_id": sku, "waiting": waiting, "oldest_at": oldest_at});
+    let (good, old) = ("2026-08-01T10:00:00Z", "2019-08-01T10:00:00Z");
+    let report = json!({"items": [item(3, good)]});
+    shop.put(&path, report).await.expect(200);
+    let before = app.rows("SELECT * FROM storefront_stock_request_reports", &[]);
+
+    let date = "Value error, oldest_at must be between 2020 and now";
+    for (items, faults) in [
+        (
+            json!([item(0, old)]),
+            json!([
+                [
+                    0,
+                    "waiting",
+                    "Input should be greater than or equal to 1",
+                    0
+                ],
+                [0, "oldest_at", date, old]
+            ]),
+        ),
+        (
+            json!([item(1, good), item(1, old)]),
+            json!([[1, "oldest_at", date, old]]),
+        ),
+    ] {
+        let refused = shop.put(&path, json!({"items": items})).await.expect(422);
+        let found: Vec<_> = refused["detail"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|fault| {
+                let at = |index: usize| fault["loc"][index].clone();
+                assert_eq!([at(0), at(1)], ["body", "items"]);
+                json!([at(2), at(3), fault["msg"], fault["input"]])
+            })
+            .collect();
+        assert_eq!(json!(found), faults);
+    }
+    assert_eq!(
+        app.rows("SELECT * FROM storefront_stock_request_reports", &[]),
+        before
+    );
+}
+
+/// Python leaves this to the column default: the shop's prices include VAT, and the order and
+/// its invoice print them so.
+#[actix_web::test]
+async fn paid_orders_and_their_invoices_show_prices_including_vat() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let shop = shop(&app, false).await;
+    let (order, _) = paid_order(&app, &owner, "vat-basis").await;
+    let handoff = import(&shop, &order).await;
+    let sales_order = record(&app, "sales_orders", &handoff["sales_order_id"]);
+    assert_eq!(sales_order["prices_include_vat"], true);
+    let invoice = record(&app, "tax_invoices", &sales_order["invoice_id"]);
+    assert_eq!(invoice["prices_include_vat"], true);
+}
+
+/// Block one real request at its marked PostgreSQL read in this test's disposable database.
+pub(super) struct StorefrontPause(crate::support::factories::concurrency::RowLock);
+
+impl StorefrontPause {
+    const NAME: &str = "storefront-checkpoint-fixture";
+    const TOKEN: &str = "storefront-checkpoint-test-token";
+
+    pub(super) async fn arm(app: &TestApp, policy: &str) -> (Self, Client) {
+        use firstout_backend::{app::InProcess, infrastructure::db::Db, state::AppState};
+
+        app.sql(
+            "CREATE FUNCTION fixture_pause_storefront() RETURNS boolean VOLATILE
+             LANGUAGE plpgsql AS $$ BEGIN
+                 PERFORM pg_advisory_xact_lock(hashtext('storefront-checkpoint-fixture'));
+                 RETURN true;
+             END; $$",
+            &[],
+        );
+        app.sql(policy, &[]);
+        let lock = crate::support::factories::concurrency::RowLock::hold_as_written(
+            app,
+            "SELECT pg_advisory_xact_lock(hashtext($1))",
+            Self::NAME,
+        );
+
+        let mut url = reqwest::Url::parse(&app.app_url()).unwrap();
+        url.query_pairs_mut()
+            .append_pair("application_name", Self::NAME);
+        let mut config = app.state().config().clone();
+        config.ops_commerce_token = Self::TOKEN.into();
+        config.ops_commerce_company_id = app.team_id().to_string();
+        config.ops_commerce_allowed_host = "test".into();
+        let state = AppState::new(
+            config,
+            app.state().ports().clone(),
+            Db::new(url.as_str(), 2, None),
+        );
+        let client = Client::new(InProcess::new(state).await)
+            .with_bearer(Self::TOKEN)
+            .with_header(COMPANY_HEADER, &app.team_id().to_string());
+        (Self(lock), client)
+    }
+
+    pub(super) async fn blocked(&self, app: &TestApp) {
+        actix_web::rt::time::timeout(std::time::Duration::from_secs(10), async {
+            loop {
+                let waiting = app.value(
+                    "SELECT to_jsonb(EXISTS (
+                         SELECT 1 FROM pg_stat_activity
+                         WHERE datname = current_database() AND application_name = $1
+                             AND wait_event_type = 'Lock' AND wait_event = 'advisory'
+                     )) AS value",
+                    &[Self::NAME],
+                );
+                if waiting == true {
+                    return;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("the request should reach the marked post-commit read");
+    }
+
+    pub(super) fn release(self) {
+        self.0.release();
+    }
+}
+
+#[actix_web::test]
+async fn expired_storefront_claim_cannot_rewrite_an_invoiced_order() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let machine = shop(&app, false).await;
+    let (order, sku) = paid_order(&app, &owner, "expired-claim").await;
+    let preferred = app.location_id(&owner, "Kramerville").await;
+    let alternate = app.location_id(&owner, "Bedfordview").await;
+    app.sql(
+        "INSERT INTO team_settings (id, team_id, vat_rate, home_currency, default_receive_location_id)
+         VALUES (gen_random_uuid(), $1::uuid, 0.15, 'ZAR', $2::uuid)
+         ON CONFLICT (team_id) DO UPDATE
+         SET default_receive_location_id = EXCLUDED.default_receive_location_id",
+        &[&app.team_id().to_string(), &preferred],
+    );
+    app.fakes().clock.freeze("2026-12-19T12:00:00Z");
+    set_on_hand(&app, &sku, 0);
+    let captured = machine.post(PAID_ORDERS, order.clone()).await.expect(202);
+    assert_eq!(captured["status"], "stock_conflict");
+    set_on_hand(&app, &sku, 1);
+    put_on_hand(&app, &sku, "Bedfordview", "1", "200.00");
+    let (pause, delayed) = StorefrontPause::arm(
+        &app,
+        "CREATE POLICY fixture_pause_selection ON locations AS RESTRICTIVE FOR SELECT
+         USING (CASE WHEN current_setting('application_name') = 'storefront-checkpoint-fixture'
+                     THEN fixture_pause_storefront() ELSE true END)",
+    )
+    .await;
+    let first = actix_web::rt::spawn({
+        let order = order.clone();
+        async move { delayed.post(PAID_ORDERS, order).await }
+    });
+    pause.blocked(&app).await;
+    let processing = machine.post(PAID_ORDERS, order.clone()).await.expect(202);
+    assert_eq!(processing["status"], "processing");
+    assert_eq!(processing["attempt_count"], 2);
+
+    app.fakes().clock.advance(chrono::TimeDelta::minutes(3));
+    let winner = machine.post(PAID_ORDERS, order).await.expect(200);
+    assert_eq!(winner["status"], "imported");
+    assert_eq!(winner["attempt_count"], 3);
+    let sales_order = &winner["sales_order_id"];
+    let before_resume = record(&app, "sales_orders", sales_order);
+    pause.release();
+
+    assert_eq!(before_resume["location_id"], preferred);
+    assert_eq!(before_resume["awaiting_stock"], false);
+
+    let replay = first.await.unwrap().expect(200);
+    assert_eq!(replay, winner);
+    let after_resume = record(&app, "sales_orders", sales_order);
+    assert_eq!(after_resume["location_id"], preferred);
+    assert_eq!(after_resume["awaiting_stock"], false);
+    assert_eq!(after_resume["invoice_id"], before_resume["invoice_id"]);
+    assert_eq!(count_rows(&app, "tax_invoices"), 1);
+    assert_eq!(count_rows(&app, "ops_commerce_acknowledgements"), 1);
+    assert_eq!(
+        app.value(
+            "SELECT to_jsonb(count(*)) AS value FROM journal_entries WHERE source = 'storefront'",
+            &[],
+        ),
+        1,
+    );
+    assert_eq!(
+        app.value(
+            "SELECT to_jsonb(COALESCE((
+                SELECT on_hand::float8 FROM location_stock
+                WHERE sku_id = $1::uuid AND location_id = $2::uuid
+             ), 0)) AS value",
+            &[&sku, &preferred],
+        ),
+        0.0
+    );
+    assert_eq!(
+        crate::support::factories::stock::on_hand(&owner, &sku, &alternate).await,
+        1.0
+    );
 }

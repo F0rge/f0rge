@@ -48,7 +48,7 @@ pub fn list_page(
     limit: Option<i64>,
     offset: i64,
 ) -> QueryResult<Vec<ReorderRow>> {
-    rows(conn, sku_ids, true, limit, offset).map(|rows| {
+    rows(conn, None, sku_ids, true, limit, offset).map(|rows| {
         rows.into_iter()
             .map(|row| ReorderRow {
                 sku_id: row.sku_id,
@@ -70,9 +70,10 @@ pub fn list_page(
 /// Below the minimum on hand plus on order, including archived or do-not-reorder SKUs.
 pub fn below_reorder_min_sku_ids(
     conn: &mut PgConnection,
+    team_id: Uuid,
     ids: Option<&[Uuid]>,
 ) -> QueryResult<HashSet<Uuid>> {
-    Ok(rows(conn, ids, false, None, 0)?
+    Ok(rows(conn, Some(team_id), ids, false, None, 0)?
         .into_iter()
         .map(|row| row.sku_id)
         .collect())
@@ -80,6 +81,7 @@ pub fn below_reorder_min_sku_ids(
 
 fn rows(
     conn: &mut PgConnection,
+    team_id: Option<Uuid>,
     sku_ids: Option<&[Uuid]>,
     catalogue_only: bool,
     limit: Option<i64>,
@@ -89,21 +91,27 @@ fn rows(
         return Ok(Vec::new());
     }
     // Like sku_stock_figures::on_order, count both the shipped counter and open orders.
-    // RLS scopes each underlying table, including the stock and supplier-price aggregates.
-    diesel::sql_query("WITH on_hand AS (
-        SELECT sku_id, sum(on_hand) AS qty FROM location_stock GROUP BY sku_id
+    // list and list_page run inside a transaction with the verified business set.
+    diesel::sql_query("WITH tenant AS (
+        SELECT COALESCE($5::uuid, NULLIF(current_setting('app.tenant_id', true), '')::uuid) AS id
+    ), on_hand AS (
+        SELECT sku_id, sum(on_hand) AS qty FROM location_stock
+        WHERE team_id = (SELECT id FROM tenant) GROUP BY sku_id
     ), open_orders AS (
-        SELECT l.sku_id, sum(l.qty) AS qty FROM po_lines l JOIN purchase_orders p ON p.id = l.po_id
-        WHERE p.status = 'open' AND NOT p.is_archive AND l.sku_id IS NOT NULL GROUP BY l.sku_id
+        SELECT l.sku_id, sum(l.qty) AS qty FROM po_lines l
+        JOIN purchase_orders p ON p.id = l.po_id AND p.team_id = l.team_id
+        WHERE l.team_id = (SELECT id FROM tenant) AND p.status = 'open' AND NOT p.is_archive
+          AND l.sku_id IS NOT NULL GROUP BY l.sku_id
     ), figures AS (
         SELECT s.id AS sku_id, s.our_ref, s.name, s.reorder_min, s.order_up_to, s.preferred_supplier_id,
             p.min_order_qty, p.pack_multiple, coalesce(h.qty, 0) AS on_hand,
             coalesce(shipped.on_order, 0) + coalesce(o.qty, 0) AS on_order
         FROM skus s LEFT JOIN on_hand h ON h.sku_id = s.id
-        LEFT JOIN sku_stock shipped ON shipped.sku_id = s.id
+        LEFT JOIN sku_stock shipped ON shipped.sku_id = s.id AND shipped.team_id = s.team_id
         LEFT JOIN open_orders o ON o.sku_id = s.id
         LEFT JOIN sku_supplier_prices p ON p.sku_id = s.id AND p.supplier_id = s.preferred_supplier_id
-        WHERE s.reorder_min IS NOT NULL AND ($1::uuid[] IS NULL OR s.id = ANY($1))
+            AND p.team_id = s.team_id
+        WHERE s.team_id = (SELECT id FROM tenant) AND s.reorder_min IS NOT NULL AND ($1::uuid[] IS NULL OR s.id = ANY($1))
           AND (NOT $2 OR (NOT s.is_archived AND NOT s.do_not_reorder))
     ) SELECT *, coalesce(order_up_to, reorder_min) - on_hand - on_order AS need_qty
       FROM figures WHERE on_hand + on_order < reorder_min ORDER BY our_ref LIMIT $3 OFFSET $4")
@@ -111,5 +119,6 @@ fn rows(
         .bind::<Bool, _>(catalogue_only)
         .bind::<Nullable<BigInt>, _>(limit)
         .bind::<BigInt, _>(offset)
+        .bind::<Nullable<SqlUuid>, _>(team_id)
         .load(conn)
 }

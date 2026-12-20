@@ -62,7 +62,9 @@ pub struct JournalLine {
     pub account_id: Uuid,
     pub account_code: String,
     pub account_name: String,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub debit_zar: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub credit_zar: Decimal,
 }
 
@@ -131,7 +133,9 @@ pub struct JournalListItem {
     pub journal_number: Option<String>,
     pub entry_date: NaiveDate,
     pub voided_by_id: Option<Uuid>,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub debit_total_zar: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub credit_total_zar: Decimal,
     pub created_at: Timestamp,
 }
@@ -167,7 +171,9 @@ pub struct JournalResponse {
     pub journal_number: Option<String>,
     pub entry_date: NaiveDate,
     pub voided_by_id: Option<Uuid>,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub debit_total_zar: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub credit_total_zar: Decimal,
     pub lines: Vec<JournalLine>,
     pub created_at: Timestamp,

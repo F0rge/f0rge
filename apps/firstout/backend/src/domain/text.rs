@@ -19,6 +19,72 @@ pub fn words(text: &str) -> impl Iterator<Item = &str> {
     text.split(is_space).filter(|word| !word.is_empty())
 }
 
+/// Parse integer text for stored rules and request fields. Only an overlong
+/// plain input has a distinct size error. Invalid or overlong cleaned text
+/// produces the ordinary parse error, as in the original request reader.
+pub(crate) fn integer_text(text: &str) -> Option<Option<i128>> {
+    if let Some(value) = plain_integer(text) {
+        return Some(value);
+    }
+    let cleaned = tidy_integer(text)?;
+    plain_integer(&cleaned)?.map(Some)
+}
+
+/// An optional minus and digits without a leading zero. `Some(None)`: longer than the 4,300
+/// characters that the library reads.
+fn plain_integer(text: &str) -> Option<Option<i128>> {
+    let digits = text.strip_prefix('-').unwrap_or(text);
+    let count = digits
+        .bytes()
+        .take_while(|byte| byte.is_ascii_digit())
+        .count();
+    if count == 0 || (count > 1 && digits.starts_with('0')) {
+        return None;
+    }
+    if text.len() - digits.len() + count > 4300 {
+        return Some(None);
+    }
+    let limit = if text.starts_with('-') {
+        i128::MIN
+    } else {
+        i128::MAX
+    };
+    (count == digits.len()).then(|| Some(text.parse().unwrap_or(limit)))
+}
+
+/// Takes off what `int("...")` forgives: blanks around it, a plus, leading zeros, `.0` and
+/// single underscores between digits. `clean_int_str` in pydantic-core.
+fn tidy_integer(text: &str) -> Option<String> {
+    let text = text.trim();
+    let text = match text.strip_prefix('+') {
+        Some(rest) if rest.starts_with('-') => return None,
+        Some(rest) => rest,
+        None => text,
+    };
+    let (sign, text) = match text.strip_prefix('-') {
+        Some(rest) => ("-", rest),
+        None => ("", text),
+    };
+    if !text.starts_with(|first: char| first.is_ascii_digit()) {
+        return None;
+    }
+    // "0_0" ends in a digit and is zero; "0_" ends in an underscore and is refused below.
+    let significant = text.trim_start_matches(['0', '_']);
+    let text = match significant.chars().next() {
+        None => text.get(text.len() - 1..)?,
+        Some('.') => text.get(text.len() - significant.len() - 1..)?,
+        Some(_) => significant,
+    };
+    let text = match text.split_once('.') {
+        Some((whole, zeros)) if !zeros.is_empty() && zeros.bytes().all(|byte| byte == b'0') => {
+            whole
+        }
+        _ => text,
+    };
+    let misplaced = text.starts_with('_') || text.ends_with('_') || text.contains("__");
+    (!misplaced).then(|| format!("{sign}{}", text.replace('_', "")))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

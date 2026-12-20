@@ -27,6 +27,7 @@ use crate::{
         suppliers::{
             NewSupplier, normalize_currency, normalize_vat_number, require_proforma_currency,
         },
+        text::strip,
     },
     infrastructure::{
         db::{
@@ -74,8 +75,7 @@ fn content_type(file: &Upload) -> Result<&'static str> {
         .unwrap_or_default()
         .split(';')
         .next()
-        .unwrap_or_default()
-        .trim()
+        .map_or("", strip)
         .to_lowercase();
     match stated.as_str() {
         "application/pdf" => Ok("application/pdf"),
@@ -177,7 +177,7 @@ fn model(state: &AppState, parts: Vec<Value>, hint: bool) -> Result<(Value, Mode
         Value::Object(object) if object.is_empty() => "{}".to_owned(),
         _ => return Err(Error::validation(UNREADABLE)),
     };
-    let text = content.trim();
+    let text = strip(&content);
     let text = if text.starts_with("```") {
         let text = text.split_once('\n').map_or(text, |(_, content)| content);
         text.rsplit_once("```").map_or(text, |(content, _)| content)
@@ -225,7 +225,7 @@ pub fn review_extraction(
     let prices = rows::prices(tx)?;
     let (chosen, candidates) = match_supplier(&extracted.supplier, &vendors);
     let duplicate = match chosen.supplier_id {
-        Some(id) if !extracted.document_number.trim().is_empty() => {
+        Some(id) if !strip(&extracted.document_number).is_empty() => {
             proformas::exists_for_supplier(tx, id, &extracted.document_number)?
         }
         _ => false,
@@ -274,7 +274,7 @@ pub fn confirm(
     if proformas::exists_for_supplier(tx, supplier_id, &data.document_number)? {
         return Err(proformas::duplicate());
     }
-    let invoice_number = data.document_number.trim();
+    let invoice_number = strip(&data.document_number);
     let filed = proformas::file(
         tx,
         NewProforma {
@@ -307,6 +307,7 @@ pub fn confirm(
                     notes: None,
                     qty: line.qty,
                     factory_unit_amount: line.unit_price,
+                    factory_amount_spelling: None,
                 })
                 .collect(),
         },
@@ -393,9 +394,9 @@ fn truncate(text: &str, limit: usize) -> String {
 }
 
 pub fn read_sku_hint(state: &AppState, data: &SuggestionInput) -> Result<Option<Value>> {
-    let description = data.description.trim();
+    let description = strip(&data.description);
     let code = data.supplier_code.as_deref().unwrap_or_default();
-    let hint = data.hint.as_deref().unwrap_or_default().trim();
+    let hint = strip(data.hint.as_deref().unwrap_or_default());
     if hint.is_empty() {
         return Ok(None);
     }
@@ -411,7 +412,7 @@ pub fn suggest(
     data: &SuggestionInput,
     hinted: Option<Value>,
 ) -> Result<SkuSuggestion> {
-    let description = data.description.trim();
+    let description = strip(&data.description);
     let fallback = truncate(description, 255);
     let code = data.supplier_code.as_deref().unwrap_or_default();
     let source = if hinted.is_some() {
@@ -428,7 +429,7 @@ pub fn suggest(
             Value::String(text) => text.clone(),
             value => value.to_string(),
         };
-        let text = text.trim();
+        let text = strip(&text);
         truncate(if text.is_empty() { default } else { text }, 255)
     };
     let category = match nonblank(values["category"].as_str()) {
@@ -449,7 +450,7 @@ pub fn suggest(
         name: pick("name", &fallback),
         design: pick("design", &fallback),
         fabric: pick("fabric", "Unspecified"),
-        supplier_ref: nonblank(Some(&truncate(code.trim(), 64))),
+        supplier_ref: nonblank(Some(&truncate(strip(code), 64))),
         category_id: category.as_ref().map(|row| row.id),
         category: category.map(|row| row.name),
         cost_price: decimal_text(data.unit_price, 4),

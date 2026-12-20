@@ -88,6 +88,7 @@ pub struct StockAdjustmentLineResponse {
     pub our_ref: String,
     pub name: String,
     pub qty_delta: Quantity,
+    #[schema(value_type = Option<crate::domain::money::DecimalText>, inline)]
     pub unit_cost_zar: Option<Decimal>,
     /// On hand before and after. Once completed, the stock of today is the one after.
     pub current_qty: Quantity,

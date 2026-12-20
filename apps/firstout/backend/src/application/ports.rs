@@ -1,9 +1,9 @@
 //! What use cases need from outside the process, as traits. Adapters live in
 //! `infrastructure`; tests use the fakes in `tests/it/support/fakes.rs`.
 //!
-//! The methods are synchronous: every use case runs on a blocking thread (`web::block`).
+//! Use cases run on a blocking thread (`web::block`). The MCP provider check is async.
 
-use std::{sync::Arc, time::Duration};
+use std::{future::Future, pin::Pin, sync::Arc, time::Duration};
 
 use chrono::{DateTime, Utc};
 use serde_json::Value;
@@ -32,6 +32,12 @@ pub trait IdentityProvider: Send + Sync {
     fn revoke_session(&self, session_id: &str) -> Result<()>;
     fn user(&self, subject: &str) -> Result<Value>;
     fn staff_access_active(&self, subject: &str, organisation: &str) -> Result<bool>;
+    /// MCP awaits this outside database transactions. Dropping the future cancels the check.
+    fn mcp_staff_access_active<'a>(
+        &'a self,
+        subject: &'a str,
+        organisation: &'a str,
+    ) -> Pin<Box<dyn Future<Output = Result<bool>> + Send + 'a>>;
     fn organisation(&self, org_id: &str) -> Result<Option<Value>>;
     fn ensure_organisation(&self, request: &NewOrganisation) -> Result<String>;
     fn memberships_for_user(&self, subject: &str) -> Result<Vec<Value>>;
@@ -73,6 +79,8 @@ pub trait Storage: Send + Sync {
     fn save(&self, tenant: Uuid, relative_path: &str, data: &[u8]) -> Result<String>;
     /// `None` when the file is gone.
     fn read(&self, tenant: Uuid, reference: &str) -> Result<Option<Vec<u8>>>;
+    /// Reads at most the specified number of bytes, including when the size is unknown.
+    fn read_bounded(&self, tenant: Uuid, reference: &str, limit: usize) -> Result<BoundedFile>;
     fn overwrite(&self, tenant: Uuid, reference: &str, data: &[u8]) -> Result<()>;
     fn delete(&self, tenant: Uuid, reference: &str) -> Result<()>;
     /// The reference `save` would return, for derived files such as thumbnails.
@@ -82,8 +90,37 @@ pub trait Storage: Send + Sync {
 }
 
 pub trait ImageProcessor: Send + Sync {
-    /// Prepares an uploaded image as a bounded JPEG.
-    fn prepare_upload(&self, image: &[u8]) -> Result<Vec<u8>>;
+    /// Reserves a decode slot immediately.
+    fn try_start(&self) -> Option<Box<dyn ImageJob>>;
+    /// Queued cold copies call this only after taking a bounded request slot and releasing
+    /// the database. A waiting copy does not own its source bytes.
+    fn start(&self) -> futures_util::future::BoxFuture<'_, Option<Box<dyn ImageJob>>>;
+}
+
+pub trait ImageJob: Send {
+    fn resize(
+        &self,
+        image: &[u8],
+        longest_edge: u32,
+    ) -> std::result::Result<Vec<u8>, ImageFailure> {
+        self.resize_with_reserve(image, longest_edge, 0)
+    }
+
+    /// Charge live buffers outside the image slice against the decode budget.
+    fn resize_with_reserve(
+        &self,
+        image: &[u8],
+        longest_edge: u32,
+        reserved: usize,
+    ) -> std::result::Result<Vec<u8>, ImageFailure>;
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("image format={format} category={category}")]
+pub struct ImageFailure {
+    /// Fixed codec and reason names. Never carry decoder messages across this port.
+    pub format: &'static str,
+    pub category: &'static str,
 }
 
 pub trait DocumentPrinter: Send + Sync {
@@ -93,6 +130,13 @@ pub trait DocumentPrinter: Send + Sync {
         template: &DocumentTemplate,
         seller: &SellerDetails,
     ) -> Result<Vec<u8>>;
+}
+
+/// A stored file read with an enforced byte ceiling.
+pub enum BoundedFile {
+    Missing,
+    TooLarge,
+    Bytes(Vec<u8>),
 }
 
 /// The model that reads supplier documents (OpenRouter chat completions).

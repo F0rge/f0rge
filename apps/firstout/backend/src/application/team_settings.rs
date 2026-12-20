@@ -17,11 +17,18 @@ pub fn find(tx: &mut Tx<'_>) -> Result<Option<TeamSettings>> {
     Ok(team_settings::by_team(tx, team_id)?)
 }
 
+/// The settings row and initialized document sequences.
+pub fn get_or_create(tx: &mut Tx<'_>) -> Result<TeamSettings> {
+    let settings = get_or_create_defaults(tx)?;
+    numbering::ensure_sequences(tx)?;
+    Ok(settings)
+}
+
 /// The settings row, created with its defaults when missing.
 ///
 /// Creating it commits the transaction up to here, as the Python does, and ends its locks.
 /// Call it before taking a lock or writing anything.
-pub fn get_or_create(tx: &mut Tx<'_>) -> Result<TeamSettings> {
+pub(super) fn get_or_create_defaults(tx: &mut Tx<'_>) -> Result<TeamSettings> {
     let settings = match find(tx)? {
         Some(settings) => settings,
         None => {
@@ -31,7 +38,6 @@ pub fn get_or_create(tx: &mut Tx<'_>) -> Result<TeamSettings> {
             created
         }
     };
-    numbering::ensure_sequences(tx)?;
     Ok(settings)
 }
 

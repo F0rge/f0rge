@@ -1,12 +1,15 @@
 //! Company settings, the logo and the document template, and printing with them.
 
+use rust_decimal::Decimal;
 use uuid::Uuid;
 
-use super::{credit_notes, numbering, payments, ports::Storage, tax_invoices, team_settings};
+use super::{
+    credit_notes, numbering, payments, ports::Storage, quotes, tax_invoices, team_settings,
+};
 use crate::{
     domain::{
         document_template::{DocumentKind, DocumentTemplate},
-        error::{Error, Result},
+        error::{Error, Found, Result},
         locations::LocationType,
         numbering::{DocumentSequence, DocumentType, normalize_prefix},
         printed_document::DocumentData,
@@ -15,9 +18,7 @@ use crate::{
         text::strip,
         text_enum::TextEnum,
     },
-    infrastructure::db::{
-        Tx, document_sequences, draft_documents, locations, team_settings as rows,
-    },
+    infrastructure::db::{Tx, directory, document_sequences, locations, team_settings as rows},
 };
 
 /// The settings and the document counters.
@@ -106,14 +107,9 @@ fn change_sequences(tx: &mut Tx<'_>, team_id: Uuid, changes: &[SequenceChange]) 
 
 const LOGO_TYPES: [&str; 2] = ["image/jpeg", "image/png"];
 
-/// Makes a JPEG of the picture and stores it under a new name: a storage key stands for its
-/// bytes. Returns the key of the logo it replaces, for `delete_logo` after the commit.
-pub fn replace_logo(
-    tx: &mut Tx<'_>,
-    content_type: &str,
-    data: &[u8],
-) -> Result<(Company, Option<String>)> {
-    let before = team_settings::get_or_create(tx)?;
+/// Python creates default settings before validating the file, with its own commit.
+pub fn check_logo_upload(tx: &mut Tx<'_>, content_type: &str, data: &[u8]) -> Result<Decimal> {
+    let before = team_settings::get_or_create_defaults(tx)?;
     let content_type = strip(content_type.split(';').next().unwrap_or_default());
     if !content_type.is_empty() && !LOGO_TYPES.contains(&content_type.to_lowercase().as_str()) {
         return Err(Error::validation("Logo must be JPEG or PNG"));
@@ -121,11 +117,42 @@ pub fn replace_logo(
     if data.is_empty() {
         return Err(Error::validation("Logo file is required"));
     }
-    let image = tx.ports().images.prepare_upload(data)?;
+    Ok(before.vat_rate)
+}
+
+/// Orders concurrent replacements and fresh authorization with changes to the team.
+pub fn lock_logo_write(tx: &mut Tx<'_>) -> Result<()> {
+    let team_id = tx.team_id()?;
+    Ok(directory::lock_team(tx, team_id)?)
+}
+
+/// A fresh name is owned by this upload alone, including after an interrupted storage write.
+pub fn stage_logo(storage: &dyn Storage, tenant: Uuid, image: &[u8]) -> Result<String> {
     let path = format!("company/logo-{}.jpg", Uuid::new_v4());
-    let key = tx.ports().storage.save(before.team_id, &path, &image)?;
+    let key = storage.reference(tenant, &path)?;
+    if let Err(cause) = storage.overwrite(tenant, &key, image) {
+        delete_logo(storage, tenant, &key);
+        return Err(cause);
+    }
+    Ok(key)
+}
+
+/// Installs a staged reference. Delete the replaced logo after commit.
+pub fn replace_logo(
+    tx: &mut Tx<'_>,
+    key: &str,
+    original_rate: Decimal,
+) -> Result<(Company, Option<String>)> {
+    let before = team_settings::find(tx)?.found("Settings not found")?;
+    numbering::ensure_sequences(tx)?;
     let settings = TeamSettings {
-        logo_storage_key: Some(key),
+        // Preserve the fresh default's Python spelling without overwriting a concurrent change.
+        vat_rate: if before.vat_rate == original_rate {
+            original_rate
+        } else {
+            before.vat_rate
+        },
+        logo_storage_key: Some(key.to_owned()),
         ..before.clone()
     };
     let now = tx.now();
@@ -138,7 +165,7 @@ pub fn delete_logo(storage: &dyn Storage, tenant: Uuid, key: &str) {
     if !key.is_empty()
         && let Err(cause) = storage.delete(tenant, key)
     {
-        tracing::warn!(error = %cause, "could not delete the previous logo");
+        tracing::warn!(error = %cause, "could not delete the unused logo");
     }
 }
 
@@ -221,17 +248,12 @@ pub fn preview_document(
     print_document(tx, &data, Some(template))
 }
 
-/// What a stored document prints. i-orders replaces the last arm with its own
-/// `document_data(tx, id)`: until then an unknown quote is refused as it should be, and a real
-/// one fails.
+/// What a stored document prints.
 fn document_data(tx: &mut Tx<'_>, kind: DocumentKind, id: Uuid) -> Result<DocumentData> {
     match kind {
         DocumentKind::Invoice => tax_invoices::document_data(tx, id),
         DocumentKind::CreditNote => credit_notes::document_data(tx, id),
         DocumentKind::Receipt => payments::document_data(tx, id),
-        DocumentKind::Quote if !draft_documents::quote_exists(tx, id)? => {
-            Err(Error::not_found("Quote not found"))
-        }
-        DocumentKind::Quote => Err(Error::internal("printing a stored quote is not ported yet")),
+        DocumentKind::Quote => quotes::document_data(tx, id),
     }
 }

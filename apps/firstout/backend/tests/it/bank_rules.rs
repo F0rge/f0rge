@@ -373,3 +373,38 @@ async fn test_voiding_a_matched_journal_returns_the_line_to_the_queue() {
     assert_ne!(again["matched_journal_id"], Value::Null);
     assert_ne!(again["matched_journal_id"], coded.journal_id);
 }
+
+#[actix_web::test]
+async fn test_bank_rule_create_commits_before_a_failed_response_read() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let accounts = account_ids(&owner).await;
+    app.sql(
+        "CREATE FUNCTION public.deny_created_rule_read() RETURNS trigger
+         LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public AS $$
+         BEGIN
+             REVOKE SELECT ON public.bank_rules FROM fo_test_app;
+             RETURN NEW;
+         END $$",
+        &[],
+    );
+    app.sql(
+        "CREATE CONSTRAINT TRIGGER deny_created_rule_read AFTER INSERT ON bank_rules
+         DEFERRABLE INITIALLY DEFERRED FOR EACH ROW
+         EXECUTE FUNCTION public.deny_created_rule_read()",
+        &[],
+    );
+    let body = json!({
+        "bank_account_id": accounts["1100"],
+        "target_account_id": accounts["5000"],
+        "pattern": "Post-commit read",
+    });
+    let failed = owner.post(BANK_RULES, body.clone()).await;
+    assert_eq!(failed.status(), 500, "{}", failed.text());
+    app.sql("GRANT SELECT ON public.bank_rules TO fo_test_app", &[]);
+    let rules = owner.get(BANK_RULES).await.expect(200);
+    assert_eq!(list(&rules).len(), 1);
+    assert_eq!(rules[0]["pattern"], "Post-commit read");
+    let retry = owner.post(BANK_RULES, body).await;
+    assert_eq!(retry.status(), 409, "{}", retry.text());
+}

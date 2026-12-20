@@ -1,6 +1,6 @@
 //! The catalogue: products, their photos, kits and supplier prices.
 
-use actix_web::{HttpRequest, delete, get, patch, post, put};
+use actix_web::{FromRequest, HttpRequest, delete, get, patch, post, put};
 use chrono::NaiveDate;
 use rust_decimal::Decimal;
 use serde::Serialize;
@@ -10,14 +10,17 @@ use utoipa_actix_web::service_config::ServiceConfig;
 use uuid::Uuid;
 
 use super::{
-    extract::{Form, FormFields, Json, Path, Query},
+    extract::{FormFields, Json, Path, Query},
     input::{
         DateInput, Fault, FromInput, Patch, Reader, SchemaRef, StrictInt, digits, ge, gt, le,
-        max_length, min_length, pattern,
+        matches_pattern, max_length, min_length,
     },
     reply::{Reply, created, no_content, ok},
-    session::Staff,
-    stored_files::{StoredImage, stored_image},
+    session::{Staff, blocking},
+    stored_files::{
+        BinaryDownload, StoredImage, admit_photo_read, photo_decoder, photo_form,
+        stored_image_admitted,
+    },
 };
 use crate::{
     application::{
@@ -26,6 +29,7 @@ use crate::{
     },
     domain::{
         customers::PriceClassification,
+        error::Error,
         permissions::Require,
         quantity::Quantity,
         sku_bom::{BomLine, Component},
@@ -39,7 +43,8 @@ use crate::{
             LAST_PHOTO_SLOT, Lifecycle, SkuFilter, SkuLabel, SkuListPage, SkuOption, SkuResponse,
             SkuUnitCostPage,
         },
-        stored_files::ImageSize,
+        stored_files::{ImageSize, UPLOAD_LONGEST_EDGE},
+        text::strip,
         time::UtcTimestamp,
     },
     input, text_enum,
@@ -86,7 +91,7 @@ impl<const LOWER: bool> FromInput for Cleaned<LOWER> {
         reader: &mut Reader,
         rule: &dyn Fn(String) -> Result<String, Fault>,
     ) -> Option<Self> {
-        let Some(text) = value.as_str().map(str::trim) else {
+        let Some(text) = value.as_str().map(strip) else {
             return Option::<String>::read(value, reader, rule).map(Self);
         };
         let text = if LOWER {
@@ -95,6 +100,7 @@ impl<const LOWER: bool> FromInput for Cleaned<LOWER> {
             text.to_owned()
         };
         if text.is_empty() {
+            reader.capture_null();
             return Some(Self(None));
         }
         String::read(&text.into(), reader, rule).map(|text| Self(Some(text)))
@@ -107,13 +113,13 @@ impl<const LOWER: bool> Patch<Cleaned<LOWER>> {
     }
 }
 
-fn colour_code(value: String) -> Result<String, Fault> {
-    pattern(value, "^#[0-9a-fA-F]{6}$", |text| {
-        text.len() == 7
-            && text.starts_with('#')
-            && text[1..].bytes().all(|byte| byte.is_ascii_hexdigit())
-    })
+fn is_colour_code(text: &str) -> bool {
+    let digits = text.strip_prefix('#').map(str::as_bytes);
+    digits.is_some_and(|digits| digits.len() == 6 && digits.iter().all(u8::is_ascii_hexdigit))
 }
+
+/// The document shows the pattern from here.
+const COLOUR_CODE: &str = "^#[0-9a-fA-F]{6}$";
 
 /// A bound on an `i32` that only takes a JSON integer.
 fn strict_i32(value: StrictInt) -> Option<i32> {
@@ -136,8 +142,8 @@ input! {
 }
 
 fn not_blank(text: Option<String>) -> Option<String> {
-    let text = text?.trim().to_owned();
-    (!text.is_empty()).then_some(text)
+    let text = strip(text.as_deref()?);
+    (!text.is_empty()).then(|| text.to_owned())
 }
 
 impl SkuListQuery {
@@ -224,7 +230,7 @@ input! {
         pub colour_name: TidyText = Cleaned(None), [max_length(64)];
         pub main_material_id: Option<Uuid> = None;
         /// The other materials, in display order.
-        pub other_material_ids: Vec<Uuid> = Vec::new(), [max_length(20)];
+        pub other_material_ids: Vec<Uuid> = Vec::new() => factory, [max_length(20)];
         pub sell_multiple: StrictInt = StrictInt(1), [ge(1), le(MOST_SOLD_TOGETHER)];
         /// Omitted: the smallest valid minimum, which is the sell multiple.
         pub min_sell_qty: Option<StrictInt> = None, [ge(1), le(MOST_SOLD_TOGETHER)];
@@ -237,7 +243,7 @@ input! {
         pub opening_date: Option<NaiveDate> = None;
         pub carton_count: i32 = 1, [ge(1)];
         /// Finish colour as #rrggbb. Blank clears it.
-        pub swatch_hex: LowerText = Cleaned(None), [colour_code];
+        pub swatch_hex: LowerText = Cleaned(None), [matches_pattern(COLOUR_CODE, is_colour_code)];
     }
     check opening_fields_together
 }
@@ -353,7 +359,7 @@ input! {
         pub retail_ex_vat: Patch<Decimal>;
         pub retail_inc_vat: Patch<Decimal>;
         pub carton_count: Patch<i32>, [ge(1)];
-        pub swatch_hex: Patch<LowerText>, [colour_code];
+        pub swatch_hex: Patch<LowerText>, [matches_pattern(COLOUR_CODE, is_colour_code)];
     }
     strict
 }
@@ -450,7 +456,7 @@ input! {
     pub struct SkuPricePreviewRequest {
         pub classification: PriceClassification;
         pub quantity: StrictInt, [ge(1), le(999)];
-        pub price_changes: SkuPricePreviewChanges = SkuPricePreviewChanges::default();
+        pub price_changes: SkuPricePreviewChanges = SkuPricePreviewChanges::default() => factory;
     }
     strict
 }
@@ -534,10 +540,15 @@ enum SkuList {
 
 #[derive(Debug, Serialize, ToSchema)]
 pub struct SkuPricePreviewResponse {
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub vat_rate: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub unit_ex_vat: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub subtotal_ex_vat: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub vat_amount: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub total_inc_vat: Decimal,
     #[schema(value_type = PreviewedPrice)]
     pub source: &'static str,
@@ -679,20 +690,56 @@ async fn delete_sku(staff: Staff, sku_id: Path<Uuid>) -> Reply {
     responses((status = 200, body = SkuResponse))
 )]
 #[post("/api/v1/skus/{sku_id}/photo")]
-async fn upload_sku_photo(staff: Staff, sku_id: Path<Uuid>, form: Form<SkuPhotoForm>) -> Reply {
-    ok(staff
+async fn upload_sku_photo(
+    staff: Staff,
+    request: HttpRequest,
+    sku_id: Path<Uuid>,
+    payload: actix_web::web::Payload,
+) -> Reply {
+    let (upload, form) =
+        photo_form::<SkuPhotoForm>(&request, payload, Require::CATALOGUE_MUTATE).await?;
+    let (id, data, upload) = staff
         .run(
             Require::CATALOGUE_MUTATE,
             (sku_id, form),
-            |tx, (sku_id, (_, mut files))| {
-                let photo = files.take("photo").map(|file| file.data);
-                skus::upload_photo(tx, sku_id, &photo.unwrap_or_default())
+            move |tx, (id, (_, mut files))| {
+                skus::check_photo_upload(tx, id)?;
+                let data = files
+                    .take("photo")
+                    .map(|file| file.data)
+                    .unwrap_or_default();
+                if data.is_empty() {
+                    return Err(Error::validation("Photo file is required"));
+                }
+                Ok((id, data, upload))
+            },
+        )
+        .await?;
+    let decoder = photo_decoder(&request).await?;
+    let (jpeg, upload) = blocking(move || {
+        let jpeg = decoder
+            .resize_with_reserve(&data, UPLOAD_LONGEST_EDGE, data.capacity() - data.len())
+            .map_err(|_| {
+                Error::validation("That file isn't a readable image. Use a JPEG, PNG, or WebP.")
+            })?;
+        Ok((jpeg, upload))
+    })
+    .await?;
+    // Permissions and archive/gallery state can change while the body is being decoded.
+    let staff = Staff::extract(&request).await?;
+    ok(staff
+        .run_photo_write(
+            Require::CATALOGUE_MUTATE,
+            move |tx| skus::lock_photo_upload(tx, id),
+            move |tx, sku| {
+                let _admitted = upload;
+                skus::save_photo(tx, sku, &jpeg)
             },
         )
         .await?)
 }
 
-#[utoipa::path(tag = "skus", params(SkuPhotoQuery), responses((status = 200)))]
+#[utoipa::path(tag = "skus", params(SkuPhotoQuery), responses((status = 200, body = inline(BinaryDownload), content_type = "image/jpeg")))]
 #[get("/api/v1/skus/{sku_id}/photo")]
 async fn get_sku_photo(
     staff: Staff,
@@ -700,20 +747,28 @@ async fn get_sku_photo(
     sku_id: Path<Uuid>,
     query: Query<SkuPhotoQuery>,
 ) -> Reply {
-    let image = staff
-        .run(Require::STAFF, (sku_id, query), |tx, (sku_id, query)| {
-            let photos = skus::photos(tx, sku_id)?.unwrap_or_default();
-            let slot = usize::try_from(query.slot - 1).unwrap_or_default();
-            Ok(StoredImage {
-                tenant: tx.team_id()?,
-                storage_key: photos.slots().get(slot).map(|key| (*key).to_owned()),
-                not_found: "SKU photo not found",
-                size: query.size,
-                immutable: query.v == photos.version(),
-            })
-        })
+    let admitted = admit_photo_read(&request)?;
+    let (image, admitted) = staff
+        .run(
+            Require::STAFF,
+            (sku_id, query),
+            move |tx, (sku_id, query)| {
+                let photos = skus::photos(tx, sku_id)?.unwrap_or_default();
+                let slot = usize::try_from(query.slot - 1).unwrap_or_default();
+                Ok((
+                    StoredImage {
+                        tenant: tx.team_id()?,
+                        storage_key: photos.slots().get(slot).map(|key| (*key).to_owned()),
+                        not_found: "SKU photo not found",
+                        size: query.size,
+                        immutable: query.v == photos.version(),
+                    },
+                    admitted,
+                ))
+            },
+        )
         .await?;
-    stored_image(&request, image).await
+    stored_image_admitted(&request, image, admitted).await
 }
 
 #[utoipa::path(tag = "skus", responses((status = 200, body = Vec<BomLine>)))]

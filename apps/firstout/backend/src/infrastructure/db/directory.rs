@@ -199,6 +199,21 @@ pub fn lock_team(conn: &mut PgConnection, team_id: Uuid) -> QueryResult<()> {
     locked.first::<Uuid>(conn).optional().map(|_| ())
 }
 
+/// Keep one membership stable during the photo write.
+pub fn lock_staff_membership(
+    conn: &mut PgConnection,
+    team_id: Uuid,
+    user_id: Uuid,
+) -> QueryResult<Option<Uuid>> {
+    memberships::table
+        .filter(memberships::team_id.eq(team_id))
+        .filter(memberships::user_id.eq(user_id))
+        .select(memberships::user_id)
+        .for_share()
+        .first(conn)
+        .optional()
+}
+
 /// The shared form of `lock_team`: readers pass each other and wait for a change.
 pub fn lock_team_shared(conn: &mut PgConnection, team_id: Uuid) -> QueryResult<()> {
     let locked = teams::table.find(team_id).select(teams::id).for_share();
@@ -509,6 +524,20 @@ pub fn lock_staff_tab(
         .filter(users::is_disabled.eq(false))
         .select((users::staff_tab_session_id, users::staff_tab_digest))
         .for_update()
+        .first(conn)
+        .optional()
+}
+
+/// Keeps an active person's tab and status stable while allowing foreign key checks.
+pub fn lock_active_staff_for_photo(
+    conn: &mut PgConnection,
+    user_id: Uuid,
+) -> QueryResult<Option<Uuid>> {
+    users::table
+        .find(user_id)
+        .filter(users::is_disabled.eq(false))
+        .select(users::id)
+        .for_share()
         .first(conn)
         .optional()
 }

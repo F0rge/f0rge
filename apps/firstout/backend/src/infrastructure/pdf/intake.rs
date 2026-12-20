@@ -2,6 +2,8 @@
 
 use lopdf::Document;
 
+use crate::domain::text::strip;
+
 pub fn page_text(data: &[u8]) -> String {
     let Ok(document) = Document::load_mem(data) else {
         return String::new();
@@ -11,7 +13,7 @@ pub fn page_text(data: &[u8]) -> String {
         .into_keys()
         .filter_map(|page| {
             let text = document.extract_text(&[page]).ok()?;
-            let text = text.trim();
+            let text = strip(&text);
             (!text.is_empty()).then(|| format!("--- page {page} ---\n{text}"))
         })
         .collect::<Vec<_>>()

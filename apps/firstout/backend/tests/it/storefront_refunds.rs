@@ -203,6 +203,41 @@ fn provider_event(
 }
 
 #[actix_web::test]
+async fn malformed_refund_offsets_leave_the_request_available_for_a_valid_event() {
+    let paid = Paid::made_to_order().await;
+    let requested = paid
+        .ask(&paid.staff(BOOKS), json!({"amount_minor": 57500}))
+        .await
+        .expect(200);
+    let request_id = &requested["id"];
+    let event = provider_event("refund-offset", CAPTURE, 57500, Some(request_id), None);
+    let snapshot = || {
+        (
+            paid.refund(request_id),
+            paid.sales_order(),
+            count_rows(&paid.app, "ops_commerce_refund_events"),
+            paid.journals_of(request_id),
+        )
+    };
+    let before = snapshot();
+    for at in ["2026-10-01T10:00:00+02:99", "2026-10-01T10:00:00+02:00x"] {
+        let mut bad = event.clone();
+        bad["event_timestamp"] = json!(at);
+        let refused = paid.shop.post(EVENTS, bad).await.expect(422);
+        assert_eq!(
+            refused["detail"][0]["loc"],
+            json!(["body", "event_timestamp"])
+        );
+        assert_eq!(refused["detail"][0]["type"], "datetime_from_date_parsing");
+        assert_eq!(refused["detail"][0]["input"], at);
+        assert_eq!(snapshot(), before);
+    }
+    assert_eq!(paid.report(&event).await["status"], "succeeded");
+    assert_eq!(paid.journals_of(request_id), 1);
+    assert_eq!(paid.sales_order()["amount_paid"], "575.00");
+}
+
+#[actix_web::test]
 async fn test_books_refund_command_records_verified_partial_refund_once() {
     let paid = Paid::made_to_order().await;
     let books = paid.staff(BOOKS);
@@ -668,4 +703,197 @@ async fn test_parallel_refund_requests_reserve_capture_balance_once() {
     assert_eq!(status["reserved_refund_minor"], 65000);
     assert_eq!(status["available_refund_minor"], 50000);
     assert_eq!(list(&status["items"]).len(), 1);
+}
+
+#[actix_web::test]
+async fn verified_post_invoice_refund_requires_completed_return_evidence_and_updates_receivables() {
+    let paid = Paid::stocked().await;
+    let order = paid.sales_order();
+    let invoice_id = text(&order["invoice_id"]);
+    let credit = paid
+        .owner
+        .post(
+            "/api/v1/credit-notes",
+            json!({"invoice_id": invoice_id, "reason": "Synthetic returned item"}),
+        )
+        .await
+        .expect(201);
+    let request = || json!({"amount_minor": 50_000});
+    assert_eq!(paid.ask(&paid.owner, request()).await.status(), 409);
+
+    // Stage only till's evidence in this fixture. The inherited end-to-end case separately
+    // exercises the real create and complete return routes.
+    let evidence = insert(
+        &paid.app,
+        "stock_returns",
+        json!({
+            "return_number": "RT-FIXTURE",
+            "invoice_id": invoice_id,
+            "location_id": order["location_id"],
+            "credit_note_id": credit["id"],
+            "reason": "unwanted",
+            "disposition": "restock",
+            "status": "draft",
+            "created_by_user_id": paid.app.person(OWNER_EMAIL),
+        }),
+    );
+    assert_eq!(
+        paid.status(&paid.owner).await["invoice_refund_eligible"],
+        false
+    );
+    assert_eq!(paid.ask(&paid.owner, request()).await.status(), 409);
+    paid.app.sql(
+        "UPDATE stock_returns SET status = 'completed' WHERE id = $1::uuid",
+        &[&evidence],
+    );
+    let accepted = paid.ask(&paid.owner, request()).await.expect(200);
+    let refund_id = &accepted["id"];
+    let event = provider_event(
+        "completed-return-evidence",
+        CAPTURE,
+        50_000,
+        Some(refund_id),
+        None,
+    );
+    assert_eq!(paid.report(&event).await["status"], "succeeded");
+    assert_eq!(paid.report(&event).await["duplicate"], true);
+    assert_eq!(paid.journals_of(refund_id), 1);
+    let invoice = paid.one(
+        "SELECT amount_paid::text AS paid FROM tax_invoices WHERE id = $1::uuid",
+        invoice_id,
+    );
+    assert_eq!(invoice["paid"], "650.00");
+    assert_eq!(paid.sales_order()["amount_paid"], "650.00");
+    assert_eq!(
+        paid.status(&paid.owner).await["invoice_refund_available_minor"],
+        65_000
+    );
+    assert_eq!(paid.chairs(), 1.0);
+}
+
+/// Python walks the lines as they were asked for, so the first bad one names the refusal.
+#[actix_web::test]
+async fn selected_lines_are_checked_in_the_order_of_the_request() {
+    let paid = Paid::made_to_order().await;
+    let too_many = json!({"external_line_id": "line-1", "quantity": 2});
+    let unknown = json!({"external_line_id": "a-missing", "quantity": 1});
+    for (lines, refusal) in [
+        (
+            json!([too_many, unknown]),
+            "Selected Storefront line exceeds its remaining balance",
+        ),
+        (
+            json!([unknown, too_many]),
+            "Selected Storefront line does not belong to this order",
+        ),
+    ] {
+        let refused = paid
+            .ask(&paid.owner, json!({"selected_lines": lines}))
+            .await;
+        assert_eq!(refused.status(), 400, "{}", refused.text());
+        assert_eq!(refused.detail(), refusal);
+    }
+    assert_eq!(count_rows(&paid.app, "ops_commerce_refunds"), 0);
+}
+
+#[actix_web::test]
+async fn later_refund_delivery_finishes_release_when_the_original_worker_has_not() {
+    use super::ops_commerce_orders::StorefrontPause;
+
+    let paid = Paid::mixed().await;
+    let partial = paid
+        .ask(&paid.owner, json!({"amount_minor": 30_000}))
+        .await
+        .expect(200);
+    let partial_event = provider_event(
+        "first-partial-refund",
+        CAPTURE,
+        30_000,
+        Some(&partial["id"]),
+        None,
+    );
+    assert_eq!(paid.report(&partial_event).await["status"], "succeeded");
+    assert_eq!(paid.sales_order()["amount_paid"], "2000.00");
+    assert_eq!(paid.chairs(), 1.0);
+
+    let cancellation = paid
+        .ask(
+            &paid.owner,
+            json!({"amount_minor": 200_000, "cancel_order": true}),
+        )
+        .await
+        .expect(200);
+    let request_id = &cancellation["id"];
+    let event = provider_event(
+        "remaining-cancellation-refund",
+        CAPTURE,
+        200_000,
+        Some(request_id),
+        None,
+    );
+    let (pause, delayed) = StorefrontPause::arm(
+        &paid.app,
+        "CREATE POLICY fixture_pause_cancellation ON ops_commerce_orders AS RESTRICTIVE FOR SELECT
+         USING (CASE WHEN current_setting('application_name') = 'storefront-checkpoint-fixture'
+                      AND cancelled_at IS NULL AND EXISTS (
+                          SELECT 1 FROM ops_commerce_refunds r
+                          WHERE r.handoff_id = ops_commerce_orders.id AND r.cancel_order
+                              AND r.status = 'succeeded' AND r.financial_journal_id IS NOT NULL
+                      )
+                     THEN fixture_pause_storefront() ELSE true END)",
+    )
+    .await;
+    let first = spawn({
+        let event = event.clone();
+        async move { delayed.post(EVENTS, event).await }
+    });
+    pause.blocked(&paid.app).await;
+
+    // The application role is now waiting before the physical release. Fresh reads see the
+    // committed financial stage, including the zero deposit and the single refund journal.
+    let settled = paid.refund(request_id);
+    assert_eq!(settled["status"], "succeeded");
+    assert_eq!(settled["sales_order_balance_adjusted"], true);
+    assert_ne!(settled["financial_journal_id"], Value::Null);
+    assert_eq!(paid.journals_of(request_id), 1);
+    assert_eq!(paid.sales_order()["amount_paid"], "0.00");
+    assert_ne!(paid.sales_order()["status"], "cancelled");
+    assert_eq!(paid.stored_handoff()["cancelled_at"], Value::Null);
+    assert_eq!(paid.chairs(), 1.0);
+
+    let duplicate = paid.report(&event).await;
+    assert_eq!(duplicate["duplicate"], true);
+    assert_eq!(duplicate["status"], "succeeded");
+    assert_eq!(paid.chairs(), 1.0);
+    assert_eq!(paid.stored_handoff()["cancelled_at"], Value::Null);
+
+    // An independently observed delivery of the same provider refund can resume cancellation.
+    let mut later = provider_event(
+        "remaining-cancellation-refund",
+        CAPTURE,
+        200_000,
+        Some(request_id),
+        Some("distinct verified delivery"),
+    );
+    later["event_source"] = json!("webhook");
+    later["webhook_id"] = json!("fixture-later-cancellation-webhook");
+    let completed = paid.report(&later).await;
+    assert_eq!(completed["duplicate"], false);
+    assert_eq!(completed["status"], "succeeded");
+    assert_eq!(paid.chairs(), 2.0);
+    assert_eq!(paid.sales_order()["status"], "cancelled");
+    assert_eq!(paid.stored_handoff()["fulfillment_revision"], 1);
+
+    pause.release();
+    let original = first.await.unwrap().expect(200);
+    assert_eq!(original["status"], "succeeded");
+    for replay in [&event, &later, &partial_event] {
+        assert_eq!(paid.report(replay).await["duplicate"], true);
+    }
+    assert_eq!(paid.chairs(), 2.0);
+    assert_eq!(paid.journals_of(request_id), 1);
+    assert_eq!(paid.journals_of(&partial["id"]), 1);
+    assert_eq!(paid.stored_handoff()["fulfillment_revision"], 1);
+    assert_eq!(count_rows(&paid.app, "ops_commerce_fulfillment_events"), 1);
+    assert_eq!(count_rows(&paid.app, "ops_commerce_refund_events"), 3);
 }

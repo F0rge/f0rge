@@ -16,6 +16,7 @@ use super::{
     quantity::Quantity,
     settlement::{BookedBill, SettlementStatus, bill_settlement_status},
     stored_files::media_type_for_storage_key,
+    text::strip,
     time::{Timestamp, UtcTimestamp},
 };
 use crate::text_enum;
@@ -198,7 +199,7 @@ impl Bill {
         &self,
         attachments: &[BillAttachment],
     ) -> Option<BillAttachmentResponse> {
-        let key = self.pdf_storage_key.as_deref()?.trim();
+        let key = strip(self.pdf_storage_key.as_deref()?);
         if key.is_empty() || attachments.iter().any(|item| item.storage_key == key) {
             return None;
         }
@@ -234,7 +235,7 @@ pub struct BillLine {
 #[derive(Debug, Clone)]
 pub struct NewBillLine {
     pub description: String,
-    pub qty: i32,
+    pub qty: i64,
     pub unit_amount: Decimal,
     pub account_code: String,
     pub vat: BillLineVat,
@@ -446,7 +447,7 @@ pub fn attachment_name(filename: &str) -> String {
     let name = if filename.is_empty() {
         "attachment"
     } else {
-        filename.trim()
+        strip(filename)
     };
     let extra = name.chars().count().saturating_sub(255);
     let kept: String = name.chars().skip(extra).collect();
@@ -488,11 +489,15 @@ pub struct BillLineResponse {
     pub id: Uuid,
     pub description: String,
     pub qty: Quantity,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub unit_amount: Decimal,
     /// Net; the line owes `amount_foreign` and `amount_vat`.
+    #[schema(value_type = String, pattern = r"^(?!^[-+.]*$)[+-]?0*\d*\.?\d*$")]
     pub amount_foreign: Decimal,
     pub account_code: String,
+    #[schema(value_type = Option<crate::domain::money::DecimalText>, inline)]
     pub vat_rate: Option<Decimal>,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub amount_vat: Decimal,
     pub sort_order: i32,
 }
@@ -525,12 +530,19 @@ pub struct BillListItem {
     pub issue_date: NaiveDate,
     pub due_date: Option<NaiveDate>,
     pub currency: String,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub fx_to_zar: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub amount_foreign: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub amount_zar: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub amount_paid_zar: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub amount_paid_foreign: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub balance_zar: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub balance_foreign: Decimal,
     pub payment_status: BillSettlement,
     pub approval_status: BillApproval,
@@ -600,12 +612,19 @@ pub struct BillResponse {
     pub issue_date: NaiveDate,
     pub due_date: Option<NaiveDate>,
     pub currency: String,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub fx_to_zar: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub amount_foreign: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub amount_zar: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub amount_paid_zar: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub amount_paid_foreign: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub balance_zar: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub balance_foreign: Decimal,
     pub payment_status: BillSettlement,
     pub approval_status: BillApproval,
@@ -673,10 +692,13 @@ impl BillResponse {
 
 #[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
 pub struct BillSummary {
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub owing_zar: Decimal,
     pub owing_count: usize,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub overdue_zar: Decimal,
     pub overdue_count: usize,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub due_soon_zar: Decimal,
     pub due_soon_count: usize,
     pub awaiting_approval_count: usize,
@@ -737,7 +759,7 @@ impl LinkedOrder {
     /// The order's own supplier may bill it, and whoever sent one of its landing invoices:
     /// the shipping line or the clearing agent.
     pub fn require_bill(&self, supplier_id: Uuid, supplier_ref: &str) -> Result<()> {
-        let plain = |text: &str| text.trim().to_lowercase();
+        let plain = |text: &str| strip(text).to_lowercase();
         let is_landing = || {
             let wanted = plain(supplier_ref);
             self.landing_references

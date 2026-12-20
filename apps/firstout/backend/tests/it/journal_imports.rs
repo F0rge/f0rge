@@ -307,6 +307,66 @@ async fn test_second_commit_same_month_returns_409() {
 }
 
 #[actix_web::test]
+async fn preview_amounts_keep_the_sign_of_zero_and_round_once() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    // Just above half a cent, further right than a 28 place number reaches.
+    let above_half = format!("1.005{}1", "0".repeat(30));
+    let csv = format!(
+        "Date,Narration,Account,Debit,Credit\n\
+         2026-09-01,Pay,5000,{above_half},(0.00)\n\
+         2026-09-01,Pay,1100,-0.004,1.01\n"
+    );
+    let preview = upload(&owner, "preview", &csv).await.expect(200);
+    let amounts: Vec<_> = list(&preview["lines"])
+        .iter()
+        .map(|line| json!([line["debit_zar"], line["credit_zar"]]))
+        .collect();
+    assert_eq!(
+        json!(amounts),
+        json!([["1.01", "-0.00"], ["-0.00", "1.01"]]),
+        "{preview}"
+    );
+    assert_eq!(preview["errors"], json!([]));
+    assert_eq!(preview["balanced"], true);
+
+    // A total starts at zero, so it never is a negative one.
+    let one_row = "Date,Narration,Account,Debit,Credit\n2026-09-01,Pay,5000,5,-0\n";
+    let preview = upload(&owner, "preview", one_row).await.expect(200);
+    assert_eq!(preview["lines"][0]["credit_zar"], "-0.00");
+    assert_eq!(preview["credit_total"], "0.00");
+    assert_eq!(preview["journals"][0]["credit_total"], "0.00");
+}
+
+#[actix_web::test]
+async fn journal_amounts_too_large_for_cents_are_refused() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let file = |amount: &str| {
+        format!(
+            "Date,Narration,Account,Debit,Credit\n\
+             2026-09-01,Pay,5000,{amount},\n2026-09-01,Pay,1100,,{amount}\n"
+        )
+    };
+    // Python can round 28 digits and no more: it answers 500 here, Rust says what is wrong.
+    for amount in [format!("1{}", "0".repeat(26)), "9".repeat(40)] {
+        for action in ["preview", "commit"] {
+            let refused = upload(&owner, action, &file(&amount)).await;
+            assert!(refused.status() >= 400, "{action}: {}", refused.text());
+        }
+    }
+    let largest = format!("{}.99", "9".repeat(26));
+    let preview = upload(&owner, "preview", &file(&largest)).await.expect(200);
+    assert_eq!(preview["debit_total"], largest);
+    assert_eq!(preview["balanced"], true);
+    let saved = app.value(
+        "SELECT to_jsonb(count(*)) AS value FROM journal_entries",
+        &[],
+    );
+    assert_eq!(saved, json!(0));
+}
+
+#[actix_web::test]
 async fn test_preview_unbalanced_returns_200_with_errors() {
     let app = TestApp::new().await;
     let owner = app.owner().await;

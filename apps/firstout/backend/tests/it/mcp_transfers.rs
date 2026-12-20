@@ -12,7 +12,7 @@ use crate::support::{
     factories::{
         concurrency::RowLock,
         ledger::{id_of, post_empty},
-        mcp::{self, Mcp, pause_inserts, remove_trigger, write},
+        mcp::{self, Mcp, remove_trigger, write},
         rows::{business_with_owner, insert, owner_id},
         skus::insert_sku,
         stock::add_receipt,
@@ -221,10 +221,20 @@ async fn test_stocktake_start_waits_for_committed_dispatch() {
 
     // The dispatch has moved the stock and is about to save its receipt and audit entry. A
     // count that starts now must not take the opening quantity from before.
-    let mut receipts = pause_inserts(&shop.app, "mcp_operations");
+    let sku = shop.sku_id.parse::<Uuid>().unwrap();
+    let source = shop.source.parse::<Uuid>().unwrap();
+    let moved = format!(
+        "IF (SELECT on_hand FROM location_stock
+             WHERE sku_id = '{sku}' AND location_id = '{source}') IS DISTINCT FROM 0 THEN
+             RAISE EXCEPTION 'receipt before stock movement';
+         END IF;"
+    );
+    let mut receipts = mcp::pause_inserts_after(&shop.app, "mcp_operations", &moved);
     let count = json!({"location_id": shop.source});
     let (dispatched, sheet) = join(shop.mcp.write(&dispatch), async {
         receipts.wait_for_waiting(1).await;
+        // The movement is visible to the receipt writer but still private to it.
+        assert_eq!(decimal(&shop.on_hand(&shop.source)), dec("1.25"));
         let start = shop.owner.post("/api/v1/stocktakes", count);
         let (sheet, ()) = join(start, async {
             receipts.wait_for_waiting(2).await;
@@ -321,4 +331,67 @@ async fn test_catalogue_fails_closed() {
             .write_refused(&write(name, arguments), "Invalid arguments")
             .await;
     }
+}
+
+#[actix_web::test]
+async fn cancel_checks_token_team_even_when_the_draft_is_visible() {
+    use firstout_backend::{
+        application::{mcp_domains, transfers},
+        domain::error::{Error, Kind},
+    };
+
+    let shop = Warehouse::new().await;
+    let team = shop.app.team_id();
+    let user = owner_id(&shop.app).parse().unwrap();
+    let mismatched = shop.app.add_team("mcp-token-other-team");
+    let plain = shop.staff_draft(1).await;
+    let linked = shop.staff_draft(1).await;
+    shop.link_to_a_pick(&linked);
+    let large = shop.staff_draft(51).await;
+    let inventory = shop.on_hand(&shop.source);
+    let plain_id = plain.parse().unwrap();
+    let assert_refusal = |error: Error, expected, message: &str| {
+        let Error::Refused(error) = error else {
+            panic!("expected a typed MCP domain refusal");
+        };
+        assert_eq!(error.kind, expected);
+        assert_eq!(error.detail, message);
+    };
+
+    shop.app.tx(|tx| {
+        // This transaction can see the target even though the token disagrees with it.
+        assert_eq!(transfers::get(tx, plain_id, user)?.id, plain_id);
+        for (error, kind, message) in [
+            (
+                mcp_domains::cancel_draft(tx, mismatched, plain_id).unwrap_err(),
+                Kind::NotFound,
+                "Transfer not found",
+            ),
+            (
+                mcp_domains::dispatch(tx, team, user, linked.parse().unwrap()).unwrap_err(),
+                Kind::Conflict,
+                "Complete transfers linked to a pick in the warehouse",
+            ),
+            (
+                mcp_domains::dispatch(tx, team, user, large.parse().unwrap()).unwrap_err(),
+                Kind::Validation,
+                "Process transfers with more than 50 lines in the warehouse",
+            ),
+        ] {
+            assert_refusal(error, kind, message);
+        }
+        Ok(())
+    });
+    assert_eq!(shop.status(&plain), "draft");
+    assert_eq!(shop.status(&linked), "draft");
+    assert_eq!(shop.status(&large), "draft");
+    assert_eq!(shop.on_hand(&shop.source), inventory);
+
+    let cancelled = shop
+        .app
+        .tx(|tx| mcp_domains::cancel_draft(tx, team, plain_id));
+    assert_eq!(cancelled["transfer_id"], plain);
+    assert_eq!(cancelled["status"], "cancelled");
+    assert_eq!(shop.status(&plain), "cancelled");
+    assert_eq!(shop.on_hand(&shop.source), inventory);
 }

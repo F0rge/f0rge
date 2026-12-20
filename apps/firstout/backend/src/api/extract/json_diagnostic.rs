@@ -1,6 +1,10 @@
-//! Locate syntax errors in the terms used by Python's JSON decoder. Serde still parses values.
+//! Match Python's JSON syntax diagnostics and numeric request tokens.
 
-use serde_json::error::Error;
+use std::collections::HashMap;
+
+use serde_json::{Map, Number, Value, error::Error, value::RawValue};
+
+use crate::api::input::WideIntegers;
 
 pub(super) fn describe(text: &str, cause: &Error) -> (usize, &'static str) {
     let mut scan = Scan {
@@ -26,13 +30,39 @@ pub(super) fn describe(text: &str, cause: &Error) -> (usize, &'static str) {
         };
         (at, reason)
     });
+    (character_position(text, at), reason)
+}
+
+/// Repair numbers only for JSON inputs to this app's typed request readers.
+/// Serde has already checked the complete syntax and the nesting limit.
+pub(super) fn repair_numbers(text: &str, value: &mut Value) -> Result<Option<WideIntegers>, Fault> {
+    fn has_float(value: &Value) -> bool {
+        match value {
+            Value::Number(number) => number.is_f64(),
+            Value::Array(items) => items.iter().any(has_float),
+            Value::Object(fields) => fields.values().any(has_float),
+            _ => false,
+        }
+    }
+
+    if !has_float(value) {
+        return Ok(None);
+    }
+    let mut scan = Scan {
+        bytes: text.as_bytes(),
+        at: 0,
+    };
+    scan.repair_value(Some(value), 0)
+        .map_err(|(at, reason)| (character_position(text, at), reason))
+}
+
+fn character_position(text: &str, at: usize) -> usize {
     // Python indexes Unicode code points. Even a Serde offset inside a code point
     // is safe to count by looking only at UTF-8 leading bytes.
-    let position = text.as_bytes()[..at]
+    text.as_bytes()[..at]
         .iter()
         .filter(|&&byte| byte & 0xC0 != 0x80)
-        .count();
-    (position, reason)
+        .count()
 }
 
 type Fault = (usize, &'static str);
@@ -92,6 +122,128 @@ impl Scan<'_> {
                     Err((self.at, "Expecting value"))
                 }
             }
+        }
+    }
+
+    fn repair_value(
+        &mut self,
+        value: Option<&mut Value>,
+        depth: usize,
+    ) -> Result<Option<WideIntegers>, Fault> {
+        self.whitespace();
+        match self.peek() {
+            Some(b'{') if depth < 128 => {
+                self.repair_object(value.and_then(Value::as_object_mut), depth + 1)
+            }
+            Some(b'[') if depth < 128 => {
+                self.repair_array(value.and_then(Value::as_array_mut), depth + 1)
+            }
+            Some(b'-' | b'0'..=b'9') => self.repair_number(value),
+            _ => self.value(depth).map(|()| None),
+        }
+    }
+
+    fn repair_object(
+        &mut self,
+        mut values: Option<&mut Map<String, Value>>,
+        depth: usize,
+    ) -> Result<Option<WideIntegers>, Fault> {
+        self.at += 1;
+        self.whitespace();
+        let mut wide = HashMap::new();
+        if self.take(b"}") {
+            return Ok(None);
+        }
+        loop {
+            let start = self.at;
+            self.string()?;
+            let key = serde_json::from_slice::<String>(&self.bytes[start..self.at])
+                .map_err(|_| (start, "Invalid property name"))?;
+            self.whitespace();
+            if !self.take(b":") {
+                return Err((self.at, "Expecting ':' delimiter"));
+            }
+            let value = values.as_mut().and_then(|values| values.get_mut(&key));
+            if let Some(child) = self.repair_value(value, depth)? {
+                wide.insert(key, child);
+            } else {
+                // Both decoders use the last member with a given name.
+                wide.remove(&key);
+            }
+            self.whitespace();
+            if self.take(b"}") {
+                return Ok((!wide.is_empty()).then_some(WideIntegers::Object(wide)));
+            }
+            if !self.take(b",") {
+                return Err((self.at, "Expecting ',' delimiter"));
+            }
+            self.whitespace();
+        }
+    }
+
+    fn repair_array(
+        &mut self,
+        mut values: Option<&mut Vec<Value>>,
+        depth: usize,
+    ) -> Result<Option<WideIntegers>, Fault> {
+        self.at += 1;
+        self.whitespace();
+        let mut wide = HashMap::new();
+        if self.take(b"]") {
+            return Ok(None);
+        }
+        let mut index = 0;
+        loop {
+            let value = values.as_mut().and_then(|values| values.get_mut(index));
+            if let Some(child) = self.repair_value(value, depth)? {
+                wide.insert(index, child);
+            }
+            self.whitespace();
+            if self.take(b"]") {
+                return Ok((!wide.is_empty()).then_some(WideIntegers::Array(wide)));
+            }
+            if !self.take(b",") {
+                return Err((self.at, "Expecting ',' delimiter"));
+            }
+            index += 1;
+        }
+    }
+
+    fn repair_number(&mut self, value: Option<&mut Value>) -> Result<Option<WideIntegers>, Fault> {
+        let start = self.at;
+        if !self.number() {
+            return Err((start, "Expecting value"));
+        }
+        let fault = (start, "JSON value is not supported");
+        let text = std::str::from_utf8(&self.bytes[start..self.at]).map_err(|_| fault)?;
+        let integer = !text.contains(['.', 'e', 'E']);
+        if integer {
+            let native = if text.starts_with('-') {
+                text.parse::<i64>().ok().map(Number::from)
+            } else {
+                text.parse::<u64>().ok().map(Number::from)
+            };
+            if let Some(native) = native {
+                // In Python -0 is an integer zero; -0.0 remains a float.
+                if let Some(value @ Value::Number(_)) = value {
+                    *value = Value::Number(native);
+                }
+                return Ok(None);
+            }
+        }
+        if let Some(value @ Value::Number(_)) = value {
+            let number = text
+                .parse::<f64>()
+                .ok()
+                .and_then(Number::from_f64)
+                .ok_or(fault)?;
+            *value = Value::Number(number);
+        }
+        if integer {
+            let raw = RawValue::from_string(text.to_owned()).map_err(|_| fault)?;
+            Ok(Some(WideIntegers::Integer(raw)))
+        } else {
+            Ok(None)
         }
     }
 

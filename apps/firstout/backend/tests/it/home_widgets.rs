@@ -40,6 +40,25 @@ const WIDGETS: [&str; 9] = [
     "cash",
 ];
 
+#[actix_web::test]
+async fn fx_core_6_layout_rejects_an_oversized_list_before_checking_widgets() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let widgets = vec![json!({"key": "x", "size": "m"}); 13];
+    let response = owner.put(LAYOUT, json!({"widgets": widgets})).await;
+    assert_eq!(
+        response.expect(422),
+        json!({"detail": [{
+            "type": "too_long",
+            "loc": ["body", "widgets"],
+            "msg": "List should have at most 12 items after validation, not 13",
+            "input": widgets,
+            "ctx": {"field_type": "List", "max_length": 12, "actual_length": 13}
+        }]})
+    );
+    assert_eq!(owner.get(LAYOUT).await.expect(200)["widgets"], Value::Null);
+}
+
 async fn widget(client: &Client, name: &str, query: &[(&str, &str)]) -> Value {
     let request = client.request(Method::GET, &format!("{HOME}/{name}"));
     request.query(query).send().await.expect(200)
@@ -874,6 +893,59 @@ async fn test_stock_age_bands_by_last_receipt_else_creation() {
 }
 
 #[actix_web::test]
+async fn saved_layout_skips_positional_widgets_and_preserves_the_first_valid_object() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    owner.put(LAYOUT, json!({"widgets":[]})).await.expect(200);
+    let widgets = json!([["sales", "m"], {"key":"sales","size":"l"}, {"key":"sales","size":"s"}]);
+    assert_eq!(
+        app.sql(
+            "UPDATE home_layouts SET widgets = $2::jsonb WHERE user_id = $1::uuid",
+            &[&owner_id(&app), &widgets.to_string()],
+        ),
+        1
+    );
+    let layout = owner.get(LAYOUT).await.expect(200);
+    assert_eq!(layout["widgets"], json!([{"key":"sales","size":"l"}]));
+}
+
+#[actix_web::test]
+async fn saved_layout_accepts_whole_number_text_and_defaults_an_invalid_rule_as_a_unit() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    owner.put(LAYOUT, json!({"widgets":[]})).await.expect(200);
+    for (text, expected) in [
+        ("0+5", None),
+        ("0_+5", None),
+        ("0-00", None),
+        ("-0", Some(0)),
+        ("-1", None),
+        ("5.0", Some(5)),
+        ("1_0", Some(10)),
+        (" +0009.00 ", Some(9)),
+        ("1.5", None),
+        ("1__0", None),
+        ("100", None),
+        ("1e1", None),
+    ] {
+        let rule = json!({"max_on_hand":text,"days":90,"include_do_not_reorder":true});
+        assert_eq!(
+            app.sql(
+                "UPDATE home_layouts SET running_low = $2::jsonb WHERE user_id = $1::uuid",
+                &[&owner_id(&app), &rule.to_string()],
+            ),
+            1
+        );
+        let layout = owner.get(LAYOUT).await.expect(200);
+        let expected_rule = match expected {
+            Some(max) => json!({"max_on_hand":max,"days":90,"include_do_not_reorder":true}),
+            None => json!({"max_on_hand":2,"days":60,"include_do_not_reorder":false}),
+        };
+        assert_eq!(layout["running_low"], expected_rule, "{text}");
+    }
+}
+
+#[actix_web::test]
 async fn test_layout_is_per_person_and_drops_retired_widgets() {
     let app = TestApp::new().await;
     let owner = app.owner().await;
@@ -923,6 +995,18 @@ async fn test_layout_is_per_person_and_drops_retired_widgets() {
     ] {
         let response = owner.put(LAYOUT, bad.clone()).await;
         assert_eq!(response.status(), 422, "{bad}");
+        if bad["running_low"]["days"] == 45 {
+            assert_eq!(
+                response.json(),
+                json!({"detail": [{
+                    "type": "literal_error",
+                    "loc": ["body", "running_low", "days"],
+                    "msg": "Input should be 30, 60, 90 or 180",
+                    "input": 45,
+                    "ctx": {"expected": "30, 60, 90 or 180"},
+                }]})
+            );
+        }
     }
 
     let till = app.staff("home-layout@example.com", "till").await;
@@ -1014,4 +1098,151 @@ async fn test_another_business_stays_out() {
     assert_eq!(age["items"], json!([]));
     let orders = widget(&owner, "orders-in-progress", &[]).await;
     assert_eq!(orders["items"], json!([]));
+}
+
+#[actix_web::test]
+async fn test_home_uses_persisted_shop_demand_at_the_shop_date() {
+    let app = TestApp::new().await;
+    app.fakes().clock.freeze("2026-03-16T22:30:00Z");
+    let owner = app.owner().await;
+    let sofa = product(&app, "HOME-REQUEST", json!({}));
+    let showroom = app.location_id(&owner, "Bedfordview").await;
+    let customer = create_customer(&owner, "Home order").await;
+    shelf(&app, &sofa, &showroom, 1, "10.00");
+    let document = order(
+        &app,
+        &customer,
+        "SO-HOME-REQUEST",
+        &[(&sofa, 1, 0, "20")],
+        "12.34",
+        json!({"created_at": "2026-03-14T22:30:00"}),
+    );
+    let report = json!([
+        {"sku_id": sofa, "waiting": 2, "oldest_at": "2026-03-13T23:30:00+00:00"},
+        {"sku_id": "retired-key", "waiting": 10}
+    ]);
+    app.sql(
+        "INSERT INTO storefront_stock_request_reports (id, team_id, received_at, items)
+         VALUES (gen_random_uuid(), $1::uuid, '2026-03-16T22:15:00Z', $2::jsonb)",
+        &[&app.team_id().to_string(), &report.to_string()],
+    );
+    let answer = widget(&owner, "needs-ordering", &[]).await;
+    assert_eq!(answer["shoppers_as_of"], "2026-03-16T22:15:00Z");
+    let item = &answer["items"][0];
+    assert_eq!(list(&answer["items"]).len(), 1);
+    assert_eq!(item["sku_id"], sofa);
+    assert_eq!(item["shoppers_waiting"], 2);
+    assert_eq!(item["oldest_wait_days"], 3);
+    assert_eq!(item["sold_qty"].as_f64(), Some(1.0));
+    assert_eq!(item["covered_qty"].as_f64(), Some(1.0));
+    assert_eq!(item["to_order_qty"].as_f64(), Some(1.0));
+    assert_eq!(item["deposits_zar"], "12.34");
+    assert_eq!(item["documents"][0]["id"], document);
+    assert_eq!(item["documents"][0]["days_waiting"], 2);
+}
+
+#[actix_web::test]
+async fn test_home_layout_over_loopback_validates_and_resets_to_sql_null() {
+    use std::{net::TcpListener, time::Duration};
+
+    let app = TestApp::new().await;
+    let token = app.token_for(OWNER_EMAIL).sign();
+    let state = app.state().clone();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let path = format!("http://{}{LAYOUT}", listener.local_addr().unwrap());
+    let server = actix_web::HttpServer::new(move || firstout_backend::app::create(state.clone()))
+        .workers(1)
+        .disable_signals()
+        .listen(listener)
+        .unwrap()
+        .run();
+    let handle = server.handle();
+    let serving = actix_web::rt::spawn(server);
+    let http = reqwest::Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(8))
+        .build()
+        .unwrap();
+    assert_eq!(
+        http.get(&path)
+            .header("host", "test")
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        401
+    );
+    let put = |body: Value| {
+        http.put(&path)
+            .header("host", "test")
+            .bearer_auth(&token)
+            .json(&body)
+    };
+    let layout = json!({
+        "widgets": [{"key": "sales", "size": "l"}],
+        "running_low": {"max_on_hand": 0, "days": 180, "include_do_not_reorder": false}
+    });
+    let saved = put(layout.clone()).send().await.unwrap();
+    assert_eq!(saved.status(), 200);
+    assert_eq!(saved.json::<Value>().await.unwrap(), layout);
+    let duplicate = put(json!({"widgets": [layout["widgets"][0], layout["widgets"][0]]}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(duplicate.status(), 422);
+    let fault = duplicate.json::<Value>().await.unwrap();
+    assert_eq!(fault["detail"][0]["loc"], json!(["body", "widgets"]));
+    assert_eq!(
+        fault["detail"][0]["msg"],
+        "Value error, Each widget can be on the page once"
+    );
+    let reset = put(json!({"widgets": null})).send().await.unwrap();
+    assert_eq!(reset.status(), 200);
+    assert_eq!(
+        reset.json::<Value>().await.unwrap(),
+        json!({"widgets": null, "running_low": {"max_on_hand": 2, "days": 60, "include_do_not_reorder": false}})
+    );
+    assert_eq!(
+        app.rows("SELECT widgets IS NULL AS cleared FROM home_layouts", &[]),
+        [json!({"cleared": true})]
+    );
+    handle.stop(true).await;
+    serving.await.unwrap().unwrap();
+}
+
+#[actix_web::test]
+async fn test_home_needs_ordering_query_count_is_constant_for_persisted_reports() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let team = app.team_id().to_string();
+    let mut items = Vec::new();
+    let mut publish = |count: usize| {
+        for index in items.len()..count {
+            let sku_id = product(&app, &format!("HOME-REPORT-{index}"), json!({}));
+            items.push(json!({"sku_id": sku_id, "waiting": 1, "oldest_at": ago(5)}));
+        }
+        let items = Value::Array(items.clone()).to_string();
+        app.sql(
+            "INSERT INTO storefront_stock_request_reports (id, team_id, received_at, items)
+             VALUES (gen_random_uuid(), $1::uuid, now(), $2::jsonb)
+             ON CONFLICT (team_id) DO UPDATE SET items = EXCLUDED.items",
+            &[&team, &items],
+        );
+    };
+    let read = async |count| {
+        app.take_statements();
+        let data = widget(&owner, "needs-ordering", &[]).await;
+        assert_eq!(list(&data["items"]).len(), count);
+        let statements = app.take_statements();
+        statements
+            .iter()
+            .filter(|sql| !sql.starts_with("SAVEPOINT") && !sql.starts_with("RELEASE"))
+            .count()
+    };
+    publish(1);
+    read(1).await;
+    let one = read(1).await;
+    publish(24);
+    assert!(one > 0);
+    assert_eq!(read(24).await, one);
 }

@@ -20,9 +20,9 @@ tests/test_bank_accounts.py,test_manual_match_consumes_only_the_eligible_transfe
 tests/test_bank_csv.py,test_bank_amount_formats,src/domain/bank_csv.rs,unit,13 cases
 tests/test_bank_csv.py,test_invalid_bank_amount_identifies_row_and_text,src/domain/bank_csv.rs,unit,8 cases
 tests/test_bank_csv.py,test_trailing_empty_cells_are_ignored_but_a_split_amount_is_refused,src/domain/bank_csv.rs,unit,
-tests/test_bank_document_match.py,test_exact_reference_ranks_above_a_partial_name_match,,unit_pending,app.services.bank_match_rank.rank_documents and unique_auto_match (i-bank)
-tests/test_bank_document_match.py,test_two_exact_references_are_not_an_automatic_match,,unit_pending,app.services.bank_match_rank.unique_auto_match (i-bank)
-tests/test_bank_document_match.py,test_reference_must_contain_the_full_document_number,,unit_pending,app.services.bank_match_rank.rank_documents (i-bank)
+tests/test_bank_document_match.py,test_exact_reference_ranks_above_a_partial_name_match,src/domain/bank_match.rs::test_exact_reference_ranks_above_a_partial_name_match,unit,rank_documents and unique_auto_match
+tests/test_bank_document_match.py,test_two_exact_references_are_not_an_automatic_match,src/domain/bank_match.rs::test_two_exact_references_are_not_an_automatic_match,unit,unique_auto_match
+tests/test_bank_document_match.py,test_reference_must_contain_the_full_document_number,src/domain/bank_match.rs::test_reference_must_contain_the_full_document_number,unit,rank_documents
 tests/test_bank_document_match.py,test_suggestions_rank_exact_invoice_and_bill,tests/it/bank_document_match.rs,ported,
 tests/test_bank_document_match.py,test_match_document_posts_a_partial_payment,tests/it/bank_document_match.rs,ported,2 cases
 tests/test_bank_document_match.py,test_match_bill_credits_the_statement_account,tests/it/bank_document_match.rs,ported,
@@ -249,7 +249,7 @@ tests/test_fractional_inventory.py,test_real_known_cost_transfer_into_unknown_ba
 tests/test_fractional_inventory.py,test_unknown_incoming_cost_marks_known_existing_balance_unknown,src/domain/stock_movements.rs::test_unknown_incoming_cost_marks_known_existing_balance_unknown,unit,
 tests/test_fractional_inventory.py,test_stock_write_apis_reject_precision_and_nonfinite_without_mutation,tests/it/fractional_inventory.rs,ported,5 cases
 tests/test_fractional_inventory.py,test_fractional_overdraw_rolls_back_and_nonnegative_count_is_enforced,tests/it/fractional_inventory.rs,ported,
-tests/test_fractional_inventory.py,test_whole_pick_allocator_does_not_combine_fractional_locations,src/domain/picks.rs,unit_pending,app.services.pick_allocator.allocate; written by i-fulfilment with the code
+tests/test_fractional_inventory.py,test_whole_pick_allocator_does_not_combine_fractional_locations,src/domain/picks_allocator_tests.rs::test_whole_pick_allocator_does_not_combine_fractional_locations,unit,
 tests/test_fractional_inventory.py,test_whole_till_sale_consumes_one_and_retains_fraction,tests/it/fractional_inventory.rs,ported,
 tests/test_fractional_inventory.py,test_fractional_purchase_history_responses_reload_without_truncation,tests/it/fractional_inventory.rs,ported,
 tests/test_fractional_inventory.py,test_service_quantity_validation_never_rounds,src/domain/quantity.rs,unit,4 cases
@@ -281,7 +281,7 @@ tests/test_home_performance.py,test_branch_layby_and_unassigned_till_with_cost_g
 tests/test_home_performance.py,test_till_pending_pick_does_not_inflate_margin,tests/it/home_performance.rs,ported,
 tests/test_home_performance.py,test_low_stock_pages_match_home_and_preserve_filtered_count,tests/it/home_performance.rs,ported,
 tests/test_home_performance.py,test_category_ranking_merges_other_sales_per_location,tests/it/home_performance.rs,ported,
-tests/test_home_widgets.py,test_split_cents_sums_exactly_and_favours_the_largest_remainders,src/domain/home_widgets.rs,unit_pending,app.services.home_widgets.split_cents; owed by i-home
+tests/test_home_widgets.py,test_split_cents_sums_exactly_and_favours_the_largest_remainders,src/domain/home.rs::test_split_cents_sums_exactly_and_favours_the_largest_remainders,unit,
 tests/test_home_widgets.py,test_empty_business,tests/it/home_widgets.rs,ported,
 tests/test_home_widgets.py,test_each_role_sees_only_its_widgets,tests/it/home_widgets.rs,ported,4 cases
 tests/test_home_widgets.py,test_needs_ordering,tests/it/home_widgets.rs,ported,
@@ -403,17 +403,17 @@ tests/test_mcp_actor.py,test_actor_needs_a_user_id_an_organisation_and_a_team,sr
 tests/test_mcp_actor.py,test_every_require_dependency_exposes_catalog_keys,src/domain/permissions.rs::every_requirement_names_catalogue_keys,unit,
 tests/test_mcp_actor.py,test_exposed_keys_are_the_keys_each_dependency_enforces,tests/it/mcp_actor.rs,ported,
 tests/test_mcp_actor.py,test_signed_in_requests_are_forbidden_exactly_without_an_exposed_key,tests/it/mcp_actor.rs,ported,3 cases
-tests/test_mcp_catalogue.py,test_every_api_operation_is_offered_or_excluded_with_a_reason,tests/it/mcp_catalogue.rs,unit_pending,HTTP partition ported; i-mcp owes unit checks of app.services.mcp_routes.exclusion against the reason fixture and of the tag partition and exclusion prefixes
+tests/test_mcp_catalogue.py,test_every_api_operation_is_offered_or_excluded_with_a_reason,tests/it/mcp_catalogue.rs,ported,Additional coverage in src/domain/mcp_catalogue.rs::test_every_api_operation_is_offered_or_excluded_with_a_reason
 tests/test_mcp_catalogue.py,test_expected_actions_exist_and_identity_file_and_non_staff_routes_do_not,tests/it/mcp_catalogue.rs,ported,Through POST /mcp
-tests/test_mcp_catalogue.py,test_route_action_permissions_are_the_route_dependency_keys,tests/it/mcp_catalogue.rs,unit_pending,"HTTP permissions ported; i-mcp owes unit checks for at most one route guard and refusal of a hand-written write without permission (app.services.mcp_routes.route_actions, app.services.mcp_action_types.Action)"
+tests/test_mcp_catalogue.py,test_route_action_permissions_are_the_route_dependency_keys,tests/it/mcp_catalogue.rs,ported,Additional coverage in src/domain/mcp_catalogue.rs::test_route_action_permissions_are_the_route_dependency_keys
 tests/test_mcp_catalogue.py,test_every_offered_input_schema_is_closed_at_every_depth,tests/it/mcp_catalogue.rs,ported,Through find_actions
 tests/test_mcp_catalogue.py,test_unknown_body_keys_are_refused_at_any_depth_not_dropped,tests/it/mcp_catalogue.rs,ported,Through run_write
-tests/test_mcp_catalogue.py,test_route_inputs_are_strict_self_contained_schemas_of_the_route_parameters,tests/it/mcp_catalogue.rs,unit_pending,HTTP validation and schema shape ported; i-mcp owes full Draft 2020-12 validation and an exact profit_loss parsed argument object with from_date and to_date (app.services.mcp_routes.route_actions)
-tests/test_mcp_catalogue.py,test_underivable_or_unclassified_routes_fail_closed,,unit_pending,app.services.mcp_routes.exclusion and route_actions on made-up routes; written by i-mcp with the code
+tests/test_mcp_catalogue.py,test_route_inputs_are_strict_self_contained_schemas_of_the_route_parameters,tests/it/mcp_catalogue.rs,ported,Additional coverage in src/domain/mcp_catalogue.rs::test_route_inputs_are_strict_self_contained_schemas_of_the_route_parameters
+tests/test_mcp_catalogue.py,test_underivable_or_unclassified_routes_fail_closed,src/domain/mcp_catalogue.rs,unit,
 tests/test_mcp_catalogue.py,test_route_action_names_are_pinned,tests/it/mcp_catalogue.rs,ported,Through the actions resource
-tests/test_mcp_catalogue.py,test_a_parameter_value_cannot_change_which_route_is_called,,unit_pending,app.services.mcp_route_runner.run_route and route_path; written by i-mcp with the code
-tests/test_mcp_catalogue.py,test_route_answers_map_to_denial_refusal_unknown_and_size_limit,,unit_pending,app.services.mcp_route_runner.run_route; written by i-mcp with the code
-tests/test_mcp_catalogue.py,test_receipt_keeps_top_level_identifiers_only,,unit_pending,app.services.mcp_route_runner.receipt_fields; written by i-mcp with the code
+tests/test_mcp_catalogue.py,test_a_parameter_value_cannot_change_which_route_is_called,src/api/mcp.rs,unit,
+tests/test_mcp_catalogue.py,test_route_answers_map_to_denial_refusal_unknown_and_size_limit,src/domain/mcp_route.rs,unit,
+tests/test_mcp_catalogue.py,test_receipt_keeps_top_level_identifiers_only,src/domain/mcp_route.rs,unit,
 tests/test_mcp_domains.py,test_discovery_catalogue_matches_sidebar_and_rejects_unexpected_filters,tests/it/mcp_domains.rs,ported,Through POST /mcp; the 46 names are pinned too
 tests/test_mcp_domains.py,test_scoped_read_catalogue_and_safe_transfer_line_pagination,tests/it/mcp_domains.rs,ported,Through run_read
 tests/test_mcp_operations.py,test_old_unconfirmed_operation_is_terminal_and_staff_confirm_route_is_retired,tests/it/mcp_operations.rs,ported,2 cases
@@ -438,8 +438,8 @@ tests/test_mcp_tokens.py,test_discovery_paging_and_runners_follow_current_member
 tests/test_mcp_transfers.py,test_mcp_and_staff_competing_for_stock,tests/it/mcp_transfers.rs,ported,"2 cases, over HTTP"
 tests/test_mcp_transfers.py,test_stocktake_start_waits_for_committed_dispatch,tests/it/mcp_transfers.rs,ported,The count is seen waiting instead of a 200 ms lock timeout
 tests/test_mcp_transfers.py,test_direct_dispatch_keeps_nonstandalone_or_large_transfers_in_warehouse,tests/it/mcp_transfers.rs,ported,
-tests/test_mcp_transfers.py,test_cancel_draft_leaves_shipped_and_pick_linked_transfers,tests/it/mcp_transfers.rs,ported,HTTP case only. i-mcp must also call the cancellation handler with a visible draft and a different token team and verify typed not-found and unchanged draft.
-tests/test_mcp_transfers.py,test_catalogue_fails_closed,tests/it/mcp_transfers.rs,unit_pending,"HTTP half ported in mcp_transfers.rs; i-mcp owes the unit test of refused declarations (app.services.mcp_action_types.mcp_action and mcp_actions.catalogue), then sets ported"
+tests/test_mcp_transfers.py,test_cancel_draft_leaves_shipped_and_pick_linked_transfers,tests/it/mcp_transfers.rs,ported,Also checked with a visible draft in tests/it/mcp_transfers.rs::cancel_checks_token_team_even_when_the_draft_is_visible
+tests/test_mcp_transfers.py,test_catalogue_fails_closed,tests/it/mcp_transfers.rs,ported,Additional coverage in src/domain/mcp_catalogue.rs::test_catalogue_fails_closed
 tests/test_mcp_workflow.py,test_personal_token_domain_workflow,tests/it/mcp_workflow.rs,ported,
 tests/test_migration_002.py,test_migration_002_seed_stores_lowercase_role,tests/it/migration_002.rs,ported,
 tests/test_ops_commerce_catalogue.py,test_published_sku_is_scoped_and_does_not_leak_operational_fields,tests/it/ops_commerce_catalogue.rs,ported,
@@ -457,7 +457,7 @@ tests/test_ops_commerce_orders.py,test_paid_handoff_machine_and_staff_routes_enf
 tests/test_ops_commerce_orders.py,test_collection_status_is_staff_mutable_idempotent_and_acknowledged_per_company,tests/it/ops_commerce_orders.rs,ported,
 tests/test_ops_commerce_orders.py,test_existing_paid_delivery_can_catch_up_directly_to_completed,tests/it/ops_commerce_orders.rs,ported,record_delivery_transition through POST /deliveries/{id}/complete
 tests/test_ops_commerce_orders.py,test_paid_native_rounding_keeps_invoice_capture_and_refund_cents,tests/it/ops_commerce_orders.rs,ported,2 cases; allocate_selected_line_refund is asked through the refund route
-tests/test_ops_commerce_orders.py,test_later_mto_invoice_preserves_paid_rounding_delivery_and_deposit,tests/it/ops_commerce_orders.rs,ported,2 cases; _storefront_tax_snapshot shows in the invoice lines
+tests/test_ops_commerce_orders.py,test_later_mto_invoice_preserves_paid_rounding_delivery_and_deposit,tests/it/ops_commerce_orders.rs,ported,2 cases; reversed snapshot covered by src/domain/sales_orders.rs::paid_tax_snapshot_matches_reordered_lines_by_identity
 tests/test_ops_commerce_orders.py,test_machine_order_receipts_require_scoped_durable_handoff_and_order,tests/it/ops_commerce_orders.rs,ported,
 tests/test_ops_commerce_orders.py,test_maintenance_fence_retries_machine_calls_without_any_business_writes,tests/it/ops_commerce_orders.rs,ported,
 tests/test_ops_commerce_orders.py,test_late_already_paid_order_is_recorded_after_sku_archive,tests/it/ops_commerce_orders.rs,ported,
@@ -478,7 +478,7 @@ tests/test_partial_payments.py,test_partial_bill_payments_post_only_the_cleared_
 tests/test_partial_payments.py,test_zar_bill_accepts_a_partial_payment,tests/it/partial_payments.rs,ported,
 tests/test_party_archive.py,test_archive_restore_lists_counts_and_preserves_detail,tests/it/party_archive.rs,ported,
 tests/test_party_archive.py,test_foreign_tenant_party_not_found_or_counted,tests/it/party_archive.rs,ported,
-tests/test_party_archive.py,test_new_customer_documents_reject_archive,tests/it/party_archive.rs,ported,The sales-orders case calls SalesOrdersService.create_draft: unit test for i-orders
+tests/test_party_archive.py,test_new_customer_documents_reject_archive,tests/it/party_archive.rs,ported,Includes the direct SalesOrdersService.create_draft case as test_new_customer_documents_reject_archive_sales_orders
 tests/test_party_archive.py,test_new_supplier_documents_reject_archive,tests/it/party_archive.rs,ported,
 tests/test_party_archive.py,test_archived_history_keeps_balances_and_accepts_payment,tests/it/party_archive.rs,ported,
 tests/test_party_archive.py,test_archive_stops_repeating_occurrence_without_advancing_date,tests/it/party_archive.rs,ported,
@@ -510,8 +510,8 @@ tests/test_permissions.py,test_custom_role_editor_delegation_policy,tests/it/per
 tests/test_permissions.py,test_custom_role_changes_respect_the_existing_permission_ceiling,tests/it/permissions.rs,ported,
 tests/test_permissions.py,test_cannot_delete_assigned_custom_role,tests/it/permissions.rs,ported,
 tests/test_permissions.py,test_warehouse_inventory_hides_unit_cost,tests/it/permissions.rs,ported,
-tests/test_picks.py,test_allocator_warehouse_first_and_flip_prefer,src/domain/picks.rs,unit_pending,app.services.pick_allocator.allocate; written by i-fulfilment with the code
-tests/test_picks.py,test_allocator_leave_behind,src/domain/picks.rs,unit_pending,app.services.pick_allocator.allocate; written by i-fulfilment with the code
+tests/test_picks.py,test_allocator_warehouse_first_and_flip_prefer,src/domain/picks_allocator_tests.rs::test_allocator_warehouse_first_and_flip_prefer,unit,
+tests/test_picks.py,test_allocator_leave_behind,src/domain/picks_allocator_tests.rs::test_allocator_leave_behind,unit,
 tests/test_picks.py,test_always_prefer_warehouse_flip_changes_preview,tests/it/picks.rs,ported,
 tests/test_picks.py,test_leave_behind_and_confirm_split,tests/it/picks.rs,ported,
 tests/test_picks.py,test_till_kit_requires_pick_does_not_drop_showroom_stock,tests/it/picks.rs,ported,
@@ -527,10 +527,10 @@ tests/test_picks.py,test_does_not_patch_invoice_description,tests/it/picks.rs,po
 tests/test_picks.py,test_non_kit_sales_order_pick_confirms,tests/it/picks.rs,ported,
 tests/test_picks.py,test_kit_sales_order_pick_explodes,tests/it/picks.rs,ported,
 tests/test_picks.py,test_pick_list_reads_stock_once_and_matches_each_pick,tests/it/picks.rs,ported,
-tests/test_playground_bi_catalog.py,test_bi_catalog_scale_and_uniqueness,src/domain/playground.rs,unit_pending,"i-playground: app.services.playground_bi_catalog BI_SKUS, BI_SUPPLIERS, BI_CUSTOMERS, sku_barcode, qty_for_role, po_waves, lead_days_for"
-tests/test_playground_bi_catalog.py,test_bi_catalog_photos_exist_or_fallback_dir,src/domain/playground.rs,unit_pending,"i-playground: app.services.playground_bi_catalog BI_SKUS, playground_seed.PLAYGROUND_PHOTOS_DIR"
-tests/test_playground_bi_catalog.py,test_bi_pricing_markup_and_outliers,src/domain/playground.rs,unit_pending,i-playground: app.services.playground_bi_catalog pricing_for_role
-tests/test_playground_bi_catalog.py,test_bi_po_waves_respect_lead_and_qty,src/domain/playground.rs,unit_pending,"i-playground: app.services.playground_bi_catalog qty_for_role, po_waves"
+tests/test_playground_bi_catalog.py,test_bi_catalog_scale_and_uniqueness,src/domain/playground.rs::test_bi_catalog_scale_and_uniqueness,unit,
+tests/test_playground_bi_catalog.py,test_bi_catalog_photos_exist_or_fallback_dir,src/infrastructure/playground_photos.rs::test_bi_catalog_photos_exist_or_fallback_dir,unit,
+tests/test_playground_bi_catalog.py,test_bi_pricing_markup_and_outliers,src/domain/playground.rs::test_bi_pricing_markup_and_outliers,unit,
+tests/test_playground_bi_catalog.py,test_bi_po_waves_respect_lead_and_qty,src/domain/playground.rs::test_bi_po_waves_respect_lead_and_qty,unit,
 tests/test_playground_seed.py,test_playground_seed_creates_demo_path_and_is_idempotent,tests/it/playground_seed.rs,ported,
 tests/test_po_approval_inbox.py,test_owner_approves_pending_po,tests/it/po_approval_inbox.rs,ported,
 tests/test_po_approval_inbox.py,test_cannot_approve_after_reject,tests/it/po_approval_inbox.rs,ported,
@@ -584,9 +584,9 @@ tests/test_record_workspace.py,test_large_result_requires_refined_all_matching_s
 tests/test_record_workspace.py,test_missing_signing_key_keeps_reads_available_and_rejects_bulk,tests/it/record_workspace.rs,ported,
 tests/test_record_workspace.py,test_dedicated_signing_key_round_trip_without_legacy_secret,tests/it/record_workspace.rs,ported,
 tests/test_record_workspace.py,test_bulk_fifty_records_uses_reviewed_outcomes,tests/it/record_workspace.rs,ported,
-tests/test_record_workspace.py,test_postcommit_response_failure_preserves_durable_success,src/application/record_workspace.rs,unit_pending,i-workspace: record_workspace_execute.execute keeps a success that is already in the batch when a later step of that record fails
+tests/test_record_workspace.py,test_postcommit_response_failure_preserves_durable_success,src/application/record_workspace/execute.rs::test_postcommit_response_failure_preserves_durable_success,unit,Recovery retains a stored success; real write and replay are also exercised in tests/it/record_workspace_checkpoints.rs
 tests/test_record_workspace.py,test_short_dedicated_signing_key_is_rejected,src/config.rs::short_keys_and_unsafe_mcp_urls_stop_startup,unit,
-tests/test_record_workspace.py,test_timestamps_sort_by_time_and_filter_by_shop_day,tests/it/record_workspace.rs,ported,the last assertion is a unit test i-workspace owes: record_workspace_filters._sort_scalar orders two aware times by UTC
+tests/test_record_workspace.py,test_timestamps_sort_by_time_and_filter_by_shop_day,tests/it/record_workspace.rs,ported,Timezone comparator also covered by src/domain/record_workspace/mod.rs::test_timestamps_sort_by_time_and_filter_by_shop_day
 tests/test_record_workspace.py,test_query_rejects_unapproved_fields_and_operators,tests/it/record_workspace.rs,ported,6 cases
 tests/test_record_workspace.py,test_every_workspace_resource_has_a_scoped_query,tests/it/record_workspace.rs,ported,28 cases
 tests/test_record_workspace.py,test_frozen_selection_exclusions_archive_and_replay,tests/it/record_workspace.rs,ported,
@@ -786,7 +786,7 @@ tests/test_sku_catalogue_lists_migration.py,test_frozen_shop_sections_match_the_
 tests/test_sku_catalogue_page.py,test_sku_list_without_limit_stays_an_array,tests/it/sku_catalogue_page.rs,ported,
 tests/test_sku_catalogue_page.py,test_sku_page_and_unit_costs_share_filters,tests/it/sku_catalogue_page.rs,ported,
 tests/test_sku_catalogue_page.py,test_unit_costs_hidden_without_permission,tests/it/sku_catalogue_page.rs,ported,
-tests/test_sku_criticality.py,test_abc_three_way_split_50_30_20,src/domain/abc.rs,unit_pending,build_abc_report (app/services/abc.py); owed by i-reports
+tests/test_sku_criticality.py,test_abc_three_way_split_50_30_20,src/domain/abc.rs,unit,build_abc_report (app/services/abc.py)
 tests/test_sku_criticality.py,test_sku_criticality_till_sale_ex_vat,tests/it/sku_criticality.rs,ported,
 tests/test_sku_criticality.py,test_sales_by_sku_csv_header_unchanged,tests/it/sku_criticality.rs,ported,
 tests/test_sku_criticality.py,test_sku_criticality_does_not_write_lead_time_days,tests/it/sku_criticality.rs,ported,
@@ -888,10 +888,10 @@ tests/test_stocktakes.py,test_category_stocktake_counts_and_posts_only_matching_
 tests/test_storefront_money_contract.py,test_allocated_unit_cents_validate_without_changing_line_identity_or_total,tests/it/storefront_money_contract.rs,ported,the model is the body of POST /orders; its dump is the stored payload
 tests/test_storefront_money_contract.py,test_invalid_unit_cent_allocations_are_rejected,tests/it/storefront_money_contract.rs,ported,3 cases; the model is the body of POST /orders
 tests/test_storefront_money_contract.py,test_legacy_exact_unit_payload_keeps_its_canonical_serialized_shape,tests/it/storefront_money_contract.rs,ported,the model is the body of POST /orders; its dump is the stored payload
-tests/test_storefront_refund_allocation.py,test_refund_allocation_uses_largest_remainder_and_preserves_total_cents,src/domain/storefront_refunds.rs,unit_pending,app.services.storefront_refunds.allocate_refund_cents (i-storefront)
-tests/test_storefront_refund_allocation.py,test_equal_remainders_break_ties_by_external_line_id_before_delivery,src/domain/storefront_refunds.rs,unit_pending,app.services.storefront_refunds.allocate_refund_cents (i-storefront)
-tests/test_storefront_refund_allocation.py,test_refund_allocation_rejects_invalid_or_over_capture_amounts,src/domain/storefront_refunds.rs,unit_pending,app.services.storefront_refunds.allocate_refund_cents (i-storefront); 4 cases
-tests/test_storefront_refund_allocation.py,test_refund_allocation_rejects_snapshot_whose_gross_does_not_match_capture,src/domain/storefront_refunds.rs,unit_pending,app.services.storefront_refunds.allocate_refund_cents (i-storefront)
+tests/test_storefront_refund_allocation.py,test_refund_allocation_uses_largest_remainder_and_preserves_total_cents,src/domain/storefront_refunds.rs,unit,app.services.storefront_refunds.allocate_refund_cents (i-storefront)
+tests/test_storefront_refund_allocation.py,test_equal_remainders_break_ties_by_external_line_id_before_delivery,src/domain/storefront_refunds.rs,unit,app.services.storefront_refunds.allocate_refund_cents (i-storefront)
+tests/test_storefront_refund_allocation.py,test_refund_allocation_rejects_invalid_or_over_capture_amounts,src/domain/storefront_refunds.rs,unit,app.services.storefront_refunds.allocate_refund_cents (i-storefront); 4 cases
+tests/test_storefront_refund_allocation.py,test_refund_allocation_rejects_snapshot_whose_gross_does_not_match_capture,src/domain/storefront_refunds.rs,unit,app.services.storefront_refunds.allocate_refund_cents (i-storefront)
 tests/test_storefront_refunds.py,test_books_refund_command_records_verified_partial_refund_once,tests/it/storefront_refunds.rs,ported,
 tests/test_storefront_refunds.py,test_out_of_band_success_does_not_claim_an_unbound_staff_intent,tests/it/storefront_refunds.rs,ported,
 tests/test_storefront_refunds.py,test_invoiced_refund_is_bounded_by_completed_return_credit_note,tests/it/storefront_refunds.rs,ported,
@@ -1035,8 +1035,8 @@ tests/test_vat201_control.py,test_imported_purchase_and_locked_exports,tests/it/
 tests/test_vat201_control.py,test_control_keeps_totals_but_scopes_live_and_frozen_journals,tests/it/vat201_control.rs,ported,
 tests/test_vat201_control.py,test_legacy_lock_does_not_recalculate_input,tests/it/vat201_control.rs,ported,
 tests/test_vat201_control.py,test_payment_refund_mixed_vat_and_unmatched_output,tests/it/vat201_control.rs,ported,
-tests/test_vat201_export.py,test_csv_exports_worksheet_labels_and_snapshot_amounts,,unit_pending,app.services.vat201_export.build_vat201_csv (legacy_fields)
-tests/test_vat201_export.py,test_pdf_exports_worksheet_labels_and_snapshot_amounts,,unit_pending,app.services.vat201_export.build_vat201_pdf (legacy_fields)
+tests/test_vat201_export.py,test_csv_exports_worksheet_labels_and_snapshot_amounts,src/infrastructure/pdf/vat201.rs,unit,app.services.vat201_export.build_vat201_csv (legacy_fields)
+tests/test_vat201_export.py,test_pdf_exports_worksheet_labels_and_snapshot_amounts,src/infrastructure/pdf/vat201.rs,unit,app.services.vat201_export.build_vat201_pdf (legacy_fields)
 tests/test_vat201_fields.py,test_zero_rated_sale_is_excluded_from_standard_sales,tests/it/vat201_fields.rs,ported,
 tests/test_vat201_fields.py,test_sars_fields_follow_document_rates_and_survive_lock_and_export,tests/it/vat201_fields.rs,ported,
 tests/test_vat201_late.py,test_late_sales_count_once_even_after_original_relocks,tests/it/vat201_late.rs,ported,
@@ -1061,4 +1061,4 @@ tests/test_vat_rate_snapshot.py,test_quote_to_order_to_invoice_keeps_the_quote_r
 tests/test_vat_rate_snapshot.py,test_layby_completion_invoices_at_the_rate_it_was_concluded_at,tests/it/vat_rate_snapshot.rs,ported,
 tests/test_warehouse_workspaces.py,test_warehouse_workspaces_derive_columns_and_lifecycles,tests/it/warehouse_workspaces.rs,ported,
 tests/test_warehouse_workspaces.py,test_transfer_workspace_hides_line_cost_without_stock_cost_view,tests/it/warehouse_workspaces.rs,ported,
-tests/test_warehouse_workspaces.py,test_non_kit_pick_label_names_its_lines,src/domain/record_workspace.rs,unit_pending,app.schemas.record_workspace.pick_item_label; written by i-workspace with the code
+tests/test_warehouse_workspaces.py,test_non_kit_pick_label_names_its_lines,src/domain/record_workspace/mod.rs::test_non_kit_pick_label_names_its_lines,unit,

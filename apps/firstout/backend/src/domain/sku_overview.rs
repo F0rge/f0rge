@@ -100,7 +100,8 @@ pub struct SkuOverviewStock {
     pub on_order: Quantity,
     pub next_arrival: Option<SkuNextArrival>,
     /// Weighted average over locations; null without stock.cost.view.
-    pub unit_cost_zar: Option<Decimal>,
+    #[schema(value_type = Option<crate::domain::money::DecimalText>, inline)]
+    pub unit_cost_zar: Option<String>,
     pub locations: Vec<LocationStockResponse>,
 }
 
@@ -124,7 +125,9 @@ pub struct SkuActivityEntry {
     pub created_at: UtcTimestamp,
     pub note: Option<String>,
     /// Null without stock.cost.view.
+    #[schema(value_type = Option<crate::domain::money::DecimalText>, inline)]
     pub old_cost_zar: Option<Decimal>,
+    #[schema(value_type = Option<crate::domain::money::DecimalText>, inline)]
     pub new_cost_zar: Option<Decimal>,
 }
 

@@ -10,6 +10,7 @@ mod client;
 mod database;
 pub mod factories;
 pub mod fakes;
+pub mod logs;
 pub mod pdf;
 
 pub use app::{OWNER_EMAIL, TestApp, row, state_on};

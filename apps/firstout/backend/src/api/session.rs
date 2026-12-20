@@ -27,6 +27,7 @@ use crate::{
             constant_time_eq, hex, tenant_slug_from_host,
         },
         permissions::Require,
+        text::is_space,
     },
     state::AppState,
 };
@@ -74,6 +75,37 @@ impl Staff {
             })
         })
         .await
+    }
+
+    /// The final photo write runs after decoding. The domain lock also orders this write
+    /// with staff and role changes. Refresh authority after any wait for those locks.
+    pub(super) async fn run_photo_write<L: Send + 'static, T: Send + 'static>(
+        self,
+        require: Require,
+        lock: impl FnOnce(&mut Tx<'_>) -> Result<L> + Send + 'static,
+        write: impl FnOnce(&mut Tx<'_>, L) -> Result<T> + Send + 'static,
+    ) -> Result<T> {
+        blocking(move || self.write_photo(require, lock, write)).await
+    }
+
+    /// Blocking version for a staged logo, where the storage write, transactions and cleanup
+    /// must finish together even if the request future is cancelled.
+    pub(super) fn write_photo<L, T>(
+        self,
+        require: Require,
+        lock: impl FnOnce(&mut Tx<'_>) -> Result<L>,
+        write: impl FnOnce(&mut Tx<'_>, L) -> Result<T>,
+    ) -> Result<T> {
+        let credential = self.caller?.verify(&self.state)?;
+        self.state.tx(None, |tx| {
+            let staff = staff_access::enter(tx, &credential)?;
+            staff_access::require(tx, require)?;
+            let target = lock(tx)?;
+            staff_access::lock_photo_writer(tx, &staff)?;
+            staff_access::enter(tx, &credential)?;
+            staff_access::require(tx, require)?;
+            write(tx, target)
+        })
     }
 
     /// Like `run`, for the few use cases that commit more than once or call another service
@@ -364,9 +396,8 @@ pub fn header(req: &HttpRequest, name: &str) -> Option<String> {
 pub fn bearer_token(req: &HttpRequest) -> Option<String> {
     let value = header(req, AUTHORIZATION.as_str())?;
     let (scheme, token) = value.split_once(' ')?;
-    let valid = scheme.eq_ignore_ascii_case("bearer")
-        && !token.is_empty()
-        && !token.contains(char::is_whitespace);
+    let valid =
+        scheme.eq_ignore_ascii_case("bearer") && !token.is_empty() && !token.contains(is_space);
     valid.then(|| token.to_owned())
 }
 

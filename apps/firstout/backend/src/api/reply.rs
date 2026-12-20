@@ -6,7 +6,7 @@ use serde_json::json;
 
 use crate::{
     diagnostics::internal_failure_class,
-    domain::error::{Error, Kind},
+    domain::error::{Error, Issue, Kind},
 };
 
 /// What a handler returns.
@@ -74,10 +74,17 @@ impl ResponseError for Error {
                 }
                 answer
             }
-            Self::Invalid(issues) => answer.json(json!({"detail": issues})),
+            Self::Invalid(issues) => {
+                #[derive(Serialize)]
+                struct InvalidDetail<'a> {
+                    detail: &'a [Issue],
+                }
+                // Serializing directly preserves exact JSON numbers in input echoes.
+                answer.json(InvalidDetail { detail: issues })
+            }
             Self::Internal(cause) => {
                 tracing::error!(
-                    error_class = internal_failure_class(cause.as_ref()),
+                    error_class = &*internal_failure_class(cause.as_ref()),
                     "unhandled error"
                 );
                 answer

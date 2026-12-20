@@ -15,6 +15,7 @@ actix-multipart = { version = "0.7", default-features = false }
 actix-web = { version = "4.19.0", default-features = false, features = ["macros"] }
 base64 = "0.22"
 bcrypt = "0.17"
+bigdecimal = "0.4"
 blake2 = "0.10"
 chrono = { version = "0.4", features = ["serde"] }
 chrono-tz = "0.10"
@@ -24,26 +25,36 @@ diesel_migrations = "~2.3"
 firstout-schema = { path = "schema" }
 flate2 = "1"
 futures-util = { version = "0.3", default-features = false }
+getrandom = "0.4"
 hmac = "0.12"
-image = { version = "0.25", default-features = false, features = ["bmp", "gif", "jpeg", "png", "tiff", "webp"] }
+http = "1"
+http-body-util = "0.1"
+image = { version = "0.25", default-features = false, features = ["bmp", "gif", "jpeg", "png", "pnm", "tiff", "webp"] }
+jsonschema = { version = "0.58.6", default-features = false }
 jsonwebtoken = { version = "10.4.0", features = ["rust_crypto"] }
-libheif-rs = { version = "3.1", default-features = false, features = ["v1_17"] }
+libheif-rs = { version = "3.1", default-features = false, features = ["v1_19"] }
 lopdf = { version = "0.47", default-features = false }
 printpdf = { version = "0.13.4", default-features = false, features = ["jpeg", "png"] }
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
+rmcp = { version = "3.16.0", default-features = false, features = ["transport-streamable-http-server"] }
 rust_decimal = { version = "1", features = ["db-diesel2-postgres"] }
 serde = { version = "1", features = ["derive"] }
-serde_json = { version = "1", features = ["preserve_order"] }
+serde_json = { version = "1", features = ["preserve_order", "raw_value"] }
 sha2 = "0.10"
 subtle = "2"
 thiserror = "2"
+tiff = { version = "0.11", default-features = false }
 tokio = { version = "1", features = ["sync"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["json", "env-filter"] }
+unicode-general-category = "1.1"
 unicode-normalization = "0.1"
 utoipa = { version = "6", features = ["actix_extras", "chrono", "decimal", "preserve_order", "uuid"] }
 utoipa-actix-web = "0.2"
 uuid = { version = "1", features = ["v4", "v5", "serde"] }
+
+[build-dependencies]
+syn = { version = "2", features = ["full", "visit"] }
 
 # The target directory is shared by many checkouts, so keep artifacts small. Incremental
 # state for Diesel's types is about 3 GB per build variant of this crate.

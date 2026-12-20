@@ -3,7 +3,8 @@
 //! Python's `app/services/object_storage.py` over `libs/backend/storage`.
 
 use std::{
-    fs, io,
+    fs,
+    io::{self, Read},
     path::{Component, Path, PathBuf},
     sync::Arc,
     time::Duration,
@@ -17,7 +18,7 @@ use uuid::Uuid;
 
 use super::http::{HTTP, percent_encode};
 use crate::{
-    application::ports::Storage,
+    application::ports::{BoundedFile, Storage},
     config::Config,
     domain::{
         error::{Error, Result},
@@ -142,6 +143,17 @@ impl Storage for LocalStorage {
         missing_is_none(fs::read(self.locate(tenant, reference)?))
     }
 
+    fn read_bounded(&self, tenant: Uuid, reference: &str, limit: usize) -> Result<BoundedFile> {
+        let Some(file) = missing_is_none(fs::File::open(self.locate(tenant, reference)?))? else {
+            return Ok(BoundedFile::Missing);
+        };
+        let length = file.metadata().map_err(Error::internal)?.len();
+        if length > limit as u64 {
+            return Ok(BoundedFile::TooLarge);
+        }
+        read_capped(file, limit)
+    }
+
     fn overwrite(&self, tenant: Uuid, reference: &str, data: &[u8]) -> Result<()> {
         let path = self.locate(tenant, reference)?;
         if let Some(parent) = path.parent() {
@@ -184,6 +196,33 @@ fn missing_is_none<T>(result: io::Result<T>) -> Result<Option<T>> {
         Ok(value) => Ok(Some(value)),
         Err(cause) if cause.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(cause) => Err(Error::internal(cause)),
+    }
+}
+
+/// Works with short reads, unknown lengths and files that change while being read.
+fn read_capped(mut reader: impl Read, limit: usize) -> Result<BoundedFile> {
+    let mut bytes = Vec::new();
+    let mut chunk = [0; 8192];
+    loop {
+        let remaining = limit.saturating_sub(bytes.len());
+        let next = remaining.saturating_add(1).min(chunk.len());
+        let count = match reader.read(&mut chunk[..next]) {
+            Ok(0) => return Ok(BoundedFile::Bytes(bytes)),
+            Ok(count) => count,
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Err(_) => return Err(Error::internal("could not read stored file")),
+        };
+        if count > remaining {
+            return Ok(BoundedFile::TooLarge);
+        }
+        let needed = bytes.len() + count;
+        if needed > bytes.capacity() {
+            let capacity = needed.next_power_of_two().min(limit);
+            bytes
+                .try_reserve_exact(capacity - bytes.len())
+                .map_err(Error::internal)?;
+        }
+        bytes.extend_from_slice(&chunk[..count]);
     }
 }
 
@@ -263,9 +302,15 @@ impl BucketStorage {
         )
     }
 
-    /// `None` when the object does not exist.
-    fn send(&self, method: Method, key: &str, body: Option<&[u8]>) -> Result<Option<Vec<u8>>> {
+    /// A missing object is expected on lookup or delete. A write requires a successful response.
+    fn response(
+        &self,
+        method: Method,
+        key: &str,
+        body: Option<&[u8]>,
+    ) -> Result<Option<reqwest::blocking::Response>> {
         let url = self.signed_url(&method, key, 300, Utc::now());
+        let allow_missing = matches!(method, Method::GET | Method::HEAD | Method::DELETE);
         let mut request = HTTP.request(method, url).timeout(Duration::from_secs(60));
         if let Some(body) = body {
             request = request.body(body.to_vec());
@@ -275,15 +320,21 @@ impl BucketStorage {
             .send()
             .map_err(|cause| Error::internal(cause.without_url()))?;
         match response.status() {
-            StatusCode::NOT_FOUND => Ok(None),
-            status if status.is_success() => {
-                let bytes = response
-                    .bytes()
-                    .map_err(|cause| Error::internal(cause.without_url()))?;
-                Ok(Some(bytes.to_vec()))
-            }
+            StatusCode::NOT_FOUND if allow_missing => Ok(None),
+            status if status.is_success() => Ok(Some(response)),
             status => Err(StorageError::Refused(status.as_u16()).into()),
         }
+    }
+
+    fn send(&self, method: Method, key: &str, body: Option<&[u8]>) -> Result<Option<Vec<u8>>> {
+        self.response(method, key, body)?
+            .map(|response| {
+                response
+                    .bytes()
+                    .map(|bytes| bytes.to_vec())
+                    .map_err(|cause| Error::internal(cause.without_url()))
+            })
+            .transpose()
     }
 }
 
@@ -299,6 +350,20 @@ impl Storage for BucketStorage {
 
     fn read(&self, tenant: Uuid, reference: &str) -> Result<Option<Vec<u8>>> {
         self.send(Method::GET, &Self::key(tenant, reference)?, None)
+    }
+
+    fn read_bounded(&self, tenant: Uuid, reference: &str, limit: usize) -> Result<BoundedFile> {
+        let Some(response) = self.response(Method::GET, &Self::key(tenant, reference)?, None)?
+        else {
+            return Ok(BoundedFile::Missing);
+        };
+        if response
+            .content_length()
+            .is_some_and(|length| length > limit as u64)
+        {
+            return Ok(BoundedFile::TooLarge);
+        }
+        read_capped(response, limit)
     }
 
     fn overwrite(&self, tenant: Uuid, reference: &str, data: &[u8]) -> Result<()> {
@@ -358,6 +423,18 @@ mod tests {
     }
 
     #[test]
+    fn bounded_storage_read_detects_overflow_without_consuming_the_file() {
+        let mut unknown_length = io::Cursor::new(b"full photo data".as_slice());
+        assert!(matches!(
+            read_capped(&mut unknown_length, 4).unwrap(),
+            BoundedFile::TooLarge
+        ));
+        assert_eq!(unknown_length.position(), 5);
+        let exact = read_capped(b"foto".as_slice(), 4).unwrap();
+        assert!(matches!(exact, BoundedFile::Bytes(bytes) if bytes == b"foto"));
+    }
+
+    #[test]
     fn storage_namespaces_and_rejects_foreign_reference() {
         let folder = Folder::new();
         let storage = LocalStorage::new(&folder.0);
@@ -398,6 +475,60 @@ mod tests {
             aws_s3_url_style: style.map(str::to_owned),
             ..Config::default()
         })
+    }
+
+    #[test]
+    fn bucket_requires_success_for_put_even_when_the_object_is_missing() {
+        use std::{
+            io::{BufRead, BufReader, Write},
+            net::TcpListener,
+        };
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut storage = bucket(None);
+        storage.scheme = "http".into();
+        storage.host = listener.local_addr().unwrap().to_string();
+        let server = std::thread::spawn(move || {
+            for method in ["HEAD", "PUT", "PUT", "GET", "DELETE"] {
+                let (mut socket, _) = listener.accept().unwrap();
+                socket
+                    .set_read_timeout(Some(Duration::from_secs(5)))
+                    .unwrap();
+                let mut request = BufReader::new(&socket);
+                let mut line = String::new();
+                request.read_line(&mut line).unwrap();
+                assert_eq!(line.split_whitespace().next(), Some(method));
+                loop {
+                    line.clear();
+                    assert_ne!(request.read_line(&mut line).unwrap(), 0);
+                    if line == "\r\n" {
+                        break;
+                    }
+                }
+                if method == "PUT" {
+                    let mut body = [0; 4];
+                    request.read_exact(&mut body).unwrap();
+                    assert_eq!(&body, b"logo");
+                }
+                socket
+                    .write_all(
+                        b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                    )
+                    .unwrap();
+            }
+        });
+
+        let tenant = Uuid::new_v4();
+        let key = storage.reference(tenant, "logo.jpg").unwrap();
+        let created = storage.save(tenant, "logo.jpg", b"logo");
+        let replaced = storage.overwrite(tenant, &key, b"logo");
+        assert!(storage.read(tenant, &key).unwrap().is_none());
+        storage.delete(tenant, &key).unwrap();
+        server.join().unwrap();
+        for error in [created.unwrap_err(), replaced.unwrap_err()] {
+            assert!(matches!(error, Error::Internal(cause)
+                if matches!(cause.downcast_ref(), Some(StorageError::Refused(404)))));
+        }
     }
 
     #[test]

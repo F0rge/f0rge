@@ -1,6 +1,6 @@
 //! Company settings, the logo, and how customer documents print.
 
-use actix_web::{HttpRequest, get, patch, post, put};
+use actix_web::{FromRequest, HttpRequest, get, patch, post, put};
 use rust_decimal::Decimal;
 use serde::Serialize;
 use utoipa::ToSchema;
@@ -8,11 +8,15 @@ use utoipa_actix_web::service_config::ServiceConfig;
 use uuid::Uuid;
 
 use super::{
-    extract::{Form, FormFields, Json},
+    extract::{FormFields, Json},
     input::{Fault, Patch, StrictInt, ge, le, matches_pattern, max_length, min_length},
+    quotes::BinaryPdf,
     reply::{Reply, ok, pdf},
-    session::Staff,
-    stored_files::{StoredImage, stored_image},
+    session::{Staff, app_state, blocking},
+    stored_files::{
+        BinaryDownload, StoredImage, admit_photo_read, photo_decoder, photo_form,
+        stored_image_admitted,
+    },
 };
 use crate::{
     application::settings::{self, Company},
@@ -25,6 +29,7 @@ use crate::{
         },
         error::Error,
         permissions::Require,
+        stored_files::UPLOAD_LONGEST_EDGE,
         team_settings::{SequenceChange, SettingsChange},
         vat::vat_percent,
     },
@@ -138,7 +143,9 @@ pub struct DocumentSequenceResponse {
 #[derive(Debug, Serialize, ToSchema)]
 pub struct SettingsResponse {
     pub financial_year_start_month: i32,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub vat_rate: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub vat_percent: Decimal,
     pub home_currency: String,
     pub defaults_locked: bool,
@@ -156,7 +163,9 @@ pub struct SettingsResponse {
     pub payment_terms_days: i32,
     pub default_receive_location_id: Option<Uuid>,
     pub default_till_location_id: Option<Uuid>,
+    #[schema(value_type = Option<crate::domain::money::DecimalText>, inline)]
     pub max_till_discount_percent: Option<Decimal>,
+    #[schema(value_type = Option<crate::domain::money::DecimalText>, inline)]
     pub po_approval_threshold_zar: Option<Decimal>,
     pub session_ttl_hours: i32,
     pub till_hold_hours: i32,
@@ -267,31 +276,87 @@ struct LogoBody {
     responses((status = 200, body = SettingsResponse))
 )]
 #[post("/api/v1/settings/logo")]
-async fn upload_logo(staff: Staff, form: Form<LogoForm>) -> Reply {
-    let company = staff
-        .run_steps(Require::SETTINGS, form, |steps, (_, mut files)| {
-            let logo = files.take("logo");
-            let (content_type, data) = logo.map_or_else(Default::default, |logo| {
-                (logo.content_type.unwrap_or_default(), logo.data)
+async fn upload_logo(
+    staff: Staff,
+    request: HttpRequest,
+    payload: actix_web::web::Payload,
+) -> Reply {
+    let (upload, form) = photo_form::<LogoForm>(&request, payload, Require::SETTINGS).await?;
+    let (data, upload, original_rate, tenant) = staff
+        .run(Require::SETTINGS, form, move |tx, (_, mut files)| {
+            let (content_type, data) = files.take("logo").map_or_else(Default::default, |file| {
+                (file.content_type.unwrap_or_default(), file.data)
             });
-            let (company, replaced) =
-                steps.tx(|tx| settings::replace_logo(tx, &content_type, &data))?;
-            if let Some(key) = replaced {
-                let storage = &*steps.state().ports().storage;
-                settings::delete_logo(storage, company.0.team_id, &key);
-            }
-            Ok(company)
+            let original_rate = settings::check_logo_upload(tx, &content_type, &data)?;
+            Ok((data, upload, original_rate, tx.team_id()?))
         })
         .await?;
+    let decoder = photo_decoder(&request).await?;
+    let (jpeg, upload) = blocking(move || {
+        let jpeg = decoder
+            .resize_with_reserve(&data, UPLOAD_LONGEST_EDGE, data.capacity() - data.len())
+            .map_err(Error::internal)?;
+        Ok((jpeg, upload))
+    })
+    .await?;
+    let before = Staff::extract(&request).await?;
+    let after = Staff::extract(&request).await?;
+    let state = app_state(&request)?;
+    let company = blocking(move || {
+        let _admitted = upload;
+        let lock = |tx: &mut crate::application::Tx<'_>| {
+            if tx.team_id()? != tenant {
+                return Err(Error::unauthorized("Invalid membership"));
+            }
+            settings::lock_logo_write(tx)
+        };
+        before.write_photo(Require::SETTINGS, lock, |_, _| Ok(()))?;
+        let storage = &*state.ports().storage;
+        let key = settings::stage_logo(storage, tenant, &jpeg)?;
+        drop(jpeg);
+        let mut installed = false;
+        let result = after.write_photo(Require::SETTINGS, lock, |tx, _| {
+            let company = settings::replace_logo(tx, &key, original_rate)?;
+            installed = true;
+            Ok(company)
+        });
+        match result {
+            Ok((company, replaced)) => {
+                if let Some(old) = replaced.filter(|old| *old != key) {
+                    settings::delete_logo(storage, tenant, &old);
+                }
+                Ok(company)
+            }
+            Err(error) => {
+                // A failed commit acknowledgement can leave the row pointing at the new
+                // logo. Check under the same team lock before deleting a possibly live file.
+                let unused = !installed
+                    || state
+                        .tx(Some(tenant), |tx| {
+                            settings::lock_logo_write(tx)?;
+                            Ok(settings::logo_key(tx)?.as_deref() != Some(key.as_str()))
+                        })
+                        .unwrap_or(false);
+                if unused {
+                    settings::delete_logo(storage, tenant, &key);
+                } else {
+                    tracing::warn!("retaining staged logo after uncertain settings write");
+                }
+                Err(error)
+            }
+        }
+    })
+    .await?;
     ok(SettingsResponse::try_from(company)?)
 }
 
-#[utoipa::path(tag = "settings", responses((status = 200, body = Vec<u8>, content_type = "image/jpeg")))]
+#[utoipa::path(tag = "settings", responses((status = 200, body = inline(BinaryDownload), content_type = "image/jpeg")))]
 #[get("/api/v1/settings/logo")]
 async fn get_logo(staff: Staff, req: HttpRequest) -> Reply {
-    let (tenant, storage_key) = staff
-        .run(Require::STAFF, (), |tx, ()| {
-            Ok((tx.team_id()?, settings::logo_key(tx)?))
+    let admitted = admit_photo_read(&req)?;
+    let (tenant, storage_key, admitted) = staff
+        .run(Require::STAFF, (), move |tx, ()| {
+            Ok((tx.team_id()?, settings::logo_key(tx)?, admitted))
         })
         .await?;
     let logo = StoredImage {
@@ -301,7 +366,7 @@ async fn get_logo(staff: Staff, req: HttpRequest) -> Reply {
         size: None,
         immutable: false,
     };
-    stored_image(&req, logo).await
+    stored_image_admitted(&req, logo, admitted).await
 }
 
 // The document template.
@@ -357,7 +422,7 @@ input! {
         pub font: DocumentFont = DocumentFont::Sans;
         pub density: Density = Density::Comfortable;
         pub table_header: TableHeader = TableHeader::Band;
-        pub sections: Vec<DocumentSectionInput> = Vec::new(), [once_each];
+        pub sections: Vec<DocumentSectionInput> = Vec::new() => factory, [once_each];
         pub columns: DocumentColumnsInput = DocumentColumns::default().into();
         pub wording: DocumentWordingSetInput = DocumentWordingSet::default().into();
         pub footer: String = DocumentTemplate::default().footer, [max_length(MAX_FOOTER)];
@@ -501,7 +566,7 @@ async fn update_document_template(staff: Staff, body: Json<DocumentTemplateInput
     ok(DocumentTemplateResponse::from(saved))
 }
 
-#[utoipa::path(tag = "settings", responses((status = 200, body = Vec<u8>, content_type = "application/pdf")))]
+#[utoipa::path(tag = "settings", responses((status = 200, body = inline(BinaryPdf), content_type = "application/pdf")))]
 #[post("/api/v1/settings/document-template/preview")]
 async fn preview_document_template(staff: Staff, body: Json<DocumentTemplatePreview>) -> Reply {
     let file = staff

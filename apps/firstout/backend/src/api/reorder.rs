@@ -3,7 +3,6 @@
 use std::collections::HashMap;
 
 use actix_web::{get, post};
-use rust_decimal::Decimal;
 use serde_json::Value;
 use utoipa::openapi::{
     ObjectBuilder,
@@ -14,7 +13,7 @@ use uuid::Uuid;
 
 use super::{
     extract::Json,
-    input::{Fault, FromInput, Reader, SchemaRef, digits, gt, min_length},
+    input::{Fault, FromInput, Reader, SchemaRef, SpelledDecimal, digits, gt, min_length},
     reply::{Reply, created, ok},
     session::Staff,
 };
@@ -35,7 +34,7 @@ input! {
     #[derive(Debug)]
     pub struct ReorderFactoryUnitAmount {
         pub supplier_id: Uuid;
-        pub amount: Decimal, [digits(18, 4), gt(0)];
+        pub amount: SpelledDecimal, [digits(18, 4), gt(0)];
     }
 }
 
@@ -63,31 +62,20 @@ impl FromInput for FactoryAmountMap {
         reader: &mut Reader,
         rule: &dyn Fn(Self) -> Result<Self, Fault>,
     ) -> Option<Self> {
-        let Some(object) = value.as_object() else {
-            reader.refuse(
-                value,
-                Fault::new("dict_type", "Input should be a valid dictionary"),
-            );
-            return None;
-        };
-        let mut map = HashMap::new();
-        for (key, value) in object {
-            reader.within(key.as_str(), |reader| {
-                let id = reader.within("[key]", |reader| {
-                    Uuid::read(&Value::String(key.clone()), reader, &Ok)
-                });
-                let amount = ReorderFactoryUnitAmount::read(value, reader, &Ok);
-                if let (Some(id), Some(amount)) = (id, amount) {
-                    map.insert(
-                        id,
-                        FactoryAmount {
-                            supplier_id: amount.supplier_id,
-                            amount: amount.amount,
-                        },
-                    );
-                }
-            });
-        }
+        let map: HashMap<_, _> = reader
+            .uuid_entries::<ReorderFactoryUnitAmount>(value)?
+            .into_iter()
+            .map(|(key, amount)| {
+                (
+                    key,
+                    FactoryAmount {
+                        supplier_id: amount.supplier_id,
+                        amount: amount.amount.value,
+                        spelling: amount.amount.text,
+                    },
+                )
+            })
+            .collect();
         rule(Self(map))
             .map_err(|fault| reader.refuse(value, fault))
             .ok()
@@ -98,7 +86,7 @@ input! {
     #[derive(Debug)]
     pub struct ReorderDraftPoCreate {
         pub sku_ids: Vec<Uuid>, [min_length(1)];
-        pub factory_unit_amounts: FactoryAmountMap = FactoryAmountMap::default();
+        pub factory_unit_amounts: FactoryAmountMap = FactoryAmountMap::default() => factory;
     }
 }
 

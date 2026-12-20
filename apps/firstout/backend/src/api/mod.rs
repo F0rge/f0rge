@@ -16,6 +16,7 @@ use utoipa_actix_web::service_config::ServiceConfig;
 
 pub mod extract;
 pub mod input;
+pub mod ops_commerce;
 pub mod party_archive;
 pub mod portal_models;
 pub mod reply;
@@ -29,9 +30,12 @@ use input::REQUEST_MODEL;
 pub mod accounts;
 pub mod audit;
 pub mod auth;
+pub mod bank_imports;
+pub mod bank_rules;
 pub mod bills;
 pub mod books_events;
 pub mod books_periods;
+pub mod books_reports;
 pub mod catalogue_imports;
 pub mod catalogue_lists;
 pub mod category_accounts;
@@ -39,30 +43,50 @@ pub mod clerk_webhooks;
 pub mod cost_audit;
 pub mod credit_notes;
 pub mod curated_catalogue;
+pub mod customer_portal;
 pub mod customers;
+pub mod deliveries;
 pub mod document_intake;
 pub mod health;
+pub mod held_sales;
+pub mod home;
 pub mod inventory;
 pub mod journal_import;
 pub mod journals;
+pub mod laybys;
 pub mod locations;
+pub mod mcp;
+pub mod mcp_tokens;
 pub mod payments;
+pub mod picks;
 pub mod price_lists;
 pub mod proformas;
 pub mod purchase_orders;
+pub mod quotes;
+pub mod record_workspace;
 pub mod records;
 pub mod reorder;
+pub mod repeating_invoices;
+pub mod reports;
 pub mod roles;
+pub mod sales_orders;
 pub mod sales_staff;
 pub mod search;
 pub mod settings;
 pub mod skus;
 pub mod stock_adjustments;
+pub mod stock_returns;
 pub mod stocktakes;
+pub mod storefront_orders;
+pub mod storefront_refunds;
 pub mod suppliers;
 pub mod tax_invoices;
 pub mod tenant_signup;
+pub mod till;
+pub mod till_basket;
+pub mod transfers;
 pub mod users;
+pub mod vat201;
 
 /// Every route. A path with a fixed segment must be registered before one with a parameter
 /// in the same place, as in FastAPI.
@@ -71,9 +95,12 @@ pub fn configure(cfg: &mut ServiceConfig<'_>) {
     cfg.configure(accounts::configure)
         .configure(audit::configure)
         .configure(auth::configure)
+        .configure(bank_imports::configure)
+        .configure(bank_rules::configure)
         .configure(bills::configure)
         .configure(books_events::configure)
         .configure(books_periods::configure)
+        .configure(books_reports::configure)
         .configure(catalogue_imports::configure)
         .configure(catalogue_lists::configure)
         .configure(category_accounts::configure)
@@ -81,30 +108,50 @@ pub fn configure(cfg: &mut ServiceConfig<'_>) {
         .configure(cost_audit::configure)
         .configure(credit_notes::configure)
         .configure(curated_catalogue::configure)
+        .configure(customer_portal::configure)
         .configure(customers::configure)
+        .configure(deliveries::configure)
         .configure(document_intake::configure)
         .configure(health::configure)
+        .configure(held_sales::configure)
+        .configure(home::configure)
         .configure(inventory::configure)
         .configure(journal_import::configure)
         .configure(journals::configure)
+        .configure(laybys::configure)
         .configure(locations::configure)
+        .configure(mcp_tokens::configure)
+        .configure(ops_commerce::configure)
         .configure(payments::configure)
+        .configure(picks::configure)
         .configure(price_lists::configure)
         .configure(proformas::configure)
         .configure(purchase_orders::configure)
+        .configure(quotes::configure)
+        .configure(record_workspace::configure)
         .configure(records::configure)
         .configure(reorder::configure)
+        .configure(repeating_invoices::configure)
+        .configure(reports::configure)
         .configure(roles::configure)
+        .configure(sales_orders::configure)
         .configure(sales_staff::configure)
         .configure(search::configure)
         .configure(settings::configure)
         .configure(skus::configure)
         .configure(stock_adjustments::configure)
+        .configure(stock_returns::configure)
         .configure(stocktakes::configure)
+        .configure(storefront_orders::configure)
+        .configure(storefront_refunds::configure)
         .configure(suppliers::configure)
         .configure(tax_invoices::configure)
         .configure(tenant_signup::configure)
-        .configure(users::configure);
+        .configure(till::configure)
+        .configure(till_basket::configure)
+        .configure(transfers::configure)
+        .configure(users::configure)
+        .configure(vat201::configure);
 }
 
 /// The document without its routes; `app::create` adds those as it registers them.
@@ -120,6 +167,7 @@ pub fn openapi_base() -> OpenApi {
         .components(Some(
             ComponentsBuilder::new()
                 .schema_from::<PurchaseOrderStatus>()
+                .schema_from::<vat201::Vat201PeriodLock>()
                 .build(),
         ))
         .build()
@@ -129,6 +177,10 @@ pub fn openapi_base() -> OpenApi {
 /// model is required, because the server always sends it; request models keep their optional
 /// fields. And an operation ID is the function name, the path and the method.
 pub fn finish_document(mut document: OpenApi) -> OpenApi {
+    deliveries::document_optional_bodies(&mut document);
+    repeating_invoices::document_run_body(&mut document);
+    till::document_sale_discount_default(&mut document);
+    vat201::document_request_constraints(&mut document);
     let validation_response: RefOr<_> = ResponseBuilder::new()
         .description("Validation Error")
         .content(

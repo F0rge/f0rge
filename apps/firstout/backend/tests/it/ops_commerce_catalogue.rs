@@ -20,7 +20,8 @@ use crate::support::{
 };
 
 /// 1x1 PNG; the upload route resizes it to the stored JPEG.
-const TINY_PNG: &[u8] = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\
+pub(super) const TINY_PNG: &[u8] =
+    b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\
 \x08\x02\x00\x00\x00\x90wS\xde\x00\x00\x00\x0cIDATx\x9cc\x00\x01\
 \x00\x00\x05\x00\x01\r\n-\xb4\x00\x00\x00\x00IEND\xaeB`\x82";
 
@@ -214,6 +215,16 @@ async fn test_published_sku_is_scoped_and_does_not_leak_operational_fields() {
 
 #[actix_web::test]
 async fn test_machine_photo_route_serves_only_published_photos_and_token_tracks_the_photo() {
+    machine_photo_contract("sku.png", "image/png", TINY_PNG).await;
+}
+
+#[actix_web::test]
+async fn valid_staff_upload_matches_machine_photo_contract() {
+    let photo = crate::support::factories::photos::jpeg(8, 8, 80);
+    machine_photo_contract("sku.jpg", "image/jpeg", &photo).await;
+}
+
+async fn machine_photo_contract(filename: &str, media_type: &str, bytes: &[u8]) {
     let app = TestApp::new().await;
     let owner = app.owner().await;
     let shop = shop_with(&app, |c| c.ops_commerce_photo_tokens_enabled = true).await;
@@ -233,7 +244,7 @@ async fn test_machine_photo_route_serves_only_published_photos_and_token_tracks_
     // Unpublished with no photo, then unpublished with a photo: both are not found.
     assert_eq!(shop.get(&photo_route).await.status(), 404);
     let upload = owner.request(Method::POST, &format!("{path}/photo"));
-    let files = [("photo", "sku.png", "image/png", TINY_PNG)];
+    let files = [("photo", filename, media_type, bytes)];
     assert_eq!(upload.multipart(&[], &files).send().await.status(), 200);
     assert_eq!(shop.get(&photo_route).await.status(), 404);
     publish(&app, sku_id);
@@ -570,5 +581,64 @@ async fn test_feed_sends_shop_subcategory_only_when_requested_and_on_the_shop() 
     assert_eq!(
         field(&curated, "shop_subcategory"),
         BTreeMap::from([("SC-CORNER", "Corner sofas")])
+    );
+}
+
+/// Python tests the stored keys for truth: a blank one is no photo, and slot 6 needs slot 5.
+#[actix_web::test]
+async fn blank_photo_keys_are_absent_from_the_feed_and_the_photo_route() {
+    let app = TestApp::new().await;
+    let blank = json!({
+        "storefront_published": true,
+        "gallery_photo_keys": ["photos/front.jpg", "photos/side.jpg", "photos/back.jpg"],
+        "setting_photo_storage_key": "",
+        "detail_photo_storage_key": "",
+        "second_detail_photo_storage_key": "photos/second-detail.jpg",
+    });
+    let sku_id = shop_sku(&app, "BLANK-KEYS", None, blank);
+    let shop = shop(&app, false).await;
+    let query = "?catalogue_version=2&include_setting_photo=true&include_detail_photo=true\
+                 &include_second_detail_photo=true";
+    let row = &products(&shop, query).await["BLANK-KEYS"];
+    assert_eq!(
+        row["gallery_photo_tokens"],
+        json!(["front", "side", "back"])
+    );
+    for token in [
+        "setting_photo_token",
+        "detail_photo_token",
+        "second_detail_photo_token",
+    ] {
+        assert_eq!(row.get(token), Some(&Value::Null), "{token}");
+    }
+    for slot in [4, 5, 6] {
+        let photo = format!("{PRODUCTS}/{sku_id}/photo?slot={slot}");
+        assert_eq!(shop.get(&photo).await.status(), 404, "slot {slot}");
+    }
+}
+
+/// The shop names a variant from its options in the order they arrive: PostgreSQL's order for
+/// a stored object, shorter names first, and not the alphabet.
+#[actix_web::test]
+async fn the_feed_keeps_the_stored_order_of_variant_options() {
+    let app = TestApp::new().await;
+    let sku_id = shop_sku(&app, "ORDERED", None, json!({"storefront_published": true}));
+    let group = json!({
+        "title": "Ordered chair",
+        "options": {"Colour": ["Sand"], "Size": ["Large"]},
+        "storefront_published": true,
+    });
+    let variant = json!({
+        "product_group_id": insert(&app, "product_groups", group),
+        "source_sku_id": sku_id,
+        "options": {"Colour": "Sand", "Size": "Large"},
+        "option_signature": "ordered",
+    });
+    insert(&app, "product_group_variants", variant);
+    let row = only_product(&shop(&app, false).await).await;
+    let options: Vec<_> = row["options"].as_object().unwrap().iter().collect();
+    assert_eq!(
+        json!(options),
+        json!([["Size", "Large"], ["Colour", "Sand"]])
     );
 }

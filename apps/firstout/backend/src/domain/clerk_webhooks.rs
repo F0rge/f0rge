@@ -11,7 +11,10 @@ use hmac::{Hmac, Mac};
 use serde_json::Value;
 use sha2::Sha256;
 
-use super::error::{Error, Result};
+use super::{
+    error::{Error, Result},
+    text::strip,
+};
 
 /// How far the sender's clock may be off. An older event is a replay.
 const TOLERANCE: Duration = Duration::from_secs(5 * 60);
@@ -68,8 +71,7 @@ fn is_signed(secret: &str, delivery: &Delivery, payload: &[u8], now: i64) -> boo
     if id.is_empty() || signature.is_empty() {
         return false;
     }
-    let Some(sent) = timestamp
-        .trim()
+    let Some(sent) = strip(timestamp)
         .parse::<f64>()
         .ok()
         .filter(|sent| (sent - now as f64).abs() <= TOLERANCE.as_secs_f64())

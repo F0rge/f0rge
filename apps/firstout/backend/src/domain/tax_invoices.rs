@@ -20,6 +20,7 @@ use super::{
     printed_document::{DocumentData, DocumentLine, DocumentParty, DocumentStatus},
     settlement::{SettlementStatus, invoice_balance, invoice_settlement_status, is_fully_credited},
     skus::Sku,
+    text::strip,
     time::{Timestamp, UtcTimestamp},
     vat::ex_to_inc,
 };
@@ -311,7 +312,7 @@ impl InvoiceRequest {
 #[derive(Debug, Clone)]
 pub struct RequestedLine {
     pub description: String,
-    pub qty: i32,
+    pub qty: i64,
     /// A typed unit: needed without a SKU, and a price override with one.
     pub unit_ex_vat: Option<Decimal>,
     pub sku_id: Option<Uuid>,
@@ -335,7 +336,7 @@ pub struct InvoiceChange {
 
 /// Typed text without surrounding blanks, or nothing.
 pub fn tidy_note(note: Option<&str>) -> Option<String> {
-    let note = note?.trim();
+    let note = strip(note?);
     (!note.is_empty()).then(|| note.to_owned())
 }
 
@@ -348,13 +349,19 @@ pub struct InvoiceListItem {
     pub customer_name: String,
     pub issue_date: NaiveDate,
     pub due_date: Option<NaiveDate>,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub subtotal_ex_vat: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub vat_amount: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub total_inc_vat: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub amount_paid: Decimal,
     /// Credit notes against the invoice. The balance is the total less what was paid and
     /// credited, and negative when the customer is in credit.
+    #[schema(value_type = String, pattern = r"^(?!^[-+.]*$)[+-]?0*\d*\.?\d*$", default = "0")]
     pub amount_credited: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub balance: Decimal,
     pub payment_status: InvoiceSettlement,
     pub on_account: bool,
@@ -408,13 +415,19 @@ pub struct InvoiceLineResponse {
     pub id: Uuid,
     pub description: String,
     pub qty: i32,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub unit_ex_vat: Decimal,
     /// At the document's VAT rate, as the PDF prints it.
+    #[schema(value_type = String, pattern = r"^(?!^[-+.]*$)[+-]?0*\d*\.?\d*$")]
     pub unit_inc_vat: Decimal,
     /// `None` on lines from before discounts were kept: their unit is already net.
+    #[schema(value_type = Option<crate::domain::money::DecimalText>, inline)]
     pub discount_percent: Option<Decimal>,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub ex_vat: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub inc_vat: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub vat_amount: Decimal,
     pub sort_order: i32,
     pub sku_id: Option<Uuid>,
@@ -434,15 +447,22 @@ pub struct InvoiceResponse {
     pub customer_name: String,
     pub issue_date: NaiveDate,
     pub due_date: Option<NaiveDate>,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub subtotal_ex_vat: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub vat_amount: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub total_inc_vat: Decimal,
     /// The rate the amounts use (0.15 is 15%), stored with the document.
+    #[schema(value_type = String, pattern = r"^(?!^[-+.]*$)[+-]?0*\d*\.?\d*$")]
     pub vat_rate: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub amount_paid: Decimal,
     /// Credit notes against the invoice. The balance is the total less what was paid and
     /// credited, and negative when the customer is in credit.
+    #[schema(value_type = String, pattern = r"^(?!^[-+.]*$)[+-]?0*\d*\.?\d*$", default = "0")]
     pub amount_credited: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub balance: Decimal,
     pub payment_status: InvoiceSettlement,
     pub on_account: bool,
@@ -525,12 +545,16 @@ impl InvoiceResponse {
 /// Imports count nowhere: they carry no balance. Invoices staff archived are still owed.
 #[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
 pub struct InvoiceSummary {
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub outstanding_zar: Decimal,
     pub outstanding_count: i64,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub overdue_zar: Decimal,
     pub overdue_count: i64,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub on_statement_zar: Decimal,
     pub on_statement_count: i64,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub paid_this_month_zar: Decimal,
     pub paid_this_month_count: i64,
 }

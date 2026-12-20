@@ -1,5 +1,6 @@
 //! Every integration test, in one binary. `tests/test_foo.py` becomes `tests/it/foo.rs`.
 
+mod input_validation;
 mod support;
 
 // One line per module, sorted.
@@ -55,6 +56,7 @@ mod document_numbering;
 mod document_template;
 mod foundation;
 mod fractional_inventory;
+mod fulfilment_live;
 mod health;
 mod held_sale_reservations;
 mod held_sales;
@@ -97,6 +99,9 @@ mod ops_commerce_catalogue;
 mod ops_commerce_hold_contract_746;
 mod ops_commerce_orders;
 mod ops_commerce_reservations;
+mod orders_boundaries;
+mod orders_conformance;
+mod orders_live;
 mod partial_payments;
 mod parties;
 mod party_archive;
@@ -116,7 +121,10 @@ mod purchase_orders;
 mod quote_conversion;
 mod quotes;
 mod record_workspace;
+mod record_workspace_checkpoints;
 mod record_workspace_index;
+mod record_workspace_precision;
+mod record_workspace_races;
 mod record_workspace_reports;
 mod record_workspace_snapshot;
 mod records_api;

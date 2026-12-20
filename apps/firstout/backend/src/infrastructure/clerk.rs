@@ -4,6 +4,8 @@
 
 use std::{
     collections::HashMap,
+    future::Future,
+    pin::Pin,
     sync::Mutex,
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -164,6 +166,8 @@ pub struct ClerkApi {
     base: String,
     secret: String,
     sign_up_url: String,
+    mcp_http: Option<reqwest::Client>,
+    mcp_slots: tokio::sync::Semaphore,
 }
 
 impl ClerkApi {
@@ -177,7 +181,49 @@ impl ClerkApi {
             base: base.to_owned(),
             secret: config.clerk_secret_key.clone(),
             sign_up_url: format!("{}/sign-up", config.app_url()),
+            mcp_http: reqwest::Client::builder()
+                .redirect(reqwest::redirect::Policy::none())
+                .build()
+                .ok(),
+            mcp_slots: tokio::sync::Semaphore::new(8),
         }
+    }
+
+    /// One cancellable GET. The caller budgets both requests and response bodies together.
+    async fn mcp_get(&self, path: &str, query: &[(&str, &str)]) -> Result<Option<Value>> {
+        const MAX_PROVIDER_BODY: usize = 1024 * 1024;
+        let client = self
+            .mcp_http
+            .as_ref()
+            .filter(|_| !self.secret.is_empty())
+            .ok_or_else(request_failed)?;
+        let mut response = client
+            .get(format!("{}{path}", self.base))
+            .bearer_auth(&self.secret)
+            .query(query)
+            .send()
+            .await
+            .map_err(|_| request_failed())?;
+        if response.status() == StatusCode::NOT_FOUND {
+            return Ok(None);
+        }
+        if !response.status().is_success()
+            || response
+                .content_length()
+                .is_some_and(|size| size > MAX_PROVIDER_BODY as u64)
+        {
+            return Err(request_failed());
+        }
+        let mut body = Vec::new();
+        while let Some(chunk) = response.chunk().await.map_err(|_| request_failed())? {
+            if chunk.len() > MAX_PROVIDER_BODY - body.len() {
+                return Err(request_failed());
+            }
+            body.extend_from_slice(&chunk);
+        }
+        serde_json::from_slice(&body)
+            .map(Some)
+            .map_err(|_| request_failed())
     }
 
     /// `None` when Clerk answers 404.
@@ -345,6 +391,44 @@ fn record_id(record: &Value) -> Result<String> {
         .ok_or_else(|| Error::external("Clerk returned an invalid response"))
 }
 
+fn profile_active(profile: Option<Value>, subject: &str) -> Result<bool> {
+    let Some(profile) = profile else {
+        return Ok(false);
+    };
+    if profile["id"] != subject {
+        return Err(Error::external("Clerk returned an invalid user"));
+    }
+    let invalid_status = || Error::external("Clerk returned an invalid user status");
+    for (name, default) in [
+        ("banned", None),
+        ("locked", None),
+        ("deprovisioned", Some(false)),
+    ] {
+        let blocked = match profile.get(name) {
+            None => default,
+            Some(value) => value.as_bool(),
+        };
+        if blocked.ok_or_else(invalid_status)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+fn membership_active(members: Option<Value>, subject: &str) -> Result<bool> {
+    let members = match members {
+        None => return Ok(false),
+        Some(Value::Object(mut body)) => body.remove("data"),
+        body => body,
+    };
+    let Some(Value::Array(members)) = members else {
+        return Err(Error::external("Clerk returned an invalid membership list"));
+    };
+    Ok(members
+        .iter()
+        .any(|member| member_subject(member) == Some(subject)))
+}
+
 impl IdentityProvider for ClerkApi {
     fn session_active(&self, session_id: &str) -> Result<bool> {
         let path = format!("/sessions/{}", segment(session_id));
@@ -365,39 +449,32 @@ impl IdentityProvider for ClerkApi {
 
     fn staff_access_active(&self, subject: &str, organisation: &str) -> Result<bool> {
         let path = format!("/users/{}", segment(subject));
-        let Some(profile) = self.request(&Method::GET, &path, None, &[])? else {
+        if !profile_active(self.request(&Method::GET, &path, None, &[])?, subject)? {
             return Ok(false);
-        };
-        if profile["id"] != subject {
-            return Err(Error::external("Clerk returned an invalid user"));
-        }
-        let invalid_status = || Error::external("Clerk returned an invalid user status");
-        for (name, default) in [
-            ("banned", None),
-            ("locked", None),
-            ("deprovisioned", Some(false)),
-        ] {
-            let blocked = match profile.get(name) {
-                None => default,
-                Some(value) => value.as_bool(),
-            };
-            if blocked.ok_or_else(invalid_status)? {
-                return Ok(false);
-            }
         }
         let path = format!("/organizations/{}/memberships", segment(organisation));
         let query = [("user_id", subject.to_owned()), ("limit", "1".to_owned())];
-        let members = match self.request(&Method::GET, &path, None, &query)? {
-            None => return Ok(false),
-            Some(Value::Object(mut body)) => body.remove("data"),
-            body => body,
-        };
-        let Some(Value::Array(members)) = members else {
-            return Err(Error::external("Clerk returned an invalid membership list"));
-        };
-        Ok(members
-            .iter()
-            .any(|member| member_subject(member) == Some(subject)))
+        membership_active(self.request(&Method::GET, &path, None, &query)?, subject)
+    }
+
+    fn mcp_staff_access_active<'a>(
+        &'a self,
+        subject: &'a str,
+        organisation: &'a str,
+    ) -> Pin<Box<dyn Future<Output = Result<bool>> + Send + 'a>> {
+        Box::pin(async move {
+            let _slot = self.mcp_slots.try_acquire().map_err(|_| {
+                tracing::warn!(stage = "mcp_authentication", category = "provider_busy");
+                request_failed()
+            })?;
+            let path = format!("/users/{}", segment(subject));
+            if !profile_active(self.mcp_get(&path, &[]).await?, subject)? {
+                return Ok(false);
+            }
+            let path = format!("/organizations/{}/memberships", segment(organisation));
+            let query = [("user_id", subject), ("limit", "1")];
+            membership_active(self.mcp_get(&path, &query).await?, subject)
+        })
     }
 
     fn organisation(&self, org_id: &str) -> Result<Option<Value>> {

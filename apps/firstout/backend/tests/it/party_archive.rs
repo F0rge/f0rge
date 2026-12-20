@@ -116,9 +116,6 @@ fn schedule_body(customer_id: &str) -> Value {
     body
 }
 
-/// The Python test has a sixth case, sales orders, which calls the service: no staff route
-/// creates one without a quote. It is a unit test beside the use case that replaces
-/// `SalesOrdersService.create_draft`.
 #[actix_web::test]
 async fn test_new_customer_documents_reject_archive() {
     for document in [
@@ -162,6 +159,37 @@ async fn test_new_customer_documents_reject_archive() {
             "{document}"
         );
     }
+}
+
+/// A staff sales order originates from a quote, so Python calls the draft service directly.
+#[actix_web::test]
+async fn test_new_customer_documents_reject_archive_sales_orders() {
+    use firstout_backend::{
+        application::sales_orders,
+        domain::{error::Kind, sales_orders::OrderLineInput},
+    };
+
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let customer = party(&owner, "customers", json!({})).await;
+    let id = text(&customer["id"]);
+    archive_party(&owner, "customers", id, true)
+        .await
+        .expect(200);
+    let id = id.parse().unwrap();
+    let line = OrderLineInput {
+        sku_id: Uuid::new_v4(),
+        qty: 1,
+        notes: None,
+    };
+    let error = app
+        .state()
+        .tx(Some(app.team_id()), |tx| {
+            sales_orders::create_draft(tx, id, &[line], None, None)
+        })
+        .unwrap_err();
+    assert!(error.is(Kind::Validation));
+    assert!(error.to_string().contains("Restore this customer"));
 }
 
 #[actix_web::test]

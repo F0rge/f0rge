@@ -1,7 +1,7 @@
 //! V2-S4 catalogue CSV import.
 
 use actix_web::http::Method;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::support::{
     Client, Response, TestApp,
@@ -152,6 +152,65 @@ async fn test_increase_from_zero_without_cost_errors() {
     let commit = import(&owner, "commit", &csv, Some(soh)).await;
     assert_eq!(commit.status(), 400);
     assert!(commit.detail().to_lowercase().contains("unit cost"));
+}
+
+/// The whole answer, as the Python app gave it: every fault in the order of the endpoint's
+/// parameters, with what FastAPI shows of a file that came where text belongs.
+#[actix_web::test]
+async fn catalogue_csv_lists_every_wrong_part_with_the_file_that_came_for_text() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let map = ("map.json", "application/json", br#"{"our_ref": "SKU"}"#);
+    let file_as_text = |name: &str| {
+        json!({
+            "type": "string_type", "loc": ["body", name], "msg": "Input should be a valid string",
+            "input": {
+                "filename": map.0, "size": map.2.len(), "_max_mem_size": 1048576,
+                "file": {"_file": {}, "_max_size": 1048576, "_rolled": false, "_TemporaryFileArgs": {
+                    "mode": "w+b", "buffering": -1, "suffix": null, "prefix": null,
+                    "encoding": null, "newline": null, "dir": null, "errors": null,
+                }},
+                "headers": {
+                    "content-disposition": format!("form-data; name=\"{name}\"; filename=\"{}\"", map.0),
+                    "content-type": map.1,
+                },
+            },
+        })
+    };
+    let text_as_file = |name: &str| {
+        json!({
+            "type": "value_error", "loc": ["body", name], "input": "typed", "ctx": {"error": {}},
+            "msg": "Value error, Expected UploadFile, received: <class 'str'>",
+        })
+    };
+    let missing = json!({"type": "missing", "loc": ["body", "inventory"], "msg": "Field required", "input": null});
+    for step in ["preview", "commit"] {
+        let send = async |data: &[(&str, &str)], names: &[&str]| {
+            let files: Vec<_> = names
+                .iter()
+                .map(|name| (*name, map.0, map.1, map.2.as_slice()))
+                .collect();
+            let request = owner.request(Method::POST, &format!("/api/v1/imports/{step}"));
+            request.multipart(data, &files).send().await.expect(422)["detail"].clone()
+        };
+        assert_eq!(
+            send(
+                &[("soh", "typed"), ("inventory", "typed")],
+                &["soh_map", "inventory_map"]
+            )
+            .await,
+            json!([
+                text_as_file("inventory"),
+                text_as_file("soh"),
+                file_as_text("inventory_map"),
+                file_as_text("soh_map"),
+            ])
+        );
+        assert_eq!(
+            send(&[], &["soh_map"]).await,
+            json!([missing, file_as_text("soh_map")])
+        );
+    }
 }
 
 #[actix_web::test]

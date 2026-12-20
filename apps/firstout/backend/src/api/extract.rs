@@ -7,7 +7,7 @@
 mod json_diagnostic;
 
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     marker::PhantomData,
     pin::Pin,
     rc::Rc,
@@ -18,25 +18,35 @@ use actix_web::{
     FromRequest, HttpMessage, HttpRequest,
     dev::Payload,
     error::PayloadError,
-    http::header::{CONTENT_TYPE, HeaderMap},
+    http::header::{CONTENT_LENGTH, CONTENT_TYPE, HeaderMap},
     mime,
     web::Bytes,
 };
+use chrono::{DateTime, Utc};
 use futures_util::{Stream, StreamExt, future::LocalBoxFuture, stream};
 use serde_json::{Map, Value, json};
 
-use super::input::{Fault, FromInput, Reader, ge, le};
+use super::input::{Fault, FromInput, Reader, WideIntegers, ge, le};
 use crate::domain::{
     error::{Error, Issue, Result},
     page::PageParams,
+    stored_files::MAX_PHOTO_INPUT_BYTES,
     text::strip,
 };
 
 /// The largest request body. Each upload route has its own, smaller limit.
 const MAX_BODY: usize = 64 * 1024 * 1024;
+
 // Starlette's multipart defaults. Smaller file size limits belong to the upload use case.
 const MAX_FORM_PARTS_OF_EACH_KIND: usize = 1000;
 const MAX_FORM_TEXT: usize = 1024 * 1024;
+
+const PHOTO_FORM_PARTS: usize = 16;
+const PHOTO_FORM_TEXT: usize = 8 * 1024;
+const PHOTO_MULTIPART_WIRE: usize = MAX_PHOTO_INPUT_BYTES + 64 * 1024;
+const MULTIPART_METADATA: usize = 16 * 1024;
+const MULTIPART_CHUNK: usize = 4 * 1024;
+const PHOTO_FILE_SLACK: usize = 64 * 1024;
 
 /// Raw request values that can be validated later.
 pub trait Input: Send + 'static {
@@ -48,6 +58,21 @@ pub fn validate<I: Input>(input: I) -> Result<I::Out> {
     let mut reader = Reader::default();
     let value = input.read(&mut reader);
     reader.finish(value)
+}
+
+/// An input read at a known time, for the rules that compare a date with now.
+pub struct At<I> {
+    pub now: DateTime<Utc>,
+    pub input: I,
+}
+
+impl<I: Input> Input for At<I> {
+    type Out = I::Out;
+
+    fn read(self, reader: &mut Reader) -> Option<I::Out> {
+        reader.now = self.now;
+        self.input.read(reader)
+    }
 }
 
 macro_rules! tuple_input {
@@ -72,7 +97,7 @@ tuple_input!(A, B, C);
 
 /// A JSON body.
 pub struct Json<T> {
-    value: Value,
+    body: DecodedBody,
     shape: PhantomData<fn() -> T>,
 }
 
@@ -80,25 +105,39 @@ impl<T: FromInput<Inner = T> + Send + 'static> Input for Json<T> {
     type Out = T;
 
     fn read(self, reader: &mut Reader) -> Option<T> {
-        reader.within("body", |reader| {
-            if self.value.is_null() {
+        reader.with_body(self.body.wide, |reader| {
+            if self.body.value.is_null() {
                 reader.refuse(&Value::Null, Fault::new("missing", "Field required"));
                 return None;
             }
-            T::read(&self.value, reader, &Ok)
+            T::read(&self.body.value, reader, &Ok)
         })
     }
 }
 
-/// A JSON body that may be left out: `body: Optional[X] = None`.
-impl<T: FromInput<Inner = T> + Send + 'static> Input for Option<Json<T>> {
+/// A missing body or a JSON null is allowed. Malformed JSON and payload errors
+/// are returned to Actix. Its blanket `Option<T>` extractor would swallow them.
+pub struct OptionalJson<T>(Json<T>);
+
+impl<T: FromInput<Inner = T> + Send + 'static> Input for OptionalJson<T> {
     type Out = Option<T>;
 
-    fn read(self, reader: &mut Reader) -> Option<Option<T>> {
-        match self {
-            Some(body) if !body.value.is_null() => body.read(reader).map(Some),
-            _ => Some(None),
+    fn read(self, reader: &mut Reader) -> Option<Self::Out> {
+        if self.0.body.value.is_null() {
+            Some(None)
+        } else {
+            self.0.read(reader).map(Some)
         }
+    }
+}
+
+impl<T: 'static> FromRequest for OptionalJson<T> {
+    type Error = Error;
+    type Future = LocalBoxFuture<'static, Result<Self>>;
+
+    fn from_request(req: &HttpRequest, payload: &mut Payload) -> Self::Future {
+        let body = Json::<T>::from_request(req, payload);
+        Box::pin(async move { body.await.map(Self) })
     }
 }
 
@@ -112,7 +151,7 @@ impl<T: 'static> FromRequest for Json<T> {
         Box::pin(async move {
             let body = read_body(payload).await?;
             Ok(Self {
-                value: parse_body(&body, is_json)?,
+                body: parse_body(&body, is_json)?,
                 shape: PhantomData,
             })
         })
@@ -123,28 +162,56 @@ impl<T: 'static> FromRequest for Json<T> {
 /// `application/*+json` enable JSON decoding, even for JSON-looking bytes.
 fn is_json(content_type: &str) -> bool {
     let kind = content_type.trim().to_ascii_lowercase();
-    kind == "application/json" || (kind.starts_with("application/") && kind.ends_with("+json"))
+    // Python's header parser takes a type with a second slash for plain text.
+    kind.strip_prefix("application/").is_some_and(|subtype| {
+        subtype == "json" || (subtype.ends_with("+json") && !subtype.contains('/'))
+    })
 }
 
-fn parse_body(body: &[u8], is_json: bool) -> Result<Value> {
+struct DecodedBody {
+    value: Value,
+    wide: Option<WideIntegers>,
+}
+
+fn invalid_json((position, reason): (usize, &'static str)) -> Error {
+    Error::Invalid(vec![Issue {
+        kind: "json_invalid".into(),
+        loc: vec![json!("body"), json!(position)],
+        msg: "JSON decode error".into(),
+        input: json!({}).into(),
+        ctx: Some(json!({"error": reason})),
+    }])
+}
+
+fn parse_body(body: &[u8], is_json: bool) -> Result<DecodedBody> {
     if body.is_empty() {
-        return Ok(Value::Null);
+        return Ok(DecodedBody {
+            value: Value::Null,
+            wide: None,
+        });
     }
     if !is_json {
-        return Ok(Value::String(String::from_utf8_lossy(body).into_owned()));
+        return Ok(DecodedBody {
+            value: Value::String(String::from_utf8_lossy(body).into_owned()),
+            wide: None,
+        });
     }
     let text = std::str::from_utf8(body.strip_prefix(b"\xef\xbb\xbf").unwrap_or(body))
         .map_err(|_| broken_body())?;
-    serde_json::from_str(text).map_err(|cause| {
-        let (position, reason) = json_diagnostic::describe(text, &cause);
-        Error::Invalid(vec![Issue {
-            kind: "json_invalid".into(),
-            loc: vec![json!("body"), json!(position)],
-            msg: "JSON decode error".into(),
-            input: json!({}),
-            ctx: Some(json!({"error": reason})),
-        }])
-    })
+    let mut value = serde_json::from_str(text)
+        .map_err(|cause| invalid_json(json_diagnostic::describe(text, &cause)))?;
+    let wide = json_diagnostic::repair_numbers(text, &mut value).map_err(invalid_json)?;
+    Ok(DecodedBody { value, wide })
+}
+
+/// Run the ordinary exact JSON decoder before collecting the MCP receipt values.
+pub(super) fn mcp_decoded_model<T: FromInput<Inner = T>>(
+    raw: &[u8],
+) -> Result<super::input::CapturedInput> {
+    let body = parse_body(raw, true)?;
+    let mut reader = Reader::capturing(json!({"body": body.value}));
+    let parsed = reader.with_body(body.wide, |reader| T::read(&body.value, reader, &Ok));
+    reader.serialized(parsed)
 }
 
 /// The whole body, for routes that check a signature over it.
@@ -296,7 +363,7 @@ pub trait FromPairs: FromInput<Inner = Self> {
         // FastAPI reads each parameter alone, so a missing one has no surrounding object.
         reader.absorb(found, |issue| {
             if issue.kind == "missing" && issue.loc.len() == 2 {
-                issue.input = Value::Null;
+                issue.input = Value::Null.into();
             }
         });
         value
@@ -424,25 +491,66 @@ impl<T: 'static> FromRequest for Form<T> {
     type Future = LocalBoxFuture<'static, Result<Self>>;
 
     fn from_request(req: &HttpRequest, payload: &mut Payload) -> Self::Future {
+        Self::collect(req, payload.take(), FormProfile::Ordinary)
+    }
+}
+
+#[derive(Clone, Copy)]
+enum FormProfile {
+    Ordinary,
+    Photo,
+}
+
+impl<T: 'static> Form<T> {
+    /// The common collector with tighter wire and multipart limits for a single photo.
+    pub(super) fn collect_photo(
+        req: &HttpRequest,
+        payload: Payload,
+    ) -> LocalBoxFuture<'static, Result<Self>> {
+        Self::collect(req, payload, FormProfile::Photo)
+    }
+
+    fn collect(
+        req: &HttpRequest,
+        payload: Payload,
+        profile: FormProfile,
+    ) -> LocalBoxFuture<'static, Result<Self>> {
         let headers = req.headers().clone();
-        let payload = payload.take();
         Box::pin(async move {
             let kind = headers
                 .get(CONTENT_TYPE)
                 .and_then(|value| value.to_str().ok())
                 .unwrap_or_default();
             let media_type = kind.split(';').next().unwrap_or_default().trim();
-            let uploads = if media_type.eq_ignore_ascii_case("multipart/form-data") {
+            let multipart = media_type.eq_ignore_ascii_case("multipart/form-data");
+            let wire_limit = match (profile, multipart) {
+                (FormProfile::Ordinary, _) => MAX_BODY,
+                (FormProfile::Photo, true) => PHOTO_MULTIPART_WIRE,
+                (FormProfile::Photo, false) => PHOTO_FORM_TEXT,
+            };
+            if matches!(profile, FormProfile::Photo)
+                && headers
+                    .get(CONTENT_LENGTH)
+                    .and_then(|value| value.to_str().ok()?.parse::<u64>().ok())
+                    .is_some_and(|length| length > wire_limit as u64)
+            {
+                return Err(form_payload_error(PayloadError::Overflow));
+            }
+            let uploads = if multipart {
                 let content_type = kind.parse::<mime::Mime>().map_err(|_| broken_body())?;
                 let boundary = content_type
                     .get_param(mime::BOUNDARY)
                     .filter(|value| !value.as_str().is_empty())
                     .ok_or_else(|| Error::validation("Missing boundary in multipart."))?;
-                read_multipart(&headers, boundary.as_str(), payload, MAX_BODY).await?
+                let boundary = boundary.as_str();
+                if boundary.len() > 70 || boundary.ends_with(' ') {
+                    return Err(broken_body());
+                }
+                read_multipart(&headers, boundary, payload, wire_limit, profile).await?
             } else if media_type.eq_ignore_ascii_case("application/x-www-form-urlencoded") {
-                read_urlencoded(FormBody::new(payload, MAX_BODY)).await?
+                read_urlencoded(FormBody::new(payload, wire_limit)).await?
             } else {
-                FormBody::new(payload, MAX_BODY).discard().await?;
+                FormBody::new(payload, wire_limit).discard().await?;
                 Uploads::default()
             };
             Ok(Self {
@@ -474,11 +582,11 @@ fn multipart_error(error: actix_multipart::MultipartError) -> Error {
 /// One wire budget shared with the multipart parser. After it recognizes the closing
 /// boundary, the caller can finish polling the same payload without buffering the epilogue.
 #[derive(Clone)]
-struct FormBody(Rc<RefCell<(Payload, usize)>>);
+struct FormBody(Rc<RefCell<(stream::Fuse<Payload>, usize)>>);
 
 impl FormBody {
     fn new(payload: Payload, limit: usize) -> Self {
-        Self(Rc::new(RefCell::new((payload, limit))))
+        Self(Rc::new(RefCell::new((payload.fuse(), limit))))
     }
 
     async fn discard(&mut self) -> Result<()> {
@@ -593,47 +701,115 @@ fn decode_form_component(mut encoded: &[u8]) -> String {
     text
 }
 
+/// Feed Actix a complete first delimiter, because its preamble handling cannot safely
+/// skip every line for short boundaries. A closing delimiter alone denotes an empty form.
+async fn multipart_start(body: &mut FormBody, boundary: &str) -> Result<Option<(Bytes, Bytes)>> {
+    let opening = format!("--{boundary}\r\n");
+    let closing = format!("--{boundary}--");
+    let mut line = Vec::new();
+    let mut remaining = MULTIPART_METADATA;
+    while let Some(chunk) = body.next().await {
+        let chunk = chunk.map_err(form_payload_error)?;
+        let mut start = 0;
+        for slice in chunk.split_inclusive(|&byte| byte == b'\n') {
+            start += slice.len();
+            remaining = remaining.checked_sub(slice.len()).ok_or_else(broken_body)?;
+            line.extend_from_slice(slice);
+            if line.ends_with(b"\n") {
+                if line == opening.as_bytes() {
+                    return Ok(Some((Bytes::from(opening), chunk.slice(start..))));
+                }
+                if line.strip_suffix(b"\r\n") == Some(closing.as_bytes()) {
+                    body.discard().await?;
+                    return Ok(None);
+                }
+                line.clear();
+            }
+        }
+    }
+    if remaining == MULTIPART_METADATA || line == closing.as_bytes() {
+        Ok(None)
+    } else {
+        Err(broken_body())
+    }
+}
+
+/// If the parser still needs bytes after EOF, no new wakeup can complete the form.
+async fn multipart_next<T>(
+    parser: &mut (impl Stream<Item = std::result::Result<T, actix_multipart::MultipartError>> + Unpin),
+    eof: &Cell<bool>,
+) -> Result<Option<T>> {
+    std::future::poll_fn(|cx| match parser.poll_next_unpin(cx) {
+        Poll::Ready(item) => Poll::Ready(item.transpose().map_err(multipart_error)),
+        Poll::Pending if eof.get() => Poll::Ready(Err(broken_body())),
+        Poll::Pending => Poll::Pending,
+    })
+    .await
+}
+
 async fn read_multipart(
     headers: &HeaderMap,
     boundary: &str,
     payload: Payload,
     limit: usize,
+    profile: FormProfile,
 ) -> Result<Uploads> {
-    // Limit the stream before the parser buffers headers, preamble, or part contents.
     let mut body = FormBody::new(payload, limit);
-
-    // Actix 0.7 does not recognize the closing delimiter as the first boundary.
-    // Inspect only its possible prefix, replaying the original chunks for ordinary forms.
-    let ending = format!("--{boundary}--\r\n");
-    let mut prefix = Vec::new();
-    let mut chunks = Vec::new();
-    while prefix.len() < ending.len() && ending.as_bytes().starts_with(&prefix) {
-        let Some(chunk) = body.next().await else {
-            if prefix.is_empty() || prefix.len() == ending.len() - 2 {
-                return Ok(Uploads::default());
-            }
-            break;
-        };
-        let chunk = chunk.map_err(form_payload_error)?;
-        if !chunk.is_empty() {
-            let lookahead = (ending.len() - prefix.len()).min(chunk.len());
-            prefix.extend_from_slice(&chunk[..lookahead]);
-            chunks.push(chunk);
-        }
-    }
-    if prefix == ending.as_bytes() {
-        body.discard().await?;
+    let Some((opening, queued)) = multipart_start(&mut body, boundary).await? else {
         return Ok(Uploads::default());
-    }
+    };
 
-    let mut form = actix_multipart::Multipart::new(
-        headers,
-        stream::iter(chunks.into_iter().map(Ok)).chain(body.clone()),
+    // Actix drains all ready input before parsing. Yield after each slice, and constrain
+    // how much new input it may read without returning a field or part content.
+    let allowance = Rc::new(Cell::new(MULTIPART_METADATA));
+    let eof = Rc::new(Cell::new(false));
+    let input = stream::unfold(
+        (queued, body.clone(), allowance.clone(), eof.clone()),
+        |(mut queued, mut body, allowance, eof)| async move {
+            tokio::task::yield_now().await;
+            let left = allowance.get();
+            if left == 0 {
+                return Some((
+                    Err(PayloadError::Incomplete(None)),
+                    (queued, body, allowance, eof),
+                ));
+            }
+            while queued.is_empty() {
+                match body.next().await {
+                    Some(Ok(bytes)) => queued = bytes,
+                    Some(Err(cause)) => return Some((Err(cause), (queued, body, allowance, eof))),
+                    None => {
+                        eof.set(true);
+                        return None;
+                    }
+                }
+            }
+            let count = queued.len().min(MULTIPART_CHUNK).min(left);
+            allowance.set(left - count);
+            let piece = queued.split_to(count);
+            Some((Ok(piece), (queued, body, allowance, eof)))
+        },
     );
+    let input = stream::iter([Ok(opening)]).chain(input).fuse();
+    let mut form = actix_multipart::Multipart::new(headers, input);
     let mut parts = Vec::new();
     let (mut files, mut fields) = (0, 0);
-    while let Some(field) = form.next().await {
-        let mut field = field.map_err(multipart_error)?;
+    let mut photo_remaining = MAX_PHOTO_INPUT_BYTES;
+    let photo = matches!(profile, FormProfile::Photo);
+    while let Some(mut field) = multipart_next(&mut form, &eof).await? {
+        if field
+            .headers()
+            .iter()
+            .map(|(name, value)| name.as_str().len() + value.as_bytes().len())
+            .sum::<usize>()
+            > MULTIPART_METADATA
+        {
+            return Err(broken_body());
+        }
+        allowance.set(MULTIPART_METADATA);
+        if photo && parts.len() == PHOTO_FORM_PARTS {
+            return Err(Error::validation("The photo form has too many fields"));
+        }
         let filename = field
             .content_disposition()
             .and_then(|value| value.get_filename())
@@ -650,9 +826,22 @@ async fn read_multipart(
             )));
         }
         let mut data = Vec::new();
-        while let Some(chunk) = field.next().await {
-            let chunk = chunk.map_err(multipart_error)?;
-            if filename.is_none() && data.len() + chunk.len() > MAX_FORM_TEXT {
+        while let Some(chunk) = multipart_next(&mut field, &eof).await? {
+            allowance.set(MULTIPART_METADATA);
+            let needed = data.len() + chunk.len();
+            if photo {
+                photo_remaining = photo_remaining
+                    .checked_sub(chunk.len())
+                    .ok_or_else(|| form_payload_error(PayloadError::Overflow))?;
+                if filename.is_none() && needed > PHOTO_FORM_TEXT {
+                    return Err(Error::validation("A photo form text field is too large"));
+                }
+                if needed > data.capacity() {
+                    let reserved = needed.next_power_of_two().min(needed + photo_remaining);
+                    data.try_reserve_exact(reserved - data.len())
+                        .map_err(Error::internal)?;
+                }
+            } else if filename.is_none() && needed > MAX_FORM_TEXT {
                 return Err(Error::validation(format!(
                     "Part exceeded maximum size of {}KB.",
                     MAX_FORM_TEXT / 1024
@@ -662,29 +851,40 @@ async fn read_multipart(
         }
         let name = field.name().unwrap_or_default().to_owned();
         let part = match filename {
-            Some(filename) => FormPart::File {
-                upload: Upload {
-                    filename,
-                    content_type: field.content_type().map(ToString::to_string),
-                    data,
-                },
-                headers: field
-                    .headers()
-                    .iter()
-                    .map(|(name, value)| {
-                        // Starlette's Headers decodes HTTP header bytes as Latin-1.
-                        let text: String = value
-                            .as_bytes()
-                            .iter()
-                            .map(|&byte| char::from(byte))
-                            .collect();
-                        (name.as_str().to_owned(), Value::String(text))
-                    })
-                    .collect(),
-            },
+            Some(filename) => {
+                if photo && data.capacity() - data.len() > PHOTO_FILE_SLACK {
+                    let mut compact = Vec::new();
+                    compact
+                        .try_reserve_exact(data.len())
+                        .map_err(Error::internal)?;
+                    compact.extend_from_slice(&data);
+                    data = compact;
+                }
+                FormPart::File {
+                    upload: Upload {
+                        filename,
+                        content_type: field.content_type().map(ToString::to_string),
+                        data,
+                    },
+                    headers: field
+                        .headers()
+                        .iter()
+                        .map(|(name, value)| {
+                            // Starlette's Headers decodes HTTP header bytes as Latin-1.
+                            let text: String = value
+                                .as_bytes()
+                                .iter()
+                                .map(|&byte| char::from(byte))
+                                .collect();
+                            (name.as_str().to_owned(), Value::String(text))
+                        })
+                        .collect(),
+                }
+            }
             None => FormPart::Text(String::from_utf8_lossy(&data).into_owned()),
         };
         parts.push((name, part));
+        allowance.set(MULTIPART_METADATA);
     }
     drop(form);
     body.discard().await?;
@@ -863,7 +1063,36 @@ mod tests {
             (&got[0]["type"], &got[0]["loc"]),
             (&json!("json_invalid"), &json!(["body", 17]))
         );
-        assert_eq!(parse_body(b"plain", false).unwrap(), json!("plain"));
+        assert_eq!(parse_body(b"plain", false).unwrap().value, json!("plain"));
+    }
+
+    #[test]
+    fn exact_json_tokens_survive_nested_and_duplicate_fields() {
+        let wire = br#"{"integer":18446744073709551617,"duplicate":{"n":18446744073709551617},"duplicate":{"n":1},"array":[114.75999999999999,-18446744073709551617,{"$serde_json::private::Number":"4.2"}],"zero":-0}"#;
+        let body = parse_body(wire, true).unwrap();
+        assert_eq!(body.value["zero"], 0);
+        let mut reader = Reader::default();
+        reader.with_body(body.wide, |reader| {
+            let maximum = super::super::input::InputConstraint::Maximum(9);
+            assert!(
+                reader
+                    .field_checked::<i64>(&body.value, "integer", None, &[Some(maximum)], &le(9))
+                    .is_none()
+            );
+            reader.refuse(&body.value, Fault::new("model_type", "Expected a model"));
+        });
+        let Error::Invalid(issues) = reader.finish::<()>(None).unwrap_err() else {
+            panic!("expected a validation error");
+        };
+        assert_eq!(issues[0].kind, "less_than_equal");
+        assert_eq!(issues[0].ctx, Some(json!({"le": 9})));
+        let narrow = serde_json::to_string(&issues[0]).unwrap();
+        assert!(
+            narrow.contains("\"input\":18446744073709551617"),
+            "{narrow}"
+        );
+        let nested = serde_json::to_string(&issues[1]).unwrap();
+        assert!(nested.contains(r#""input":{"integer":18446744073709551617,"duplicate":{"n":1},"array":[114.75999999999999,-18446744073709551617,{"$serde_json::private::Number":"4.2"}],"zero":0}"#), "{nested}");
     }
 
     #[actix_web::test]
@@ -1015,14 +1244,14 @@ mod tests {
             chunks.into()
         };
         assert!(
-            read_multipart(request.headers(), "b", payload(), 7)
+            read_multipart(request.headers(), "b", payload(), 7, FormProfile::Ordinary)
                 .await
                 .unwrap()
                 .0
                 .is_empty()
         );
         assert_eq!(
-            read_multipart(request.headers(), "b", payload(), 6)
+            read_multipart(request.headers(), "b", payload(), 6, FormProfile::Ordinary)
                 .await
                 .unwrap_err()
                 .to_string(),
@@ -1051,14 +1280,127 @@ mod tests {
             "b",
             payload(),
             form.len() + epilogue.len(),
+            FormProfile::Ordinary,
         )
         .await
         .unwrap();
         assert_eq!(accepted.take("scan").unwrap().data, b"%PDF");
-        let refused = read_multipart(request.headers(), "b", payload(), form.len())
-            .await
-            .unwrap_err();
+        let refused = read_multipart(
+            request.headers(),
+            "b",
+            payload(),
+            form.len(),
+            FormProfile::Ordinary,
+        )
+        .await
+        .unwrap_err();
         assert_eq!(refused.to_string(), "The request body is too large");
+    }
+
+    #[actix_web::test]
+    async fn multipart_part_header_budget_applies_to_both_profiles() {
+        let boundary = "sample-form";
+        let req = TestRequest::post()
+            .insert_header((
+                CONTENT_TYPE,
+                format!("multipart/form-data; boundary={boundary}"),
+            ))
+            .to_http_request();
+        let form = format!(
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"first\"\r\n\r\nhello\r\n\
+             --{boundary}\r\nContent-Disposition: form-data; name=\"second\"\r\n\
+             X-Notes: {}\r\n\r\nworld\r\n--{boundary}--\r\n",
+            "n".repeat(17 * 1024)
+        );
+        for profile in [FormProfile::Ordinary, FormProfile::Photo] {
+            let chunks: Vec<_> = form
+                .as_bytes()
+                .chunks(256)
+                .map(Bytes::copy_from_slice)
+                .collect();
+            let payload: actix_http::BoxedPayloadStream =
+                Box::pin(stream::iter(chunks.into_iter().map(Ok)));
+            let error =
+                read_multipart(req.headers(), boundary, payload.into(), form.len(), profile)
+                    .await
+                    .unwrap_err();
+            assert_eq!(error.to_string(), "There was an error parsing the body");
+        }
+    }
+
+    #[actix_web::test]
+    async fn multipart_accepts_a_short_delimiter_with_preamble_and_rejects_an_incomplete_form() {
+        let boundary = "b";
+        let request = TestRequest::post()
+            .insert_header((
+                CONTENT_TYPE,
+                format!("multipart/form-data; boundary={boundary}"),
+            ))
+            .to_http_request();
+        let part =
+            b"Form preamble\r\n--b\r\nContent-Disposition: form-data; name=\"note\"\r\n\r\nvalue";
+        for profile in [FormProfile::Ordinary, FormProfile::Photo] {
+            for ending in [b"\r\n--b--".as_slice(), b"".as_slice()] {
+                let raw = [part.as_slice(), ending].concat();
+                let chunks: Vec<_> = raw.chunks(3).map(Bytes::copy_from_slice).collect();
+                let payload: actix_http::BoxedPayloadStream =
+                    Box::pin(stream::iter(chunks.into_iter().map(Ok)));
+                let result = read_multipart(
+                    request.headers(),
+                    boundary,
+                    payload.into(),
+                    raw.len(),
+                    profile,
+                )
+                .await;
+                if ending.is_empty() {
+                    assert_eq!(
+                        result.unwrap_err().to_string(),
+                        "There was an error parsing the body"
+                    );
+                } else {
+                    let form = result.unwrap();
+                    assert!(
+                        matches!(&form.0[..], [(name, FormPart::Text(value))] if name == "note" && value == "value")
+                    );
+                }
+            }
+        }
+    }
+
+    #[actix_web::test]
+    async fn multipart_final_drain_never_polls_a_payload_after_eof() {
+        let boundary = "sample-form";
+        let request = TestRequest::post()
+            .insert_header((
+                CONTENT_TYPE,
+                format!("multipart/form-data; boundary={boundary}"),
+            ))
+            .to_http_request();
+        let form = Bytes::from_static(
+            b"--sample-form\r\nContent-Disposition: form-data; name=\"note\"\r\n\r\nok\r\n--sample-form--",
+        );
+        for profile in [FormProfile::Ordinary, FormProfile::Photo] {
+            let mut chunk = Some(form.clone());
+            let mut ended = false;
+            let payload: actix_http::BoxedPayloadStream = Box::pin(stream::poll_fn(move |_| {
+                assert!(!ended, "the shared drain read the raw stream past EOF");
+                ended = chunk.is_none();
+                Poll::Ready(chunk.take().map(Ok))
+            }));
+            let parts = read_multipart(
+                request.headers(),
+                boundary,
+                payload.into(),
+                form.len(),
+                profile,
+            )
+            .await
+            .unwrap();
+            assert!(
+                matches!(&parts.0[..], [(name, FormPart::Text(value))] if name == "note" && value == "ok")
+            );
+        }
     }
 
     #[actix_web::test]
@@ -1089,5 +1431,63 @@ mod tests {
             .await
             .unwrap_err();
         assert_eq!(over.to_string(), "The request body is too large");
+    }
+
+    #[actix_web::test]
+    async fn photo_profile_keeps_shared_selection_and_tight_limits() {
+        let photo = |form: String| async move {
+            let (request, payload) = TestRequest::post()
+                .insert_header((CONTENT_TYPE, "Multipart/Form-Data; boundary=b"))
+                .set_payload(form.replace('|', "\r\n"))
+                .to_http_parts();
+            validate(Form::<Landing>::collect_photo(&request, payload).await?)
+        };
+        let invoice = "--b|Content-Disposition: form-data; name=invoice||INV-1|";
+        let first = "--b|Content-Disposition: form-data; name=scan; filename=first.jpg||first|";
+        let last = "--b|Content-Disposition: form-data; name=scan; filename=last.jpg||last|";
+        let text = "--b|Content-Disposition: form-data; name=scan||text|";
+        let flag = "--b|Content-Disposition: form-data; name=ignored||1|";
+        let ordinary = format!("{invoice}{first}{last}");
+        let mut files = photo(format!("{ordinary}{}--b--|", flag.repeat(13)))
+            .await
+            .unwrap()
+            .1;
+        assert_eq!(files.take("scan").unwrap().filename, "last.jpg");
+        assert!(files.take("scan").is_none());
+        let excess = photo(format!("{ordinary}{}--b--|", flag.repeat(14)))
+            .await
+            .err()
+            .unwrap();
+        assert_eq!(excess.to_string(), "The photo form has too many fields");
+        let fault = issues(photo(format!("{ordinary}{text}--b--|")).await);
+        assert_eq!(fault[0]["input"], "text");
+        assert_eq!(fault[0]["type"], "value_error");
+        let note = "--b|Content-Disposition: form-data; name=ignored||";
+        let fits = "x".repeat(PHOTO_FORM_TEXT);
+        assert!(
+            photo(format!("{ordinary}{note}{fits}|--b--|"))
+                .await
+                .is_ok()
+        );
+        let excess = photo(format!("{ordinary}{note}{fits}x|--b--|"))
+            .await
+            .err()
+            .unwrap();
+        assert_eq!(excess.to_string(), "A photo form text field is too large");
+
+        for (kind, limit) in [
+            ("Multipart/Form-Data", PHOTO_MULTIPART_WIRE),
+            ("application/x-www-form-urlencoded", PHOTO_FORM_TEXT),
+        ] {
+            let (request, payload) = TestRequest::post()
+                .insert_header((CONTENT_TYPE, format!("{kind}; boundary=b")))
+                .insert_header((CONTENT_LENGTH, (limit + 1).to_string()))
+                .to_http_parts();
+            let excess = Form::<Landing>::collect_photo(&request, payload)
+                .await
+                .err()
+                .unwrap();
+            assert_eq!(excess.to_string(), "The request body is too large");
+        }
     }
 }

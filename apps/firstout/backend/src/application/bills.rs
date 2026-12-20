@@ -25,6 +25,7 @@ use crate::{
         settlement::SettlementStatus,
         suppliers::normalize_currency,
         tax_invoices::tidy_note,
+        text::strip,
         time::UtcTimestamp,
     },
     infrastructure::{
@@ -280,7 +281,7 @@ fn require_free_reference(
     reference: &str,
     except: Option<Uuid>,
 ) -> Result<()> {
-    let reference = reference.trim();
+    let reference = strip(reference);
     if !reference.is_empty() && bills::supplier_ref_is_taken(tx, supplier_id, reference, except)? {
         return Err(Error::conflict(
             "This supplier invoice number is already on a bill.",
