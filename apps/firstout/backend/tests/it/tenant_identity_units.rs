@@ -72,6 +72,38 @@ async fn test_signed_clerk_jwt_and_bad_signature() {
 }
 
 #[actix_web::test]
+async fn test_renewed_clerk_session_verifies_the_signed_header_and_current_claims() {
+    let app = production_origins().await;
+    let issued = unix_now() - 60;
+    let personal = synthetic("user_synthetic");
+    let token = personal.sign_renewal(issued);
+    let session = verify(&app, &token, SessionNeeds::ActiveSession).unwrap();
+    assert_eq!(session.user_id, "user_synthetic");
+    assert!(verify(&app, &token, SessionNeeds::Organisation).is_err());
+
+    let staff = personal.organisation("org_synthetic", "firstout");
+    let token = staff.sign_renewal(issued);
+    let session = verify(&app, &token, SessionNeeds::Organisation).unwrap();
+    assert_eq!(session.session_id, "sess_synthetic");
+    let changed = staff.sign_renewal(issued - 1);
+    let header = changed.split_once('.').unwrap().0;
+    let rest = token.split_once('.').unwrap().1;
+    let tampered = format!("{header}.{rest}");
+    for rejected in [
+        tampered,
+        staff.clone().claim("exp", issued).sign_renewal(issued),
+        staff
+            .clone()
+            .claim("azp", "https://evil.example")
+            .sign_renewal(issued),
+        staff.claim("sts", "pending").sign_renewal(issued),
+    ] {
+        assert!(verify(&app, &rejected, SessionNeeds::ActiveSession).is_err());
+        assert!(verify(&app, &rejected, SessionNeeds::Organisation).is_err());
+    }
+}
+
+#[actix_web::test]
 async fn test_pending_token_is_rejected_for_identity_and_business() {
     let app = production_origins().await;
     for has_org in [false, true] {
