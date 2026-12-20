@@ -1098,3 +1098,151 @@ async fn paid_orders_and_their_invoices_show_prices_including_vat() {
     let invoice = record(&app, "tax_invoices", &sales_order["invoice_id"]);
     assert_eq!(invoice["prices_include_vat"], true);
 }
+
+/// Block one real request at its marked PostgreSQL read in this test's disposable database.
+pub(super) struct StorefrontPause(crate::support::factories::concurrency::RowLock);
+
+impl StorefrontPause {
+    const NAME: &str = "storefront-checkpoint-fixture";
+    const TOKEN: &str = "storefront-checkpoint-test-token";
+
+    pub(super) async fn arm(app: &TestApp, policy: &str) -> (Self, Client) {
+        use firstout_backend::{app::InProcess, infrastructure::db::Db, state::AppState};
+
+        app.sql(
+            "CREATE FUNCTION fixture_pause_storefront() RETURNS boolean VOLATILE
+             LANGUAGE plpgsql AS $$ BEGIN
+                 PERFORM pg_advisory_xact_lock(hashtext('storefront-checkpoint-fixture'));
+                 RETURN true;
+             END; $$",
+            &[],
+        );
+        app.sql(policy, &[]);
+        let lock = crate::support::factories::concurrency::RowLock::hold_as_written(
+            app,
+            "SELECT pg_advisory_xact_lock(hashtext($1))",
+            Self::NAME,
+        );
+
+        let mut url = reqwest::Url::parse(&app.app_url()).unwrap();
+        url.query_pairs_mut()
+            .append_pair("application_name", Self::NAME);
+        let mut config = app.state().config().clone();
+        config.ops_commerce_token = Self::TOKEN.into();
+        config.ops_commerce_company_id = app.team_id().to_string();
+        config.ops_commerce_allowed_host = "test".into();
+        let state = AppState::new(
+            config,
+            app.state().ports().clone(),
+            Db::new(url.as_str(), 2, None),
+        );
+        let client = Client::new(InProcess::new(state).await)
+            .with_bearer(Self::TOKEN)
+            .with_header(COMPANY_HEADER, &app.team_id().to_string());
+        (Self(lock), client)
+    }
+
+    pub(super) async fn blocked(&self, app: &TestApp) {
+        actix_web::rt::time::timeout(std::time::Duration::from_secs(10), async {
+            loop {
+                let waiting = app.value(
+                    "SELECT to_jsonb(EXISTS (
+                         SELECT 1 FROM pg_stat_activity
+                         WHERE datname = current_database() AND application_name = $1
+                             AND wait_event_type = 'Lock' AND wait_event = 'advisory'
+                     )) AS value",
+                    &[Self::NAME],
+                );
+                if waiting == true {
+                    return;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("the request should reach the marked post-commit read");
+    }
+
+    pub(super) fn release(self) {
+        self.0.release();
+    }
+}
+
+#[actix_web::test]
+async fn expired_storefront_claim_cannot_rewrite_an_invoiced_order() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let machine = shop(&app, false).await;
+    let (order, sku) = paid_order(&app, &owner, "expired-claim").await;
+    let preferred = app.location_id(&owner, "Kramerville").await;
+    let alternate = app.location_id(&owner, "Bedfordview").await;
+    app.sql(
+        "INSERT INTO team_settings (id, team_id, vat_rate, home_currency, default_receive_location_id)
+         VALUES (gen_random_uuid(), $1::uuid, 0.15, 'ZAR', $2::uuid)
+         ON CONFLICT (team_id) DO UPDATE
+         SET default_receive_location_id = EXCLUDED.default_receive_location_id",
+        &[&app.team_id().to_string(), &preferred],
+    );
+    app.fakes().clock.freeze("2026-12-19T12:00:00Z");
+    set_on_hand(&app, &sku, 0);
+    let captured = machine.post(PAID_ORDERS, order.clone()).await.expect(202);
+    assert_eq!(captured["status"], "stock_conflict");
+    set_on_hand(&app, &sku, 1);
+    put_on_hand(&app, &sku, "Bedfordview", "1", "200.00");
+    let (pause, delayed) = StorefrontPause::arm(
+        &app,
+        "CREATE POLICY fixture_pause_selection ON locations AS RESTRICTIVE FOR SELECT
+         USING (CASE WHEN current_setting('application_name') = 'storefront-checkpoint-fixture'
+                     THEN fixture_pause_storefront() ELSE true END)",
+    )
+    .await;
+    let first = actix_web::rt::spawn({
+        let order = order.clone();
+        async move { delayed.post(PAID_ORDERS, order).await }
+    });
+    pause.blocked(&app).await;
+    let processing = machine.post(PAID_ORDERS, order.clone()).await.expect(202);
+    assert_eq!(processing["status"], "processing");
+    assert_eq!(processing["attempt_count"], 2);
+
+    app.fakes().clock.advance(chrono::TimeDelta::minutes(3));
+    let winner = machine.post(PAID_ORDERS, order).await.expect(200);
+    assert_eq!(winner["status"], "imported");
+    assert_eq!(winner["attempt_count"], 3);
+    let sales_order = &winner["sales_order_id"];
+    let before_resume = record(&app, "sales_orders", sales_order);
+    pause.release();
+
+    assert_eq!(before_resume["location_id"], preferred);
+    assert_eq!(before_resume["awaiting_stock"], false);
+
+    let replay = first.await.unwrap().expect(200);
+    assert_eq!(replay, winner);
+    let after_resume = record(&app, "sales_orders", sales_order);
+    assert_eq!(after_resume["location_id"], preferred);
+    assert_eq!(after_resume["awaiting_stock"], false);
+    assert_eq!(after_resume["invoice_id"], before_resume["invoice_id"]);
+    assert_eq!(count_rows(&app, "tax_invoices"), 1);
+    assert_eq!(count_rows(&app, "ops_commerce_acknowledgements"), 1);
+    assert_eq!(
+        app.value(
+            "SELECT to_jsonb(count(*)) AS value FROM journal_entries WHERE source = 'storefront'",
+            &[],
+        ),
+        1,
+    );
+    assert_eq!(
+        app.value(
+            "SELECT to_jsonb(COALESCE((
+                SELECT on_hand::float8 FROM location_stock
+                WHERE sku_id = $1::uuid AND location_id = $2::uuid
+             ), 0)) AS value",
+            &[&sku, &preferred],
+        ),
+        0.0
+    );
+    assert_eq!(
+        crate::support::factories::stock::on_hand(&owner, &sku, &alternate).await,
+        1.0
+    );
+}
