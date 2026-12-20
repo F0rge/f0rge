@@ -17,6 +17,7 @@ use crate::{
         landed_cost::{
             compute_landed_unit_costs, convert_landing_amount_to_zar, exact_factory_subtotal,
             landed_cost_spelling, landing_approval_total_zar, stored_unit_cost,
+            validate_landing_bill_storage,
         },
         money::wide_decimal,
         numbering::DocumentType,
@@ -416,6 +417,9 @@ pub fn land(
         )?;
     }
     let tenant = tx.team_id()?;
+    for bill in uploads {
+        validate_landing_bill_storage(&bill.amount)?;
+    }
     for (bill, currency) in uploads.iter().zip(currencies) {
         let path = format!(
             "landing-bills/{id}/{}-{}.pdf",

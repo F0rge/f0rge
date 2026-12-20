@@ -102,12 +102,27 @@ pub(crate) fn compute_landed_unit_costs(
         .collect()
 }
 
+fn landing_storage_projection(amount: &BigDecimal) -> BigDecimal {
+    amount.with_scale_round(4, RoundingMode::HalfUp)
+}
+
 /// Match PostgreSQL numeric(18, 4) without first rounding to rust_decimal's fractional limit.
 pub fn stored_unit_cost(amount: &BigDecimal) -> Result<Decimal> {
-    let rounded = amount
-        .with_scale_round(4, RoundingMode::HalfUp)
-        .to_plain_string();
+    let rounded = landing_storage_projection(amount).to_plain_string();
     Decimal::from_str_exact(&rounded).map_err(Error::internal)
+}
+
+/// Check the landing bill's NUMERIC(18, 4) and positive-amount constraint
+/// before allocating any attachment keys. The write still binds the original amount.
+pub(crate) fn validate_landing_bill_storage(amount: &BigDecimal) -> Result<()> {
+    const WHOLE_LIMIT: i64 = 100_000_000_000_000;
+    let stored = landing_storage_projection(amount);
+    if stored <= 0 || stored >= WHOLE_LIMIT {
+        return Err(Error::internal(
+            "Landing bill amount cannot be stored as a positive NUMERIC(18, 4)",
+        ));
+    }
+    Ok(())
 }
 
 pub fn landed_cost_spelling(amount: &BigDecimal) -> String {
