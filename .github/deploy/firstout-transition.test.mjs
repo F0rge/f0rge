@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -573,6 +573,27 @@ test('transition: unresolved frontend start keeps the new API pending pair recon
   assert.deepEqual(sim.running('api'), [digest('api', RUST)]);
   assert.deepEqual(sim.running('web'), [digest('web', PY)]);
   assert.equal(sim.traces.filter(stop).length, 1);
+});
+
+test('transition: Firstout cannot fall back to rolling deployment with a missing or invalid generation', async (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'firstout-release-config-'));
+  t.after(() => rmSync(root, { force: true, recursive: true }));
+  const project = (part) => JSON.parse(readFileSync(new URL(`../../apps/firstout/${part}/project.json`, import.meta.url), 'utf8'));
+  const api = project('backend');
+  const web = project('frontend');
+  for (const part of [api, web]) mkdirSync(join(root, part.name));
+  for (const [generation, misplaced] of [[undefined], [0], [-1], [1.5], ['1'], [true], [undefined, 1], [1, 1]]) {
+    api.metadata.deploy.services[0].runtimeTransition = generation;
+    web.metadata.deploy.services[0].runtimeTransition = misplaced;
+    for (const part of [api, web]) writeFileSync(join(root, part.name, 'project.json'), JSON.stringify(part));
+    let requests = 0;
+    await assert.rejects(deploy({
+      app: 'firstout', commit: RUST, root,
+      env: { RAILWAY_TOKEN: 'synthetic', GITHUB_REF: 'refs/heads/main', GITHUB_RUN_ATTEMPT: '2' },
+      fetch: async () => { requests++; throw new Error('unexpected provider call'); },
+    }), /runtimeTransition/);
+    assert.equal(requests, 0);
+  }
 });
 
 test('transition: classify only reviewed first-parent commits without a historical checkout', (t) => {

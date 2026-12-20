@@ -241,7 +241,17 @@ export async function deploy({
     .sort((a, b) => Boolean(b.preDeployCommand) - Boolean(a.preDeployCommand)); // migrations first
   if (services.some((service) => service.stopFirst))
     throw new Error('stopFirst was retired because Railway Stop cannot prove a writer has exited; nothing was released');
-  const unsupported = services.filter((service) => entry.host === 'pi' && (service.preDeployCommand || service.startCommand || service.runtimeTransition));
+  // Firstout always needs the writer fence, even if a configuration edit drops the generation.
+  const transitions = services.filter((service) => Object.hasOwn(service, 'runtimeTransition'));
+  if (app === 'firstout') {
+    const [api] = transitions;
+    if (entry.host !== 'railway' || transitions.length !== 1 || api.name !== 'firstout-api' ||
+        !Number.isSafeInteger(api.runtimeTransition) || api.runtimeTransition < 1)
+      throw new Error('Firstout requires a positive integer runtimeTransition on the Railway API only');
+  } else if (transitions.length) {
+    throw new Error('Runtime transition is supported only for Firstout on Railway');
+  }
+  const unsupported = services.filter((service) => entry.host === 'pi' && (service.preDeployCommand || service.startCommand));
   if (unsupported.length)
     throw new Error(`preDeployCommand/startCommand are not sent to the Pi (${unsupported.map((service) => service.name).join(', ')}); nothing was released`);
   const host = await hosts[entry.host](env, fetch);
@@ -251,9 +261,7 @@ export async function deploy({
     throw new Error(`${missing.map((service) => service.name).join(', ')} not found on ${entry.host} for App ${app}; nothing was released`);
 
   const timeout = Math.min(900, Math.max(10, Number(env.DEPLOY_TIMEOUT_SECONDS) || 900));
-  if (services.some((service) => service.runtimeTransition) || recoverFrom) {
-    if (app !== 'firstout' || entry.host !== 'railway')
-      throw new Error('Runtime transition is supported only for Firstout on Railway');
+  if (app === 'firstout') {
     return firstoutTransition({ commit, recoverFrom, root, env, host, ids, services, fetch, sleep, log, timeout, inspectImage, revision });
   }
   const touched = []; // { service, previous }: what to put back, recorded before each change
