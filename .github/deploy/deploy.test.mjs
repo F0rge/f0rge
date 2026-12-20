@@ -11,7 +11,7 @@ const MIGRATE = 'run-migrations';
 const SECRET = 'DATABASE_URL=postgresql://user:hunter2@db'; // stands for any Host text that must not reach the public log
 const image = (project, sha) => `ghcr.io/f0rge/${project}:${sha}`;
 
-function repo(host) {
+function repo(host, api = {}) {
   const root = mkdtempSync(join(tmpdir(), 'deploy-'));
   const projects = {
     // The frontend sorts first by name; the API must still be released first because it migrates.
@@ -19,7 +19,7 @@ function repo(host) {
     'apps/shop/backend': {
       name: 'shop-backend',
       tags: ['scope:shop'],
-      metadata: { deploy: { host, services: [{ name: 'shop-api', healthcheckPath: '/ready', ...(host === 'railway' && { preDeployCommand: MIGRATE }) }] } },
+      metadata: { deploy: { host, services: [{ name: 'shop-api', healthcheckPath: '/ready', ...(host === 'railway' && { preDeployCommand: MIGRATE }), ...api }] } },
     },
   };
   for (const [dir, json] of Object.entries(projects)) {
@@ -33,7 +33,8 @@ const reply = (body, status = 200) => ({ ok: status < 400, status, json: async (
 
 // Railway: `running` is the image each service is configured with; every patch starts a
 // deployment whose final status is `outcome(image)`. `events(init)` answers what its steps did.
-function railway({ outcome = () => 'SUCCESS', events = () => reply({ data: { deploymentEvents: { edges: [] } } }), services = { 'shop-api': 'svc-api', 'shop-frontend': 'svc-web' }, running, latest = {} } = {}, calls) {
+function railway({ outcome = () => 'SUCCESS', events = () => reply({ data: { deploymentEvents: { edges: [] } } }), services = { 'shop-api': 'svc-api', 'shop-frontend': 'svc-web' }, running, latest = {}, stops = true, patchFails = false } = {}, calls) {
+  const stopped = new Set();
   running ??= { 'svc-api': image('shop-backend', OLD), 'svc-web': image('shop-frontend', OLD) };
   let next = 1;
   return (url, init) => {
@@ -49,10 +50,26 @@ function railway({ outcome = () => 'SUCCESS', events = () => reply({ data: { dep
       calls.push({ events: variables.id });
       return events(init);
     }
-    if (query.includes('serviceInstance'))
-      return reply({ data: { serviceInstance: { source: { image: running[variables.service] ?? null }, latestDeployment: latest[variables.service] ?? null } } });
+    if (query.includes('serviceInstance')) {
+      const deployment = latest[variables.service] ?? null;
+      const active = deployment?.status === 'SUCCESS' ? [{ ...deployment, deploymentStopped: stopped.has(deployment.id) }] : [];
+      return reply({ data: { serviceInstance: { source: { image: running[variables.service] ?? null }, latestDeployment: deployment, activeDeployments: active } } });
+    }
+    if (query.includes('deploymentStop(')) {
+      calls.push({ stop: variables.id });
+      if (stops === 'refused') return reply({ errors: [{ message: 'Not Authorized' }] });
+      if (stops) stopped.add(variables.id);
+      return reply({ data: { deploymentStop: true } });
+    }
+    if (query.includes('deploymentRedeploy(')) {
+      calls.push({ redeploy: variables.id });
+      const [id] = Object.entries(latest).find(([, deployment]) => deployment.id === variables.id);
+      latest[id] = { id: `dep-${next++}`, status: 'SUCCESS' };
+      return reply({ data: { deploymentRedeploy: { id: latest[id].id } } });
+    }
     assert.match(query, /environmentPatchCommit\(environmentId:\$env,patch:\$patch,commitMessage:\$message,skipDeploys:false\)/);
     assert.equal(variables.env, 'env');
+    if (patchFails) return reply({ errors: [{ message: 'unavailable' }] });
     for (const [id, config] of Object.entries(variables.patch.services)) {
       calls.push({ id, ...config });
       running[id] = config.source.image;
@@ -106,7 +123,7 @@ function coolify({ statuses = () => ['queued', 'in_progress', 'finished'], healt
   };
 }
 
-function run(host, { provider, env = {} } = {}) {
+function run(host, { provider, env = {}, api } = {}) {
   const calls = [];
   const logs = [];
   let requests = 0;
@@ -114,7 +131,7 @@ function run(host, { provider, env = {} } = {}) {
   const result = deploy({
     app: 'shop',
     commit: NEW,
-    root: repo(host),
+    root: repo(host, api),
     // 30 s of settling is three polls.
     env: { RAILWAY_TOKEN: 'railway-token', COOLIFY_URL: 'https://coolify.test/', COOLIFY_TOKEN: 'coolify-token', DEPLOY_SETTLE_SECONDS: '30', ...env },
     fetch: async (url, init = {}) => {
@@ -268,6 +285,32 @@ test('Railway: a timed-out service and a failed rollback are each reported, with
   await assert.rejects(result, /Release of shop at a{40} failed/);
   assert.match(logs.at(-2), /^shop-api: Railway deployment dep-1 is DEPLOYING, failing stage not reported;/);
   assert.match(logs.at(-1), /^shop-api: Railway deployment dep-2 is CRASHED, failing stage not reported;/);
+});
+
+const stopFirst = (provider) => run('railway', { api: { stopFirst: true }, provider: { latest: { 'svc-api': { id: 'old', status: 'SUCCESS' } }, ...provider } });
+const steps = (calls) => calls.filter((call) => !call.events).map((call) => (call.id ? call.source.image.split(':').pop() === NEW ? `new ${call.id}` : `old ${call.id}` : `${Object.keys(call)[0]} ${Object.values(call)[0]}`));
+
+test('Railway: stopFirst stops the running deployment before the next one starts, in both directions', async () => {
+  const released = stopFirst();
+  await released.result;
+  assert.deepEqual(steps(released.calls), ['stop old', 'new svc-api', 'new svc-web']);
+  // The API became healthy, the frontend did not: the new API stops before the old one returns.
+  const failed = stopFirst({ outcome: (deployed) => (deployed === image('shop-frontend', NEW) ? 'FAILED' : 'SUCCESS') });
+  await assert.rejects(failed.result, /Release of shop at a{40} failed/);
+  assert.deepEqual(steps(failed.calls), ['stop old', 'new svc-api', 'new svc-web', 'old svc-web', 'stop dep-1', 'old svc-api']);
+});
+
+test('Railway: stopFirst that cannot stop releases nothing, and a service it did stop runs again', async () => {
+  const refused = stopFirst({ stops: 'refused' });
+  await assert.rejects(refused.result, /Release of shop at a{40} failed/);
+  assert.deepEqual(steps(refused.calls), ['stop old'], 'still running: nothing to put back');
+  const unconfirmed = stopFirst({ stops: false });
+  await assert.rejects(unconfirmed.result, /Release of shop at a{40} failed/);
+  assert.deepEqual(steps(unconfirmed.calls), ['stop old', 'redeploy old']);
+  const neverStarted = stopFirst({ patchFails: true });
+  await assert.rejects(neverStarted.result, /Release of shop at a{40} failed/);
+  assert.deepEqual(steps(neverStarted.calls), ['stop old', 'redeploy old']);
+  assert.ok(neverStarted.logs.includes('shop-api: healthy'));
 });
 
 test('Pi: sets the commit tag on each Docker-image application, deploys, and waits for it to stay healthy', async () => {

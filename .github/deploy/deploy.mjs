@@ -11,6 +11,7 @@ import { listApps } from './deployables.mjs';
 
 const POLL_SECONDS = 10;
 const REPORT_SECONDS = 10;
+const STOP_SECONDS = 120;
 const HOST_ENV = { railway: ['RAILWAY_TOKEN'], pi: ['COOLIFY_URL', 'COOLIFY_TOKEN'] };
 
 // Each Host answers the same five questions:
@@ -21,7 +22,7 @@ const HOST_ENV = { railway: ['RAILWAY_TOKEN'], pi: ['COOLIFY_URL', 'COOLIFY_TOKE
 //   report(id, handle, service) → what the Host says about a deployment that did not become healthy, and
 //     where its logs are. This output is public: ids, statuses and stage names, never log lines or a deployment's error text.
 const hosts = {
-  async railway(env, fetch) {
+  async railway(env, fetch, sleep) {
     const gql = async (query, variables = {}, signal) => {
       const res = await fetch('https://backboard.railway.com/graphql/v2', {
         method: 'POST',
@@ -39,10 +40,24 @@ const hosts = {
     const { project } = await gql('query($id:String!){ project(id:$id){ services { edges { node { id name } } } } }', { id: projectId });
     const read = async (service) => {
       const { serviceInstance } = await gql(
-        'query($service:String!,$env:String!){ serviceInstance(serviceId:$service,environmentId:$env){ source { image } latestDeployment { id status } } }',
+        'query($service:String!,$env:String!){ serviceInstance(serviceId:$service,environmentId:$env){ source { image } latestDeployment { id status } activeDeployments { id status deploymentStopped } } }',
         { service, env: environmentId },
       );
-      return { image: serviceInstance.source?.image ?? undefined, deployment: serviceInstance.latestDeployment };
+      const running = (serviceInstance.activeDeployments ?? []).filter((active) => !active.deploymentStopped && active.status !== 'CRASHED').map((active) => active.id);
+      return { image: serviceInstance.source?.image ?? undefined, deployment: serviceInstance.latestDeployment, running };
+    };
+    // Railway keeps the old deployment running until the new one is healthy, and no setting
+    // prevents that. A `stopFirst` service is down from here until the next one is healthy.
+    const stopped = new Set();
+    const stop = async (id, running) => {
+      for (const deployment of running) {
+        await gql('mutation($id:String!){ deploymentStop(id:$id) }', { id: deployment });
+        stopped.add(id);
+      }
+      for (let waited = 0; (await read(id)).running.length; waited += POLL_SECONDS) {
+        if (waited >= STOP_SECONDS) throw new Error(`the running deployment did not stop within ${STOP_SECONDS}s`);
+        await sleep(POLL_SECONDS);
+      }
     };
     const ids = new Map(project.services.edges.map(({ node }) => [node.name, node.id]));
     return {
@@ -51,9 +66,16 @@ const hosts = {
       async start(id, service, image, rollback, now) {
         // An unchanged patch starts no deployment, so there would be nothing to wait for.
         if (now.image === image) {
+          // Stopped for a Release that then never started: the same image has to run again.
+          if (rollback && stopped.has(id)) {
+            await gql('mutation($id:String!){ deploymentRedeploy(id:$id){ id } }', { id: now.deployment.id });
+            return { before: now.deployment.id };
+          }
           if (now.deployment?.status === 'SUCCESS') return null;
           throw new Error(`${service.name} is already set to ${image}, but its latest deployment is ${now.deployment?.status ?? 'missing'}; redeploy it on Railway`);
         }
+        // Putting an image back must not fail on this: two versions at once beat none.
+        if (service.stopFirst) await stop(id, now.running).catch((error) => { if (!rollback) throw error; });
         const patch = {
           services: {
             [id]: {
@@ -183,10 +205,10 @@ export async function deploy({
   const services = entry.projects
     .flatMap((project) => project.services.map((service) => ({ ...service, repository: project.image, image: `${project.image}:${commit}` })))
     .sort((a, b) => Boolean(b.preDeployCommand) - Boolean(a.preDeployCommand)); // migrations first
-  const unsupported = services.filter((service) => entry.host === 'pi' && (service.preDeployCommand || service.startCommand));
+  const unsupported = services.filter((service) => entry.host === 'pi' && (service.preDeployCommand || service.startCommand || service.stopFirst));
   if (unsupported.length)
-    throw new Error(`preDeployCommand/startCommand are not sent to the Pi (${unsupported.map((service) => service.name).join(', ')}); nothing was released`);
-  const host = await hosts[entry.host](env, fetch);
+    throw new Error(`preDeployCommand/startCommand/stopFirst are not sent to the Pi (${unsupported.map((service) => service.name).join(', ')}); nothing was released`);
+  const host = await hosts[entry.host](env, fetch, sleep);
   const ids = new Map(services.map((service) => [service.name, host.find(service)]));
   const missing = services.filter((service) => !ids.get(service.name));
   if (missing.length)
