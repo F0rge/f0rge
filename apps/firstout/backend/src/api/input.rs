@@ -211,6 +211,13 @@ impl Reader {
         }
     }
 
+    /// MCP closes every supplied model before a typed UUID map can merge aliases.
+    pub fn forbid_mcp_extra(&mut self, parent: &Map<String, Value>, known: &[&str]) {
+        if self.serialized.is_some() {
+            self.forbid_extra(parent, known);
+        }
+    }
+
     /// Takes over another reader's faults after `adjust` has had a look at each.
     pub fn absorb(&mut self, other: Self, adjust: impl Fn(&mut Issue)) {
         let start = self.issues.len();
@@ -1430,7 +1437,9 @@ macro_rules! input {
     (@options $reader:ident, $fields:ident, $known:expr, strict $($rest:tt)*) => {
         $reader.forbid_extra($fields, &$known);
     };
-    (@options $($rest:tt)*) => {};
+    (@options $reader:ident, $fields:ident, $known:expr, $($rest:tt)*) => {
+        $reader.forbid_mcp_extra($fields, &$known);
+    };
     (@check $reader:ident, $value:ident, $model:ident, strict $($rest:tt)*) => {
         $crate::input!(@check $reader, $value, $model, $($rest)*);
     };
