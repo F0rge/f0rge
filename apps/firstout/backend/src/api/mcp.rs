@@ -1334,6 +1334,17 @@ mod tests {
         assert_eq!(outcome.result.unwrap()["raw"], exact);
     }
 
+    #[test]
+    fn raw_mcp_body_uses_the_last_decoded_member_even_with_an_escape() {
+        let valid_first = br#"{"params":{"arguments":{"arguments":{"body":{"qty":1},"b\u006fdy":{"qty":18446744073709551617}}}}}"#;
+        let valid_last = br#"{"params":{"arguments":{"arguments":{"b\u006fdy":{"qty":18446744073709551617},"body":{"qty":1}}}}}"#;
+        assert_eq!(
+            raw_argument_body(valid_first).unwrap().get(),
+            r#"{"qty":18446744073709551617}"#,
+        );
+        assert_eq!(raw_argument_body(valid_last).unwrap().get(), r#"{"qty":1}"#);
+    }
+
     #[actix_web::test]
     async fn dispatch_diagnostics_keep_status_and_template_without_request_data() {
         use std::{io::Write, sync::Mutex};
