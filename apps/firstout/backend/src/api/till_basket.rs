@@ -68,11 +68,7 @@ impl FromInput for LinkedPicks {
         reader: &mut Reader,
         rule: &dyn Fn(Self) -> Result<Self, Fault>,
     ) -> Option<Self> {
-        let linked: BTreeMap<_, _> = reader
-            .uuid_entries::<Uuid>(value)?
-            .into_iter()
-            .map(|(key, amount)| (key, amount))
-            .collect();
+        let linked: BTreeMap<_, _> = reader.uuid_entries::<Uuid>(value)?.into_iter().collect();
         let length = linked.len();
         if length > 100 {
             reader.refuse(
