@@ -541,11 +541,11 @@ fn multipart_error(error: actix_multipart::MultipartError) -> Error {
 /// One wire budget shared with the multipart parser. After it recognizes the closing
 /// boundary, the caller can finish polling the same payload without buffering the epilogue.
 #[derive(Clone)]
-struct FormBody(Rc<RefCell<(Payload, usize)>>);
+struct FormBody(Rc<RefCell<(stream::Fuse<Payload>, usize)>>);
 
 impl FormBody {
     fn new(payload: Payload, limit: usize) -> Self {
-        Self(Rc::new(RefCell::new((payload, limit))))
+        Self(Rc::new(RefCell::new((payload.fuse(), limit))))
     }
 
     async fn discard(&mut self) -> Result<()> {
@@ -1295,6 +1295,41 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    #[actix_web::test]
+    async fn multipart_final_drain_never_polls_a_payload_after_eof() {
+        let boundary = "sample-form";
+        let request = TestRequest::post()
+            .insert_header((
+                CONTENT_TYPE,
+                format!("multipart/form-data; boundary={boundary}"),
+            ))
+            .to_http_request();
+        let form = Bytes::from_static(
+            b"--sample-form\r\nContent-Disposition: form-data; name=\"note\"\r\n\r\nok\r\n--sample-form--",
+        );
+        for profile in [FormProfile::Ordinary, FormProfile::Photo] {
+            let mut chunk = Some(form.clone());
+            let mut ended = false;
+            let payload: actix_http::BoxedPayloadStream = Box::pin(stream::poll_fn(move |_| {
+                assert!(!ended, "the shared drain read the raw stream past EOF");
+                ended = chunk.is_none();
+                Poll::Ready(chunk.take().map(Ok))
+            }));
+            let parts = read_multipart(
+                request.headers(),
+                boundary,
+                payload.into(),
+                form.len(),
+                profile,
+            )
+            .await
+            .unwrap();
+            assert!(
+                matches!(&parts.0[..], [(name, FormPart::Text(value))] if name == "note" && value == "ok")
+            );
         }
     }
 
