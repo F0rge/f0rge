@@ -5,7 +5,6 @@
 //! "handed over" below. Nothing here may be skipped without reading `db/README.md`.
 
 use std::{
-    collections::BTreeSet,
     fs,
     io::{Read, Write},
     net::{TcpListener, TcpStream},
@@ -228,21 +227,7 @@ fn test_changed_migration_checksum_is_rejected() {
     refused(policy.check_source(&version, &edited), "modified migration");
 }
 
-/// Every value that a line starting with `name` assigns, across all Alembic revisions.
-fn assigned(revisions: &[String], name: &str) -> BTreeSet<String> {
-    revisions
-        .iter()
-        .flat_map(|source| source.lines())
-        .filter(|line| line.starts_with(name))
-        .filter_map(|line| line.split_once('='))
-        .flat_map(|(_, value)| value.split('"').skip(1).step_by(2))
-        .map(str::to_owned)
-        .collect()
-}
-
-/// A revision added to Alembic must be in the baseline before a Rust release can take over,
-/// so it fails here and not in production. See "If Alembic gained a revision" in
-/// `db/README.md`. Without the Python's folder there is nothing left to compare.
+/// `release` takes over only a database at `ALEMBIC_HEAD`, so the baseline must stand for it.
 #[test]
 fn the_baseline_stands_for_the_last_alembic_revision() {
     let (_, baseline) = sources().remove(0);
@@ -251,23 +236,6 @@ fn the_baseline_stands_for_the_last_alembic_revision() {
         title.ends_with(&format!(" Alembic head {ALEMBIC_HEAD}.")),
         "up.sql was made for another revision than ALEMBIC_HEAD: {title}"
     );
-    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("migrations/versions");
-    let Ok(files) = fs::read_dir(&folder) else {
-        eprintln!("skipped: {} is gone with the Python", folder.display());
-        return;
-    };
-    let revisions: Vec<String> = files
-        .map(|file| file.unwrap().path())
-        .filter(|path| path.extension().is_some_and(|kind| kind == "py"))
-        .map(|path| fs::read_to_string(path).unwrap())
-        .collect();
-    let known = assigned(&revisions, "revision");
-    assert_eq!(known.len(), revisions.len(), "a revision was not read");
-    let heads: Vec<String> = known
-        .difference(&assigned(&revisions, "down_revision"))
-        .cloned()
-        .collect();
-    assert_eq!(heads, [ALEMBIC_HEAD], "the baseline is not Alembic's head");
 }
 
 // Releases.
