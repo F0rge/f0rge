@@ -4,7 +4,7 @@
 //! (`input/shared.rs`), speedate 0.17.0 and uuid 1.23.0. The order of the checks decides which
 //! reason a caller sees, so keep it. `tests/it/fixtures/pydantic_golden.json` holds the proof.
 
-use bigdecimal::BigDecimal;
+use bigdecimal::{BigDecimal, num_bigint::BigInt};
 use chrono::{DateTime, Datelike, FixedOffset, NaiveDate, NaiveDateTime, NaiveTime, TimeZone, Utc};
 use rust_decimal::Decimal;
 use serde_json::{Value, json};
@@ -190,34 +190,34 @@ impl ExactDecimal {
         crate::domain::money::python_decimal_text(&self.digits, self.exponent, self.negative)
     }
 
-    /// The landing form binds a PostgreSQL numeric directly. Bound intermediate
-    /// coefficient and exponent work without rounding before the Python context
-    /// or the database's declared scale comes into play.
+    /// Keep the submitted coefficient and scale for landing arithmetic. PostgreSQL's
+    /// binary NUMERIC has a 14-bit display scale, which also bounds the legacy driver's input.
     pub(super) fn wide_landing_value(&self) -> Result<BigDecimal, Fault> {
-        const MAX_SCALE: i64 = 84;
+        const MAX_NUMERIC_SCALE: i64 = 16_383;
         const MAX_WHOLE_DIGITS: u64 = 29;
-        let (whole, places) = self.normalized_shape();
-        if whole > MAX_WHOLE_DIGITS || places > MAX_SCALE as u64 {
+        let scale = -self.exponent;
+        if self.digits.is_empty() {
+            // Zero still reaches the landing domain's positivity checks.
+            let scale = (0..=MAX_NUMERIC_SCALE)
+                .contains(&scale)
+                .then_some(scale)
+                .unwrap_or_default();
+            return Ok(BigDecimal::new(0.into(), scale));
+        }
+        // Check before constructing the coefficient or aligning any exponents.
+        if scale > MAX_NUMERIC_SCALE || self.normalized_shape().0 > MAX_WHOLE_DIGITS {
             return Err(decimal_parsing());
         }
-
-        let original_scale = -self.exponent;
-        let scale = original_scale.clamp(-MAX_SCALE, MAX_SCALE);
-        if self.digits.is_empty() {
-            return Ok(BigDecimal::from(0).with_scale(scale));
-        }
-        // The shape check ensures any removed padding consists of zeroes.
-        let padding = (original_scale - scale).max(0) as usize;
-        let digits = self
+        let coefficient = self
             .digits
-            .len()
-            .checked_sub(padding)
-            .and_then(|end| self.digits.get(..end))
-            .ok_or_else(decimal_parsing)?;
-        let sign = if self.negative { "-" } else { "" };
-        format!("{sign}{digits}e{}", -scale)
-            .parse()
-            .map_err(|_| decimal_parsing())
+            .parse::<BigInt>()
+            .map_err(|_| decimal_parsing())?;
+        let coefficient = if self.negative {
+            -coefficient
+        } else {
+            coefficient
+        };
+        Ok(BigDecimal::new(coefficient, scale))
     }
 
     pub(super) fn narrow(&self) -> Result<Decimal, Fault> {
