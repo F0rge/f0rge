@@ -7,6 +7,7 @@ use super::{
     input::{Fault, gt, min_length},
     reply::{Reply, created, ok, pdf},
     session::Staff,
+    stored_files::BinaryDownload,
 };
 use crate::{
     application::picks::{self, PickInput},
@@ -217,7 +218,7 @@ async fn confirm_pick(staff: Staff, pick_id: Path<Uuid>, input: Json<PickConfirm
         .await?)
 }
 
-#[utoipa::path(tag = "picks", responses((status = 200)))]
+#[utoipa::path(tag = "picks", responses((status = 200, body = inline(BinaryDownload), content_type = "application/pdf")))]
 #[get("/api/v1/picks/{pick_id}/pdf")]
 async fn get_pick_pdf(staff: Staff, pick_id: Path<Uuid>) -> Reply {
     pdf(staff.run(Require::STAFF, pick_id, picks::build_pdf).await?)

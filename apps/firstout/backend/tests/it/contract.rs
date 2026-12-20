@@ -69,6 +69,75 @@ fn every_legacy_operation_is_registered() {
     assert!(added.is_empty(), "not in the legacy contract: {added:?}");
 }
 
+#[test]
+fn browser_downloads_declare_the_actual_binary_media_type() {
+    let document = rust();
+    let mut missing = Vec::new();
+    for (path, media) in [
+        ("/api/v1/picks/{pick_id}/pdf", "application/pdf"),
+        ("/api/v1/transfers/{transfer_id}/pdf", "application/pdf"),
+        ("/api/v1/settings/logo", "image/jpeg"),
+        ("/api/v1/skus/{sku_id}/photo", "image/jpeg"),
+        (
+            "/api/v1/ops-commerce/v1/products/{source_sku_id}/photo",
+            "image/jpeg",
+        ),
+    ] {
+        let content = &document["paths"][path]["get"]["responses"]["200"]["content"];
+        let schema = &content[media]["schema"];
+        if schema["type"] != "string"
+            || schema["format"] != "binary"
+            || content["application/json"].is_object()
+        {
+            missing.push(path);
+        }
+    }
+    assert!(
+        missing.is_empty(),
+        "Expected binary downloads at {missing:?}"
+    );
+}
+
+#[test]
+fn account_and_webhook_responses_keep_their_json_object_shape() {
+    let document = rust();
+    let mut missing = Vec::new();
+    for (path, method, status, list) in [
+        ("/api/v1/tenant-signup/status", "get", "200", false),
+        ("/api/v1/tenant-signup/preview", "post", "200", false),
+        ("/api/v1/tenant-signup/me", "get", "200", false),
+        ("/api/v1/tenant-signup", "post", "201", false),
+        ("/api/v1/organisations/current", "get", "200", false),
+        (
+            "/api/v1/organisations/current/invitations",
+            "get",
+            "200",
+            true,
+        ),
+        (
+            "/api/v1/organisations/current/invitations",
+            "post",
+            "201",
+            false,
+        ),
+        ("/api/v1/webhooks/clerk", "post", "200", false),
+    ] {
+        let schema = &document["paths"][path][method]["responses"][status]["content"]["application/json"]
+            ["schema"];
+        let item = if list {
+            assert_eq!(schema["type"], "array", "{method} {path}");
+            &schema["items"]
+        } else {
+            schema
+        };
+        let extras = &item["additionalProperties"];
+        if item["type"] != "object" || !(extras == true || extras == &json!({})) {
+            missing.push((method, path));
+        }
+    }
+    assert!(missing.is_empty(), "Expected JSON objects at {missing:?}");
+}
+
 /// Where an operation exists in both, its ID, parameters and success status match.
 #[test]
 fn operations_in_both_contracts_agree() {

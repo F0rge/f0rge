@@ -14,7 +14,8 @@ use super::{
     reply::{Reply, ok, pdf},
     session::{Staff, app_state, blocking},
     stored_files::{
-        StoredImage, admit_photo_read, photo_decoder, photo_form, stored_image_admitted,
+        BinaryDownload, StoredImage, admit_photo_read, photo_decoder, photo_form,
+        stored_image_admitted,
     },
 };
 use crate::{
@@ -345,7 +346,7 @@ async fn upload_logo(
     ok(SettingsResponse::try_from(company)?)
 }
 
-#[utoipa::path(tag = "settings", responses((status = 200, body = Vec<u8>, content_type = "image/jpeg")))]
+#[utoipa::path(tag = "settings", responses((status = 200, body = inline(BinaryDownload), content_type = "image/jpeg")))]
 #[get("/api/v1/settings/logo")]
 async fn get_logo(staff: Staff, req: HttpRequest) -> Reply {
     let admitted = admit_photo_read(&req)?;

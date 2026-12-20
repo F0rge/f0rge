@@ -127,7 +127,7 @@ fn invitation_json(invitation: &Invitation) -> Value {
     })
 }
 
-#[utoipa::path(tag = "tenant-signup", responses((status = 200, body = Value)), extensions(("x-firstout-no-validation" = json!(true))))]
+#[utoipa::path(tag = "tenant-signup", responses((status = 200, body = std::collections::BTreeMap<String, Value>)), extensions(("x-firstout-no-validation" = json!(true))))]
 #[get("/api/v1/tenant-signup/status")]
 async fn status(public: Public) -> Reply {
     let status = public
@@ -145,7 +145,7 @@ async fn status(public: Public) -> Reply {
     ok(status)
 }
 
-#[utoipa::path(tag = "tenant-signup", responses((status = 200, body = Value)))]
+#[utoipa::path(tag = "tenant-signup", responses((status = 200, body = std::collections::BTreeMap<String, Value>)))]
 #[post("/api/v1/tenant-signup/preview")]
 async fn preview(public: Public, body: Json<SignupIntent>) -> Reply {
     let preview = public
@@ -162,7 +162,7 @@ async fn preview(public: Public, body: Json<SignupIntent>) -> Reply {
     ok(preview)
 }
 
-#[utoipa::path(tag = "tenant-signup", responses((status = 200, body = Value)))]
+#[utoipa::path(tag = "tenant-signup", responses((status = 200, body = std::collections::BTreeMap<String, Value>)))]
 #[get("/api/v1/tenant-signup/me")]
 async fn me(account: Account) -> Reply {
     let me = account
@@ -184,7 +184,7 @@ async fn me(account: Account) -> Reply {
     ok(me)
 }
 
-#[utoipa::path(tag = "tenant-signup", responses((status = 201, body = Value)))]
+#[utoipa::path(tag = "tenant-signup", responses((status = 201, body = std::collections::BTreeMap<String, Value>)))]
 #[post("/api/v1/tenant-signup")]
 async fn create(account: Account, body: Json<SignupIntent>) -> Reply {
     let organisation = account
@@ -197,7 +197,7 @@ async fn create(account: Account, body: Json<SignupIntent>) -> Reply {
     created(organisation)
 }
 
-#[utoipa::path(tag = "organisations", responses((status = 200, body = Value)))]
+#[utoipa::path(tag = "organisations", responses((status = 200, body = std::collections::BTreeMap<String, Value>)))]
 #[get("/api/v1/organisations/current")]
 async fn current(staff: Staff) -> Reply {
     let current = staff
@@ -223,7 +223,7 @@ async fn staff_capacity(staff: Staff) -> Reply {
     ok(StaffCapacity::from(count))
 }
 
-#[utoipa::path(tag = "organisations", responses((status = 200, body = Vec<Value>)))]
+#[utoipa::path(tag = "organisations", responses((status = 200, body = Vec<std::collections::BTreeMap<String, Value>>)))]
 #[get("/api/v1/organisations/current/invitations")]
 async fn invitations(staff: Staff) -> Reply {
     let invitations = staff
@@ -232,7 +232,7 @@ async fn invitations(staff: Staff) -> Reply {
     ok(invitations.iter().map(invitation_json).collect::<Vec<_>>())
 }
 
-#[utoipa::path(tag = "organisations", responses((status = 201, body = Value)))]
+#[utoipa::path(tag = "organisations", responses((status = 201, body = std::collections::BTreeMap<String, Value>)))]
 #[post("/api/v1/organisations/current/invitations")]
 async fn invite(staff: Staff, body: Json<OrganisationInvitationCreate>) -> Reply {
     let invitation = staff

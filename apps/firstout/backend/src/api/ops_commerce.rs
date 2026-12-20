@@ -11,6 +11,7 @@ use super::{
     input::{DateInput, Fault, FromInput, Reader, SchemaRef, ge, le, max_length, min_length},
     reply::{Reply, created, ok},
     session::{Public, app_state, header},
+    stored_files::BinaryDownload,
     storefront_orders::{
         StorefrontOrderPromise, StorefrontOrderStatusRequest, StorefrontPaidOrder,
     },
@@ -231,7 +232,7 @@ async fn list_products(public: Public, request: HttpRequest, query: Query<Produc
 
 #[utoipa::path(tag = "ops-commerce", params(("source_sku_id" = Uuid, Path), PhotoQuery,
     ("authorization" = Option<String>, Header), ("x-ops-company-id" = Option<String>, Header)),
-    responses((status = 200, content_type = "image/jpeg")))]
+    responses((status = 200, body = inline(BinaryDownload), content_type = "image/jpeg")))]
 #[get("/api/v1/ops-commerce/v1/products/{source_sku_id}/photo")]
 async fn product_photo(
     public: Public,

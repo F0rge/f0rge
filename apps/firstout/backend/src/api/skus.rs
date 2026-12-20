@@ -18,7 +18,8 @@ use super::{
     reply::{Reply, created, no_content, ok},
     session::{Staff, blocking},
     stored_files::{
-        StoredImage, admit_photo_read, photo_decoder, photo_form, stored_image_admitted,
+        BinaryDownload, StoredImage, admit_photo_read, photo_decoder, photo_form,
+        stored_image_admitted,
     },
 };
 use crate::{
@@ -731,7 +732,7 @@ async fn upload_sku_photo(
         .await?)
 }
 
-#[utoipa::path(tag = "skus", params(SkuPhotoQuery), responses((status = 200)))]
+#[utoipa::path(tag = "skus", params(SkuPhotoQuery), responses((status = 200, body = inline(BinaryDownload), content_type = "image/jpeg")))]
 #[get("/api/v1/skus/{sku_id}/photo")]
 async fn get_sku_photo(
     staff: Staff,

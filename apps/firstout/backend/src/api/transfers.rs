@@ -7,6 +7,7 @@ use super::{
     input::{ge, gt, min_length},
     reply::{Reply, created, ok, pdf},
     session::Staff,
+    stored_files::BinaryDownload,
 };
 use crate::{
     application::{picks, transfers},
@@ -129,7 +130,7 @@ async fn dispatch_transfer(staff: Staff, transfer_id: Path<Uuid>) -> Reply {
         .await?)
 }
 
-#[utoipa::path(tag = "transfers", responses((status = 200)))]
+#[utoipa::path(tag = "transfers", responses((status = 200, body = inline(BinaryDownload), content_type = "application/pdf")))]
 #[get("/api/v1/transfers/{transfer_id}/pdf")]
 async fn get_transfer_pdf(staff: Staff, transfer_id: Path<Uuid>) -> Reply {
     pdf(staff
