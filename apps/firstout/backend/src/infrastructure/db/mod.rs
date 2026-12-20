@@ -28,6 +28,7 @@ pub mod directory;
 pub mod document_intake;
 pub mod document_sequences;
 pub mod draft_documents;
+pub mod home;
 pub mod journals;
 pub mod location_bins;
 pub mod location_stock;

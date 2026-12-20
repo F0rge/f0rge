@@ -281,7 +281,7 @@ tests/test_home_performance.py,test_branch_layby_and_unassigned_till_with_cost_g
 tests/test_home_performance.py,test_till_pending_pick_does_not_inflate_margin,tests/it/home_performance.rs,ported,
 tests/test_home_performance.py,test_low_stock_pages_match_home_and_preserve_filtered_count,tests/it/home_performance.rs,ported,
 tests/test_home_performance.py,test_category_ranking_merges_other_sales_per_location,tests/it/home_performance.rs,ported,
-tests/test_home_widgets.py,test_split_cents_sums_exactly_and_favours_the_largest_remainders,src/domain/home_widgets.rs,unit_pending,app.services.home_widgets.split_cents; owed by i-home
+tests/test_home_widgets.py,test_split_cents_sums_exactly_and_favours_the_largest_remainders,src/domain/home.rs::test_split_cents_sums_exactly_and_favours_the_largest_remainders,unit,
 tests/test_home_widgets.py,test_empty_business,tests/it/home_widgets.rs,ported,
 tests/test_home_widgets.py,test_each_role_sees_only_its_widgets,tests/it/home_widgets.rs,ported,4 cases
 tests/test_home_widgets.py,test_needs_ordering,tests/it/home_widgets.rs,ported,

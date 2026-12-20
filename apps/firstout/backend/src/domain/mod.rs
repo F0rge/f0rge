@@ -32,6 +32,7 @@ pub mod document_template;
 pub mod draft_documents;
 pub mod email;
 pub mod error;
+pub mod home;
 pub mod identity;
 pub mod inventory;
 pub mod items_label;

@@ -45,6 +45,7 @@ pub mod curated_catalogue;
 pub mod customers;
 pub mod document_intake;
 pub mod health;
+pub mod home;
 pub mod inventory;
 pub mod journal_import;
 pub mod journals;
@@ -93,6 +94,7 @@ pub fn configure(cfg: &mut ServiceConfig<'_>) {
         .configure(customers::configure)
         .configure(document_intake::configure)
         .configure(health::configure)
+        .configure(home::configure)
         .configure(inventory::configure)
         .configure(journal_import::configure)
         .configure(journals::configure)
