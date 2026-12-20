@@ -1536,3 +1536,266 @@ async fn landing_rounds_a_wide_multipart_fx_at_the_context_and_storage_boundarie
     })
     .await;
 }
+
+/// Try landing as the buyer, checking the complete durable state if denied.
+async fn landing_as_buyer_or_retry_as_owner(
+    app: &TestApp,
+    owner: &Client,
+    buyer: &Client,
+    order: &Value,
+    form: &[(&str, &str)],
+    threshold: &str,
+) -> (u16, Value) {
+    let path = order_path(order);
+    let before = owner.get(&path).await.expect(200);
+    assert_eq!(before["status"], "on_water");
+    let mut stocks = Vec::new();
+    for line in list(&before["lines"]) {
+        let sku_id = text(&line["sku_id"]);
+        stocks.push((sku_id, inventory_row(owner, sku_id).await));
+    }
+    let storage = app.fakes().storage.calls();
+    let result = land_order(buyer, order, form).await;
+    if result.status() != 409 {
+        return (result.status(), result.expect(200));
+    }
+    assert_eq!(
+        result.expect(409),
+        json!({"detail":format!("Purchase order total exceeds approval threshold ({threshold} ZAR)")}),
+    );
+    assert_eq!(app.fakes().storage.calls(), storage);
+    assert_eq!(owner.get(&path).await.expect(200), before);
+    assert!(
+        app.rows(
+            "SELECT id FROM unit_cost_audit WHERE po_id = $1::uuid",
+            &[text(&order["id"])]
+        )
+        .is_empty()
+    );
+    for (sku_id, stock) in stocks {
+        assert_eq!(inventory_row(owner, sku_id).await, stock);
+    }
+    (409, land_order(owner, order, form).await.expect(200))
+}
+
+async fn assert_landing_first_receipt(
+    app: &TestApp,
+    owner: &Client,
+    order: &Value,
+    landed: &Value,
+    expected_store: &str,
+    expected_wire: Option<&str>,
+) {
+    let read = owner.get(&order_path(order)).await.expect(200);
+    assert_eq!(read["status"], "landed");
+    assert_eq!(list(&read["bills"]).len(), 3);
+    assert_eq!(list(&read["lines"]).len(), list(&landed["lines"]).len());
+    for line in list(&read["lines"]) {
+        let wire = row(&landed["lines"], "id", text(&line["id"]));
+        if let Some(expected_wire) = expected_wire {
+            assert_eq!(wire["unit_cost_zar"], expected_wire);
+        }
+        assert_eq!(line["unit_cost_zar"], expected_store);
+        assert_linked_cost_audit(app, order, line, "land", expected_store);
+        let stock = inventory_row(owner, text(&line["sku_id"])).await;
+        assert_eq!(stock["on_hand"].as_f64(), Some(0.0));
+        assert_eq!(stock["on_order"].as_f64(), line["qty"].as_f64());
+    }
+    let location = app.location_id(owner, "Kramerville").await;
+    let received = receive_order(owner, order, &location).await.expect(200);
+    assert_eq!(received["status"], "received");
+    for line in list(&read["lines"]) {
+        let stock = inventory_row(owner, text(&line["sku_id"])).await;
+        let destination = row(&stock["locations"], "location_id", &location);
+        assert_eq!(stock["on_order"].as_f64(), Some(0.0));
+        assert_eq!(destination["on_hand"].as_f64(), line["qty"].as_f64());
+        assert_eq!(destination["unit_cost_zar"], expected_store);
+        assert_linked_cost_audit(app, order, line, "receive", expected_store);
+    }
+    let fresh = owner.get(&order_path(order)).await.expect(200);
+    assert_eq!(fresh["status"], "received");
+}
+
+#[actix_web::test]
+async fn landing_uses_exact_subtotal_for_approval_in_both_orders() {
+    let legacy = std::env::var_os("FO_BRIDGE").is_some();
+    let mut decisions = Vec::new();
+    for reversed in [false, true] {
+        let app = TestApp::new().await;
+        use_fixture_line_order(&app);
+        let owner = app.owner().await;
+        let buyer = app
+            .staff("landing-policy-probe-buyer@example.com", "buyer")
+            .await;
+        let identity = buyer.get("/api/v1/auth/me").await.expect(200);
+        assert!(list(&identity["permissions"]).contains(&json!("catalogue.mutate")));
+        assert!(!list(&identity["permissions"]).contains(&json!("users.manage")));
+        let supplier = create_supplier(&owner, "Landing policy precise threshold supplier").await;
+        let mut lines = landing_sequence_lines(
+            &owner,
+            "CAP-200-LARGE",
+            19,
+            2_000_000_000,
+            "50000000000000.0000",
+        )
+        .await;
+        lines.extend(
+            landing_sequence_lines(
+                &owner,
+                "CAP-200-LARGE-ADJUSTED",
+                1,
+                2_000_000_000,
+                "49999999999999.5000",
+            )
+            .await,
+        );
+        let mut equality = lines.clone();
+        equality[19]["factory_unit_amount"] = json!("50000000000000.0000");
+        lines.extend(landing_sequence_lines(&owner, "CAP-200-NEAR", 1, 1, "999999999.9991").await);
+        lines.extend(landing_sequence_lines(&owner, "CAP-200-TINY", 2, 1, "0.0006").await);
+        if reversed {
+            lines.reverse();
+        }
+        let groups = if reversed {
+            format!("sss{}", "L".repeat(20))
+        } else {
+            format!("{}sss", "L".repeat(20))
+        };
+        let report_order = ship_in_fixture_order(&app, &owner, &supplier, &lines, &groups).await;
+        let form = landing_form(
+            "1e-22",
+            ["PROBE-CAP-FACTORY", "1", "USD"],
+            ["PROBE-CAP-FREIGHT", "0.01", "ZAR"],
+            ["PROBE-CAP-CLEARANCE", "0.01", "ZAR"],
+        );
+        let sku_id = text(&equality[0]["sku_id"]);
+        owner
+            .patch(
+                "/api/v1/settings",
+                json!({"po_approval_threshold_zar":"200.00"}),
+            )
+            .await
+            .expect(200);
+        let (decision, landed) = landing_as_buyer_or_retry_as_owner(
+            &app,
+            &owner,
+            &buyer,
+            &report_order,
+            &form,
+            "200.00",
+        )
+        .await;
+        decisions.push(decision);
+        let wire = row(&landed["lines"], "sku_id", sku_id);
+        eprintln!(
+            "cap 200.00 reversed={reversed} buyer={decision} immediate_cost={} stored=0.0000",
+            wire["unit_cost_zar"],
+        );
+        assert_landing_first_receipt(&app, &owner, &report_order, &landed, "0.0000", None).await;
+
+        let equality =
+            ship_in_fixture_order(&app, &owner, &supplier, &equality, &"L".repeat(20)).await;
+        land_order(&buyer, &equality, &form).await.expect(200);
+        let read = owner.get(&order_path(&equality)).await.expect(200);
+        assert_eq!(read["status"], "landed");
+        assert_eq!(read["lines"][0]["unit_cost_zar"], "0.0000");
+        eprintln!("genuine equality at 200.00 reversed={reversed} buyer=200");
+    }
+    let expected = if legacy { [409, 200] } else { [409, 409] };
+    assert_eq!(decisions, expected, "large-first followed by small-first");
+}
+
+#[actix_web::test]
+async fn landing_allocates_eight_equal_lines_with_one_subtotal_round() {
+    let legacy = std::env::var_os("FO_BRIDGE").is_some();
+    for reversed in [false, true] {
+        let app = TestApp::new().await;
+        use_fixture_line_order(&app);
+        let owner = app.owner().await;
+        let supplier = create_supplier(&owner, "Landing policy equal weights supplier").await;
+        let mut lines = landing_sequence_lines(
+            &owner,
+            "POLICY-COST",
+            8,
+            2_222_222_222,
+            "99999999999999.9998",
+        )
+        .await;
+        if reversed {
+            lines.reverse();
+        }
+        let order = ship_in_fixture_order(&app, &owner, &supplier, &lines, "LLLLLLLL").await;
+        let seen: Vec<_> = list(&order["lines"])
+            .iter()
+            .map(|line| text(&line["sku_id"]))
+            .collect();
+        let wanted: Vec<_> = lines.iter().map(|line| text(&line["sku_id"])).collect();
+        assert_eq!(seen, wanted);
+        let form = landing_form(
+            "1",
+            ["POLICY-COST-FACTORY", "178666664.6488", "ZAR"],
+            ["POLICY-COST-FREIGHT", "1", "ZAR"],
+            ["POLICY-COST-CLEARANCE", "1", "ZAR"],
+        );
+        let landed = land_order(&owner, &order, &form).await.expect(200);
+        let (wire, stored) = if legacy {
+            ("0.01004999999999999999999999999", "0.0100")
+        } else {
+            ("0.0100500000000000", "0.0101")
+        };
+        assert_landing_first_receipt(&app, &owner, &order, &landed, stored, Some(wire)).await;
+        eprintln!(
+            "eight equal weights reversed={reversed} POST={wire} GET={stored} LAND={stored} RECEIVE={stored}"
+        );
+    }
+}
+
+#[actix_web::test]
+async fn landing_uses_exact_converted_factory_bill_when_it_exceeds_line_subtotal() {
+    let legacy = std::env::var_os("FO_BRIDGE").is_some();
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let buyer = app
+        .staff("landing-bill-approval-buyer@example.com", "buyer")
+        .await;
+    let supplier = create_supplier(&owner, "Landing approval factory bill supplier").await;
+    let mut decisions = Vec::new();
+    for (index, (cap, fx, amount, stored)) in [
+        ("200.00", "2", "99.99999999999999999999999999", "200.0200"),
+        ("200.00", "2", "100", "200.0200"),
+        ("200.00", "2", "100.00000000000000000000000001", "200.0200"),
+        ("100.00", "1", "100", "100.0200"),
+        ("100.00", "1", "100.000000000000000000000000001", "100.0200"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        owner
+            .patch("/api/v1/settings", json!({"po_approval_threshold_zar":cap}))
+            .await
+            .expect(200);
+        let item = sku(&format!("EXACT-BILL-{index}")).create(&owner).await;
+        let order = raise_order(&owner, &supplier, json!([order_line(&item, 1, "1.0000")])).await;
+        ship_order(&owner, &order).await;
+        let form = landing_form(
+            fx,
+            ["APPROVAL-FACTORY", amount, "USD"],
+            ["APPROVAL-FREIGHT", "0.01", "ZAR"],
+            ["APPROVAL-CLEARANCE", "0.01", "ZAR"],
+        );
+        let (decision, landed) =
+            landing_as_buyer_or_retry_as_owner(&app, &owner, &buyer, &order, &form, cap).await;
+        decisions.push(decision);
+        eprintln!(
+            "factory bill {amount} FX {fx} cap={cap} buyer={decision} POST={} GET/LAND/RECEIVE={stored}",
+            landed["lines"][0]["unit_cost_zar"]
+        );
+        assert_landing_first_receipt(&app, &owner, &order, &landed, stored, None).await;
+    }
+    let expected = if legacy {
+        [200, 200, 200, 200, 200]
+    } else {
+        [200, 200, 409, 200, 409]
+    };
+    assert_eq!(decisions, expected, "below, equal, and above exact cap");
+}
