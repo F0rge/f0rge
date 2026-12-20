@@ -16,13 +16,15 @@ use uuid::Uuid;
 
 use crate::domain::{
     email::normalize_email,
-    error::{Error, Issue, Result},
+    error::{Error, Issue, IssueInput, Result},
     quantity::Quantity,
     text::strip as python_strip,
     text_enum::TextEnum,
 };
 
 mod scalars;
+mod wide_integers;
+pub(super) use wide_integers::WideIntegers;
 
 /// Why one value was refused. The reader adds the location and the value itself.
 #[derive(Debug, Clone)]
@@ -57,15 +59,51 @@ impl Fault {
 pub struct Reader {
     location: Vec<Value>,
     issues: Vec<Issue>,
+    wide_integers: Option<WideIntegers>,
 }
 
 impl Reader {
+    pub(super) fn with_body<T>(
+        &mut self,
+        integers: Option<WideIntegers>,
+        read: impl FnOnce(&mut Self) -> T,
+    ) -> T {
+        self.wide_integers = integers;
+        let result = self.within("body", read);
+        self.wide_integers = None;
+        result
+    }
+
+    fn wide_at(&self, missing_field: bool) -> Option<&WideIntegers> {
+        let path = self.location.get(1..)?;
+        let path = if missing_field {
+            path.split_last()?.1
+        } else {
+            path
+        };
+        self.wide_integers.as_ref()?.at(path)
+    }
+
+    fn raw_integer(&self) -> Option<&str> {
+        self.wide_at(false)?.integer()
+    }
+
+    fn decimal(&self, value: &Value) -> Result<scalars::ExactDecimal, Fault> {
+        match self.raw_integer() {
+            Some(text) => scalars::decimal_text(text),
+            None => scalars::decimal(value),
+        }
+    }
+
     pub fn refuse(&mut self, input: &Value, fault: Fault) {
+        let exact = self
+            .wide_at(fault.kind == "missing")
+            .and_then(|wide| wide.echo(input));
         self.issues.push(Issue {
             kind: fault.kind.to_owned(),
             loc: self.location.clone(),
             msg: fault.message,
-            input: input.clone(),
+            input: exact.map_or_else(|| input.clone().into(), IssueInput::Exact),
             ctx: fault.context,
         });
     }
@@ -387,7 +425,7 @@ macro_rules! leaf {
     ($($(#[$meta:meta])* $name:ty, $schema:expr => $parse:expr;)+) => {
         number! {$(
             $(#[$meta])*
-            $name, $schema => |value| {
+            $name, $schema => |value, _integer| {
                 let parse: fn(&Value) -> Result<$name, Fault> = $parse;
                 parse(value).map(|parsed| (parsed, None))
             };
@@ -415,8 +453,20 @@ macro_rules! number {
                 reader: &mut Reader,
                 rule: &dyn Fn(Self) -> Result<Self, Fault>,
             ) -> Option<Self> {
-                let parse: fn(&Value) -> Result<scalars::Fitted<Self>, Fault> = $parse;
-                let parsed = parse(value).and_then(|number| scalars::fit(number, rule));
+                Self::read_checked(value, reader, &[], rule)
+            }
+
+            fn read_checked(
+                value: &Value,
+                reader: &mut Reader,
+                constraints: &[Option<InputConstraint>],
+                rule: &dyn Fn(Self) -> Result<Self, Fault>,
+            ) -> Option<Self> {
+                let parse: fn(&Value, Option<i128>) -> Result<scalars::Fitted<Self>, Fault> = $parse;
+                let integer = reader.raw_integer().map(scalars::raw_integer_for_bounds);
+                let parsed = integer.map_or(Ok(()), |number| check_numeric_bounds(number, constraints))
+                    .and_then(|()| parse(value, integer))
+                    .and_then(|number| scalars::fit(number, rule));
                 reader.take(value, parsed)
             }
         }
@@ -488,10 +538,10 @@ leaf! {
 }
 
 number! {
-    i32, simple(Type::Integer, None) => |value| scalars::whole(value, i32::MIN, i32::MAX);
-    i64, simple(Type::Integer, None) => |value| scalars::whole(value, i64::MIN, i64::MAX);
-    StrictInt, simple(Type::Integer, None) => |value| {
-        scalars::strict_whole(value).map(|(number, misfit)| (StrictInt(number), misfit))
+    i32, simple(Type::Integer, None) => |value, integer| scalars::whole(value, integer, i32::MIN, i32::MAX);
+    i64, simple(Type::Integer, None) => |value, integer| scalars::whole(value, integer, i64::MIN, i64::MAX);
+    StrictInt, simple(Type::Integer, None) => |value, integer| {
+        scalars::strict_whole(value, integer).map(|(number, misfit)| (StrictInt(number), misfit))
     };
 }
 
@@ -517,18 +567,26 @@ fn fit_decimal(
     match exact.narrow() {
         Ok(number) => Ok(number),
         Err(error) => {
-            for constraint in constraints.iter().flatten() {
-                match *constraint {
-                    InputConstraint::Minimum(bound) => ge(bound)(exact)?,
-                    InputConstraint::ExclusiveMinimum(bound) => gt(bound)(exact)?,
-                    InputConstraint::Maximum(bound) => le(bound)(exact)?,
-                    InputConstraint::ExclusiveMaximum(bound) => lt(bound)(exact)?,
-                    _ => exact,
-                };
-            }
+            check_numeric_bounds(exact, constraints)?;
             Err(error)
         }
     }
+}
+
+fn check_numeric_bounds<T: Number + Copy>(
+    value: T,
+    constraints: &[Option<InputConstraint>],
+) -> Result<(), Fault> {
+    for constraint in constraints.iter().flatten() {
+        match *constraint {
+            InputConstraint::Minimum(bound) => ge(bound)(value)?,
+            InputConstraint::ExclusiveMinimum(bound) => gt(bound)(value)?,
+            InputConstraint::Maximum(bound) => le(bound)(value)?,
+            InputConstraint::ExclusiveMaximum(bound) => lt(bound)(value)?,
+            _ => value,
+        };
+    }
+    Ok(())
 }
 
 macro_rules! decimal_input {
@@ -558,13 +616,12 @@ macro_rules! decimal_input {
                 constraints: &[Option<InputConstraint>],
                 rule: &dyn Fn(Self) -> Result<Self, Fault>,
             ) -> Option<Self> {
-                reader.take(
-                    value,
-                    scalars::decimal(value)
-                        .and_then(|exact| fit_decimal(&exact, $precision, constraints))
-                        .map($wrap)
-                        .and_then(rule),
-                )
+                let parsed = reader
+                    .decimal(value)
+                    .and_then(|exact| fit_decimal(&exact, $precision, constraints))
+                    .map($wrap)
+                    .and_then(rule);
+                reader.take(value, parsed)
             }
         }
     };
@@ -607,7 +664,7 @@ impl FromInput for SpelledDecimal {
         constraints: &[Option<InputConstraint>],
         rule: &dyn Fn(Decimal) -> Result<Decimal, Fault>,
     ) -> Option<Self> {
-        let parsed = scalars::decimal(value).and_then(|exact| {
+        let parsed = reader.decimal(value).and_then(|exact| {
             let value = rule(fit_decimal(&exact, None, constraints)?)?;
             Ok(Self {
                 value,
@@ -840,6 +897,12 @@ pub trait Number: Copy {
 impl Number for i32 {
     fn compare(self, bound: i64) -> std::cmp::Ordering {
         i64::from(self).cmp(&bound)
+    }
+}
+
+impl Number for i128 {
+    fn compare(self, bound: i64) -> std::cmp::Ordering {
+        self.cmp(&i128::from(bound))
     }
 }
 

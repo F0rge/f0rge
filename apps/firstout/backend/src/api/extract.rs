@@ -25,7 +25,7 @@ use actix_web::{
 use futures_util::{Stream, StreamExt, future::LocalBoxFuture, stream};
 use serde_json::{Map, Value, json};
 
-use super::input::{Fault, FromInput, Reader, ge, le};
+use super::input::{Fault, FromInput, Reader, WideIntegers, ge, le};
 use crate::domain::{
     error::{Error, Issue, Result},
     page::PageParams,
@@ -78,7 +78,7 @@ tuple_input!(A, B, C);
 
 /// A JSON body.
 pub struct Json<T> {
-    value: Value,
+    body: DecodedBody,
     shape: PhantomData<fn() -> T>,
 }
 
@@ -86,12 +86,12 @@ impl<T: FromInput<Inner = T> + Send + 'static> Input for Json<T> {
     type Out = T;
 
     fn read(self, reader: &mut Reader) -> Option<T> {
-        reader.within("body", |reader| {
-            if self.value.is_null() {
+        reader.with_body(self.body.wide, |reader| {
+            if self.body.value.is_null() {
                 reader.refuse(&Value::Null, Fault::new("missing", "Field required"));
                 return None;
             }
-            T::read(&self.value, reader, &Ok)
+            T::read(&self.body.value, reader, &Ok)
         })
     }
 }
@@ -104,7 +104,7 @@ impl<T: FromInput<Inner = T> + Send + 'static> Input for OptionalJson<T> {
     type Out = Option<T>;
 
     fn read(self, reader: &mut Reader) -> Option<Self::Out> {
-        if self.0.value.is_null() {
+        if self.0.body.value.is_null() {
             Some(None)
         } else {
             self.0.read(reader).map(Some)
@@ -132,7 +132,7 @@ impl<T: 'static> FromRequest for Json<T> {
         Box::pin(async move {
             let body = read_body(payload).await?;
             Ok(Self {
-                value: parse_body(&body, is_json)?,
+                body: parse_body(&body, is_json)?,
                 shape: PhantomData,
             })
         })
@@ -149,25 +149,40 @@ fn is_json(content_type: &str) -> bool {
     })
 }
 
-fn parse_body(body: &[u8], is_json: bool) -> Result<Value> {
+struct DecodedBody {
+    value: Value,
+    wide: Option<WideIntegers>,
+}
+
+fn invalid_json((position, reason): (usize, &'static str)) -> Error {
+    Error::Invalid(vec![Issue {
+        kind: "json_invalid".into(),
+        loc: vec![json!("body"), json!(position)],
+        msg: "JSON decode error".into(),
+        input: json!({}).into(),
+        ctx: Some(json!({"error": reason})),
+    }])
+}
+
+fn parse_body(body: &[u8], is_json: bool) -> Result<DecodedBody> {
     if body.is_empty() {
-        return Ok(Value::Null);
+        return Ok(DecodedBody {
+            value: Value::Null,
+            wide: None,
+        });
     }
     if !is_json {
-        return Ok(Value::String(String::from_utf8_lossy(body).into_owned()));
+        return Ok(DecodedBody {
+            value: Value::String(String::from_utf8_lossy(body).into_owned()),
+            wide: None,
+        });
     }
     let text = std::str::from_utf8(body.strip_prefix(b"\xef\xbb\xbf").unwrap_or(body))
         .map_err(|_| broken_body())?;
-    serde_json::from_str(text).map_err(|cause| {
-        let (position, reason) = json_diagnostic::describe(text, &cause);
-        Error::Invalid(vec![Issue {
-            kind: "json_invalid".into(),
-            loc: vec![json!("body"), json!(position)],
-            msg: "JSON decode error".into(),
-            input: json!({}),
-            ctx: Some(json!({"error": reason})),
-        }])
-    })
+    let mut value = serde_json::from_str(text)
+        .map_err(|cause| invalid_json(json_diagnostic::describe(text, &cause)))?;
+    let wide = json_diagnostic::repair_numbers(text, &mut value).map_err(invalid_json)?;
+    Ok(DecodedBody { value, wide })
 }
 
 /// The whole body, for routes that check a signature over it.
@@ -319,7 +334,7 @@ pub trait FromPairs: FromInput<Inner = Self> {
         // FastAPI reads each parameter alone, so a missing one has no surrounding object.
         reader.absorb(found, |issue| {
             if issue.kind == "missing" && issue.loc.len() == 2 {
-                issue.input = Value::Null;
+                issue.input = Value::Null.into();
             }
         });
         value
@@ -942,7 +957,36 @@ mod tests {
             (&got[0]["type"], &got[0]["loc"]),
             (&json!("json_invalid"), &json!(["body", 17]))
         );
-        assert_eq!(parse_body(b"plain", false).unwrap(), json!("plain"));
+        assert_eq!(parse_body(b"plain", false).unwrap().value, json!("plain"));
+    }
+
+    #[test]
+    fn exact_json_tokens_survive_nested_and_duplicate_fields() {
+        let wire = br#"{"integer":18446744073709551617,"duplicate":{"n":18446744073709551617},"duplicate":{"n":1},"array":[114.75999999999999,-18446744073709551617,{"$serde_json::private::Number":"4.2"}],"zero":-0}"#;
+        let body = parse_body(wire, true).unwrap();
+        assert_eq!(body.value["zero"], 0);
+        let mut reader = Reader::default();
+        reader.with_body(body.wide, |reader| {
+            let maximum = super::super::input::InputConstraint::Maximum(9);
+            assert!(
+                reader
+                    .field_checked::<i64>(&body.value, "integer", None, &[Some(maximum)], &le(9))
+                    .is_none()
+            );
+            reader.refuse(&body.value, Fault::new("model_type", "Expected a model"));
+        });
+        let Error::Invalid(issues) = reader.finish::<()>(None).unwrap_err() else {
+            panic!("expected a validation error");
+        };
+        assert_eq!(issues[0].kind, "less_than_equal");
+        assert_eq!(issues[0].ctx, Some(json!({"le": 9})));
+        let narrow = serde_json::to_string(&issues[0]).unwrap();
+        assert!(
+            narrow.contains("\"input\":18446744073709551617"),
+            "{narrow}"
+        );
+        let nested = serde_json::to_string(&issues[1]).unwrap();
+        assert!(nested.contains(r#""input":{"integer":18446744073709551617,"duplicate":{"n":1},"array":[114.75999999999999,-18446744073709551617,{"$serde_json::private::Number":"4.2"}],"zero":0}"#), "{nested}");
     }
 
     #[actix_web::test]

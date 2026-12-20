@@ -34,15 +34,33 @@ fn too_large() -> Fault {
 /// `int`: narrowed to the field's type.
 pub(super) fn whole<T: TryFrom<i128>>(
     value: &Value,
+    raw_integer: Option<i128>,
     least: T,
     most: T,
 ) -> Result<Fitted<T>, Fault> {
-    Ok(narrowed(integer(value)?, least, most))
+    let number = match raw_integer {
+        Some(number) => number,
+        None => integer(value)?,
+    };
+    Ok(narrowed(number, least, most))
+}
+
+/// An integer wider than i128 is still above or below every typed bound.
+/// The saturated integer cannot pass the later width check. Errors echo the exact token.
+pub(super) fn raw_integer_for_bounds(text: &str) -> i128 {
+    text.parse().unwrap_or_else(|_| {
+        if text.starts_with('-') {
+            i128::MIN
+        } else {
+            i128::MAX
+        }
+    })
 }
 
 /// `int` with `strict=True`: only a JSON integer, no text, float or boolean.
-pub(super) fn strict_whole(value: &Value) -> Result<Fitted<i64>, Fault> {
-    json_integer(value)
+pub(super) fn strict_whole(value: &Value, raw_integer: Option<i128>) -> Result<Fitted<i64>, Fault> {
+    raw_integer
+        .or_else(|| json_integer(value))
         .map(|number| narrowed(number, i64::MIN, i64::MAX))
         .ok_or_else(|| Fault::new("int_type", "Input should be a valid integer"))
 }
@@ -267,8 +285,12 @@ pub(super) fn decimal(value: &Value) -> Result<ExactDecimal, Fault> {
             ));
         }
     };
+    decimal_text(&text)
+}
+
+pub(super) fn decimal_text(text: &str) -> Result<ExactDecimal, Fault> {
     let wrong = decimal_parsing;
-    let unsigned = text.strip_prefix(['+', '-']).unwrap_or(&text);
+    let unsigned = text.strip_prefix(['+', '-']).unwrap_or(text);
     let lower = unsigned.to_ascii_lowercase();
     let digits_only = |text: &str| text.bytes().all(|byte| byte.is_ascii_digit());
     if ["inf", "infinity"].contains(&lower.as_str())
@@ -676,7 +698,7 @@ mod tests {
             );
         }
 
-        let whole = |value| whole(&value, i64::MIN, i64::MAX).unwrap_or_else(|_| panic!());
+        let whole = |value| whole(&value, None, i64::MIN, i64::MAX).unwrap_or_else(|_| panic!());
         assert_eq!(whole(json!(i64::MAX)).0, i64::MAX);
         assert!(whole(json!(i64::MAX)).1.is_none());
         for value in [

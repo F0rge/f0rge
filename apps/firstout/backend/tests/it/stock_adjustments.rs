@@ -278,3 +278,147 @@ async fn test_complete_with_no_lines_is_rejected() {
         .await;
     assert_eq!(completed.status(), 400);
 }
+
+#[actix_web::test]
+async fn raw_stock_quantity_numbers_validate_before_writing() {
+    #[derive(serde::Deserialize)]
+    struct WireFault<'a> {
+        #[serde(borrow)]
+        input: &'a serde_json::value::RawValue,
+    }
+    #[derive(serde::Deserialize)]
+    struct WireReply<'a> {
+        #[serde(borrow)]
+        detail: Vec<WireFault<'a>>,
+    }
+
+    fn assert_bad_quantity(response: &crate::support::Response, literal: &str) {
+        let mut body = response.expect(422);
+        let input = body["detail"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("input")
+            .unwrap();
+        assert!(input.is_number(), "expected a numeric input echo: {input}");
+        assert_eq!(
+            body,
+            json!({"detail": [{
+                "type":"decimal_max_digits", "loc":["body","qty_delta"],
+                "msg":"Decimal input should have no more than 14 digits in total",
+                "ctx":{"max_digits":14}
+            }]})
+        );
+        let wire: WireReply<'_> = serde_json::from_slice(response.bytes()).unwrap();
+        assert_eq!(wire.detail[0].input.get(), literal);
+    }
+
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let location = app.location_id(&owner, "Kramerville").await;
+    let product = sku_with_opening(&owner, "RAW-QTY", &location, 1).await;
+    let sku_id = product["id"].as_str().unwrap();
+    let draft = create(
+        &owner,
+        "adjustments",
+        json!({"location_id": location, "reason": "opening"}),
+    )
+    .await;
+    let path = format!("/api/v1/adjustments/{draft}");
+    let lines = format!("{path}/lines");
+    let send = async |delta: &str| {
+        let body = format!(r#"{{"sku_id":"{sku_id}","qty_delta":{delta},"unit_cost_zar":1}}"#);
+        owner
+            .request(actix_web::http::Method::POST, &lines)
+            .bytes("application/json", body.into_bytes())
+            .send()
+            .await
+    };
+
+    for (token, echoed) in [
+        ("114.75999999999999", "114.75999999999999"),
+        ("1.1475999999999999e2", "114.75999999999999"),
+        ("18446744073709551617", "18446744073709551617"),
+    ] {
+        assert_bad_quantity(&send(token).await, echoed);
+    }
+    assert_eq!(owner.get(&path).await.expect(200)["lines"], json!([]));
+
+    let added = send("11476e-2").await.expect(201);
+    assert_eq!(added["qty_delta"].as_f64(), Some(114.76));
+    let line_id = added["id"].as_str().unwrap();
+    let line = format!("{lines}/{line_id}");
+    for literal in ["114.75999999999999", "18446744073709551617"] {
+        let body = format!(r#"{{"qty_delta":{literal},"unit_cost_zar":2}}"#);
+        let refused = owner
+            .request(actix_web::http::Method::PATCH, &line)
+            .bytes("application/json", body.into_bytes())
+            .send()
+            .await;
+        assert_bad_quantity(&refused, literal);
+    }
+    let unchanged = owner.get(&path).await.expect(200);
+    assert_eq!(unchanged["lines"][0]["qty_delta"].as_f64(), Some(114.76));
+    assert_eq!(unchanged["lines"][0]["unit_cost_zar"], "1.0000");
+
+    let edited = owner
+        .request(actix_web::http::Method::PATCH, &line)
+        .bytes("application/json", br#"{"qty_delta":1147599e-4}"#.to_vec())
+        .send()
+        .await
+        .expect(200);
+    assert_eq!(edited["qty_delta"].as_f64(), Some(114.7599));
+}
+
+#[actix_web::test]
+async fn raw_stock_cost_numbers_round_from_the_python_float() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let location = app.location_id(&owner, "Kramerville").await;
+    let product = sku_with_opening(&owner, "RAW-COST", &location, 1).await;
+    let sku_id = product["id"].as_str().unwrap();
+    let draft = create(
+        &owner,
+        "adjustments",
+        json!({"location_id": location, "reason": "opening"}),
+    )
+    .await;
+    let path = format!("/api/v1/adjustments/{draft}");
+    let lines = format!("{path}/lines");
+    let body =
+        format!(r#"{{"sku_id":"{sku_id}","qty_delta":1,"unit_cost_zar":0.10004999999999999}}"#);
+    let added = owner
+        .request(actix_web::http::Method::POST, &lines)
+        .bytes("application/json", body.into_bytes())
+        .send()
+        .await
+        .expect(201);
+    let line_id = added["id"].as_str().unwrap();
+    let line = format!("{lines}/{line_id}");
+    let cost = async || owner.get(&path).await.expect(200)["lines"][0]["unit_cost_zar"].clone();
+    assert_eq!(cost().await, "0.1000");
+
+    for (token, expected) in [("0.10005", "0.1001"), ("1.0004999999999999e-1", "0.1000")] {
+        let body = format!(r#"{{"unit_cost_zar":{token}}}"#);
+        owner
+            .request(actix_web::http::Method::PATCH, &line)
+            .bytes("application/json", body.into_bytes())
+            .send()
+            .await
+            .expect(200);
+        assert_eq!(cost().await, expected, "{token}");
+    }
+
+    let literal = br#"{"unit_cost_zar":{"$serde_json::private::Number":"0.10005"}}"#;
+    let refused = owner
+        .request(actix_web::http::Method::PATCH, &line)
+        .bytes("application/json", literal.to_vec())
+        .send()
+        .await
+        .expect(422);
+    assert_eq!(refused["detail"][0]["type"], "decimal_type");
+    assert_eq!(
+        refused["detail"][0]["input"],
+        json!({"$serde_json::private::Number":"0.10005"})
+    );
+    assert_eq!(cost().await, "0.1000");
+}
