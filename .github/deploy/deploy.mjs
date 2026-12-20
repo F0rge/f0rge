@@ -54,7 +54,7 @@ const hosts = {
     const read = async (service, inspect = false) => {
       const fields = inspect ? 'id status deploymentStopped meta' : 'id status';
       const { serviceInstance } = await gql(
-        `query($service:String!,$env:String!){ serviceInstance(serviceId:$service,environmentId:$env){ source { image } latestDeployment { ${fields} } ${inspect ? `numReplicas activeDeployments { ${fields} }` : ''} } }`,
+        `query($service:String!,$env:String!){ serviceInstance(serviceId:$service,environmentId:$env){ source { image } latestDeployment { ${fields} } ${inspect ? 'numReplicas activeDeployments { id status deploymentStopped }' : ''} } }`,
         { service, env: environmentId },
       );
       return { image: serviceInstance.source?.image ?? undefined, deployment: serviceInstance.latestDeployment, active: serviceInstance.activeDeployments, replicas: serviceInstance.numReplicas };

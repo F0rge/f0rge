@@ -81,7 +81,7 @@ function healthy(state, deployment) {
   const live = active(state);
   return deployment?.status === 'SUCCESS' && deployment.deploymentStopped === false &&
     live.length === 1 && live[0].id === deployment.id && live[0].status === 'SUCCESS' &&
-    live[0].deploymentStopped === false && live[0].meta?.imageDigest === deployment.meta?.imageDigest;
+    live[0].deploymentStopped === false;
 }
 
 function sourceCommit(service, image) {
@@ -235,7 +235,11 @@ export async function firstoutTransition({
     for (let attempt = 1; attempt <= ATTEMPTS; attempt += 1) {
       // Re-read before each possible mutation, including after a definite rate-limit rejection.
       const now = await read(record);
-      if (now.image !== beforeImage || (now.deployment?.id ?? beforeId) !== beforeId || (apiWriter && (now.replicas !== 1 || active(now).length)))
+      const live = active(now);
+      const unexpected = apiWriter
+        ? now.replicas !== 1 || live.length > 0
+        : live.some(({ id }) => id !== beforeId && id !== record.deployment.id);
+      if (now.image !== beforeImage || (now.deployment?.id ?? beforeId) !== beforeId || unexpected)
         throw new Error(`${record.service.name}: deployment changed or writer fence is no longer clear`);
       const previousPreDeploy = record.deployment.meta.serviceManifest.deploy.preDeployCommand;
       const samePinned = restore && now.image === image && beforeId === record.deployment.id &&
@@ -312,7 +316,10 @@ export async function firstoutTransition({
           live.deployment.meta?.imageDigest !== record.observed || !healthy(live, live.deployment))
         throw new Error(`${record.service.name}: deployment changed after preflight`);
       touched.push(record);
-      if (record === backend) await fence(record, record.deployment);
+      if (record === backend) {
+        log(`firstout-api: fencing ${record.deployment.id} for the ${origin.runtime}-to-${destination.runtime} transition`);
+        await fence(record, record.deployment);
+      }
       const config = record === backend
         ? { ...api, startCommand: recoverFrom ? PYTHON_START : RUST_START }
         : frontend;
