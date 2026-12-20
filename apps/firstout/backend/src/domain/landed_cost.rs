@@ -1,8 +1,12 @@
 //! Foreign amounts in rand, and what a purchase costs per unit once it has landed.
 
+use bigdecimal::BigDecimal;
 use rust_decimal::Decimal;
 
-use super::error::{Error, Result};
+use super::{
+    error::{Error, Result},
+    money::{in_context, wide_decimal},
+};
 
 /// The rate to book at: 1 for rand, else the given one, which must be positive.
 pub fn resolve_fx(currency: &str, fx_to_zar: Option<Decimal>) -> Result<Decimal> {
@@ -33,16 +37,38 @@ pub fn compute_landed_unit_costs(
     freight_zar: Decimal,
     clearance_zar: Decimal,
 ) -> Result<Vec<Decimal>> {
-    let total_zar = factory_zar + freight_zar + clearance_zar;
-    let total_weight: Decimal = lines.iter().map(|(qty, amount)| qty * amount).sum();
-    if total_weight <= Decimal::ZERO {
+    let bills = [factory_zar, freight_zar, clearance_zar].map(wide_decimal);
+    let total_zar = in_context(in_context(&bills[0] + &bills[1]) + &bills[2]);
+    let weights: Vec<_> = lines
+        .iter()
+        .map(|&(qty, amount)| in_context(wide_decimal(qty) * wide_decimal(amount)))
+        .collect();
+    let total_weight = weights
+        .iter()
+        .fold(BigDecimal::from(0), |sum, weight| in_context(sum + weight));
+    if total_weight <= 0 {
         // Python raises a ValueError here, which is a 500.
         return Err(Error::internal("Total line weight must be positive"));
     }
-    Ok(lines
+    lines
         .iter()
-        .map(|(qty, amount)| qty * amount / total_weight * total_zar / qty)
-        .collect())
+        .zip(weights)
+        .map(|(&(qty, _), weight)| {
+            if qty.is_zero() {
+                return Err(Error::internal(
+                    "Cannot allocate landed cost over zero units",
+                ));
+            }
+            let share = in_context(weight / &total_weight);
+            let line_zar = in_context(share * &total_zar);
+            let unit_cost = in_context(line_zar / wide_decimal(qty));
+            unit_cost
+                .normalized()
+                .to_plain_string()
+                .parse()
+                .map_err(Error::internal)
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -77,4 +103,33 @@ mod tests {
     }
 
     const EXPECTED_COSTS: [&str; 2] = ["2085.416785206259", "1053.135476529161"];
+
+    #[test]
+    fn landed_cost_preserves_python_ties_at_storage_precision() {
+        let cases: [(&str, &[_], &[_]); 2] = [
+            (
+                "5293916.47",
+                &[("350", "0.0001"), ("199", "0.0017"), ("223", "0.0045")],
+                &["384.5088", "6536.6488", "17302.8938"],
+            ),
+            (
+                "77211.63",
+                &[("72", "0.0007"), ("176", "0.0005")],
+                &["390.5213", "278.9438"],
+            ),
+        ];
+        for (total, lines, expected) in cases {
+            let lines: Vec<_> = lines
+                .iter()
+                .map(|&(qty, amount)| (d(qty), d(amount)))
+                .collect();
+            let costs =
+                compute_landed_unit_costs(&lines, d(total), Decimal::ZERO, Decimal::ZERO).unwrap();
+            let shown: Vec<_> = costs
+                .into_iter()
+                .map(|cost| quantize(cost, 4, HALF_UP).to_string())
+                .collect();
+            assert_eq!(shown, expected);
+        }
+    }
 }

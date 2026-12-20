@@ -272,7 +272,7 @@ impl FromInput for ExpectedTargets {
 input! {
     pub struct AutoMatchConfirmRequest {
         pub line_ids: Vec<Uuid>, [min_length(1)];
-        pub expected_targets: ExpectedTargets = ExpectedTargets::default();
+        pub expected_targets: ExpectedTargets = ExpectedTargets::default() => factory;
     }
 }
 

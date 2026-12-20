@@ -151,7 +151,7 @@ input! {
         pub subcategory_id: Patch<Uuid>;
         pub colour_name: Patch<TidyText>, [max_length(64)];
         pub main_material_id: Patch<Uuid>;
-        pub other_material_ids: Vec<Uuid> = Vec::new(), [max_length(20)];
+        pub other_material_ids: Vec<Uuid> = Vec::new() => factory, [max_length(20)];
     }
 }
 

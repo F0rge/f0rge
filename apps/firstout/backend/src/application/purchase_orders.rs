@@ -13,6 +13,7 @@ use crate::{
     domain::{
         cost_audit::{CostChange, OrderLine as AuditLine, UnitCostAuditSource},
         error::{Error, Found, Result},
+        landed_cost::compute_landed_unit_costs,
         numbering::DocumentType,
         page::{Page, PageParams},
         party_archive::assert_supplier_active,
@@ -20,7 +21,7 @@ use crate::{
         purchase_orders::{
             LandingUpload, LineWrite, NewPurchaseOrder, OrderLine, PurchaseOrder,
             PurchaseOrderListItem, PurchaseOrderResponse, PurchaseOrderStatus as Status,
-            SupplierOrderDocument, SupplierOrderLine, convert_to_zar, landed_unit_costs, nonblank,
+            SupplierOrderDocument, SupplierOrderLine, convert_to_zar, nonblank,
             require_complete_lines,
         },
         sku_changes::NewSku,
@@ -356,7 +357,8 @@ pub fn land(
     if uploads.iter().any(|file| file.pdf.is_empty()) {
         return Err(Error::validation("All three bill PDFs are required"));
     }
-    let landed = landed_unit_costs(&line_amounts, bills_zar.iter().sum())?;
+    let landed =
+        compute_landed_unit_costs(&line_amounts, bills_zar[0], bills_zar[1], bills_zar[2])?;
     let now = tx.now();
     let user_id = tx.user_id()?;
     let note = format!("Landed on {}", order.po_number);

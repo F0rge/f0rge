@@ -385,7 +385,7 @@ input! {
         pub font: DocumentFont = DocumentFont::Sans;
         pub density: Density = Density::Comfortable;
         pub table_header: TableHeader = TableHeader::Band;
-        pub sections: Vec<DocumentSectionInput> = Vec::new(), [once_each];
+        pub sections: Vec<DocumentSectionInput> = Vec::new() => factory, [once_each];
         pub columns: DocumentColumnsInput = DocumentColumns::default().into();
         pub wording: DocumentWordingSetInput = DocumentWordingSet::default().into();
         pub footer: String = DocumentTemplate::default().footer, [max_length(MAX_FOOTER)];

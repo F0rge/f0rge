@@ -98,7 +98,7 @@ input! {
     #[derive(Debug)]
     pub struct ReorderDraftPoCreate {
         pub sku_ids: Vec<Uuid>, [min_length(1)];
-        pub factory_unit_amounts: FactoryAmountMap = FactoryAmountMap::default();
+        pub factory_unit_amounts: FactoryAmountMap = FactoryAmountMap::default() => factory;
     }
 }
 

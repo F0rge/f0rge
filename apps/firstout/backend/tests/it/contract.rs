@@ -173,39 +173,130 @@ fn shared_input_schemas_expose_decoder_types_and_constraints() {
     assert_eq!(limit["schema"]["maximum"], 100);
 }
 
+/// Every parameter and every field of a request model: "post /path ?name" or "Model.field".
+fn request_schemas<'a>(
+    document: &'a Value,
+    implemented: &BTreeSet<String>,
+) -> BTreeMap<String, &'a Value> {
+    let schemas = object(document, "/components/schemas");
+    let mut found = BTreeMap::new();
+    let mut waiting = Vec::new();
+    for (path, item) in object(document, "/paths") {
+        for (method, operation) in item.as_object().unwrap() {
+            if !implemented.contains(&format!("{} {path}", method.to_uppercase())) {
+                continue;
+            }
+            for parameter in operation["parameters"].as_array().into_iter().flatten() {
+                let name = parameter["name"].as_str().unwrap();
+                found.insert(format!("{method} {path} ?{name}"), &parameter["schema"]);
+            }
+            waiting.extend(references(&operation["requestBody"]));
+        }
+    }
+    let mut seen = BTreeSet::new();
+    while let Some(reference) = waiting.pop() {
+        let name = reference.rsplit('/').next().unwrap();
+        let Some(schema) = schemas.get(name).filter(|_| seen.insert(name)) else {
+            continue;
+        };
+        waiting.extend(references(schema));
+        for (field, property) in schema["properties"].as_object().into_iter().flatten() {
+            found.insert(format!("{}.{field}", plain_name(name)), property);
+        }
+    }
+    found
+}
+
+/// MCP clients are shown these defaults.
+#[test]
+fn request_defaults_are_the_legacy_ones() {
+    let (old, new) = (legacy(), rust());
+    let implemented = operations(&new);
+    let mine = request_schemas(&new, &implemented);
+    let (mut total, mut wrong) = (0, Vec::new());
+    for (place, schema) in request_schemas(&old, &implemented) {
+        let want = schema.get("default");
+        let actual = mine.get(&place);
+        let have = actual.and_then(|schema| schema.get("default"));
+        if actual.is_none() && want.is_none() {
+            continue;
+        }
+        total += usize::from(want.is_some());
+        if want != have {
+            wrong.push(format!("{place}: {have:?}, legacy {want:?}"));
+        }
+    }
+    println!(
+        "{total} legacy request defaults checked, {} differences",
+        wrong.len()
+    );
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Bounds, lengths and patterns by type, however the two documents write "or null".
+fn rules(schema: &Value) -> BTreeMap<String, BTreeMap<&str, Value>> {
+    const RULES: [&str; 10] = [
+        "pattern",
+        "multipleOf",
+        "minimum",
+        "maximum",
+        "exclusiveMinimum",
+        "exclusiveMaximum",
+        "minLength",
+        "maxLength",
+        "minItems",
+        "maxItems",
+    ];
+    let mut found = BTreeMap::new();
+    for alternatives in ["anyOf", "oneOf", "allOf"] {
+        for choice in schema[alternatives].as_array().into_iter().flatten() {
+            found.extend(rules(choice));
+        }
+    }
+    if let Some(items) = schema.get("items") {
+        found.extend(
+            rules(items)
+                .into_iter()
+                .map(|(kind, rules)| (format!("items.{kind}"), rules)),
+        );
+    }
+    if let Some(kind) = schema["type"].as_str() {
+        let rule = |name: &'static str| {
+            let value = schema.get(name)?;
+            // 0 and 0.0 are the same bound.
+            Some((
+                name,
+                value.as_f64().map_or(value.clone(), |number| json!(number)),
+            ))
+        };
+        let own: BTreeMap<_, _> = RULES.into_iter().filter_map(rule).collect();
+        if !own.is_empty() {
+            found.insert(kind.to_owned(), own);
+        }
+    }
+    found
+}
+
+/// A decimal has the same bounds, the same pattern and no step: "1e-2" is read too.
 #[test]
 fn decimal_string_patterns_match_the_documented_precision() {
     let (old, new) = (legacy(), rust());
-    for (model, property) in [
-        ("SalesStaffCreate", "commission_rate"),
-        ("SalesStaffUpdate", "commission_rate"),
-        ("JournalLineCreate", "debit_zar"),
-        ("StocktakeLineCountUpdate", "counted_qty"),
-    ] {
-        let path = format!("/components/schemas/{model}/properties/{property}");
-        let pattern = |doc: &Value| {
-            let mut candidates = vec![doc.pointer(&path).unwrap()];
-            while let Some(schema) = candidates.pop() {
-                if let Some(items) = schema["anyOf"].as_array() {
-                    candidates.extend(items);
-                }
-                if schema["type"] == "string" {
-                    return schema["pattern"].clone();
-                }
-            }
-            panic!("missing string alternative at {path}");
-        };
-        let legacy = pattern(&old);
-        let legacy = legacy.as_str().unwrap();
-        // The constrained Pydantic expression leaves its integer alternative open
-        // to prefix matches. Require the complete value in the exported pattern.
-        let expected = if legacy.ends_with('$') {
-            legacy.to_owned()
-        } else {
-            format!("{legacy}$")
-        };
-        assert_eq!(pattern(&new), expected, "{path}");
+    let implemented = operations(&new);
+    let mine = request_schemas(&new, &implemented);
+    let (mut total, mut wrong) = (0, Vec::new());
+    for (place, schema) in request_schemas(&old, &implemented) {
+        let want = rules(schema);
+        let actual = mine.get(&place);
+        if actual.is_none() && want.is_empty() {
+            continue;
+        }
+        let have = actual.map_or_else(BTreeMap::new, |schema| rules(schema));
+        total += 1;
+        if want != have {
+            wrong.push(format!("{place}\n    {have:?}\n    legacy {want:?}"));
+        }
     }
+    report("request rules", total, &wrong);
 }
 
 /// Pydantic splits a model that differs between input and output; Rust has one name each.

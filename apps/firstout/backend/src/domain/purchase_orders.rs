@@ -404,17 +404,6 @@ pub fn convert_to_zar(amount: Decimal, currency: &str, fx: Decimal) -> Decimal {
     }
 }
 
-pub fn landed_unit_costs(lines: &[(Decimal, Decimal)], total_zar: Decimal) -> Result<Vec<Decimal>> {
-    let weight: Decimal = lines.iter().map(|(qty, price)| qty * price).sum();
-    if weight <= Decimal::ZERO {
-        return Err(Error::internal("Total line weight must be positive"));
-    }
-    Ok(lines
-        .iter()
-        .map(|(qty, price)| ((qty * price) / weight) * total_zar / qty)
-        .collect())
-}
-
 pub struct LandingUpload {
     pub kind: LandingBillKind,
     pub invoice_number: String,

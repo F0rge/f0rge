@@ -1,6 +1,20 @@
 //! Rounding and printing of amounts.
 
+use std::num::NonZeroU64;
+
+use bigdecimal::{BigDecimal, RoundingMode};
 use rust_decimal::{Decimal, RoundingStrategy};
+
+/// Keep the default Python Decimal context between intermediate operations, including when
+/// leading fractional zeros leave too few significant digits in a rust_decimal::Decimal.
+pub(super) fn in_context(value: BigDecimal) -> BigDecimal {
+    const PRECISION: NonZeroU64 = NonZeroU64::MIN.saturating_add(27);
+    value.with_precision_round(PRECISION, RoundingMode::HalfEven)
+}
+
+pub(super) fn wide_decimal(value: Decimal) -> BigDecimal {
+    BigDecimal::new(value.mantissa().into(), i64::from(value.scale()))
+}
 
 pub const HALF_UP: RoundingStrategy = RoundingStrategy::MidpointAwayFromZero;
 /// Python's default, `ROUND_HALF_EVEN`.

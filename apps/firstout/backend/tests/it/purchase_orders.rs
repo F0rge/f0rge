@@ -133,6 +133,35 @@ async fn test_land_allocation_math() {
 }
 
 #[actix_web::test]
+async fn fx_core_6_landing_persists_python_cost_at_a_rounding_tie() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let supplier_id = create_supplier(&owner, "Landed rounding supplier").await;
+    let first = sku("LAND-TIE-1").create(&owner).await;
+    let second = sku("LAND-TIE-2").create(&owner).await;
+    let lines = json!([
+        order_line(&first, 72, "0.0007"),
+        order_line(&second, 176, "0.0005"),
+    ]);
+    let order = raise_order(&owner, &supplier_id, lines).await;
+    ship_order(&owner, &order).await;
+
+    let form = landing_form(
+        "1.00",
+        ["TIE-FAC", "77211.61", "ZAR"],
+        ["TIE-FRE", "0.01", "ZAR"],
+        ["TIE-CLR", "0.01", "ZAR"],
+    );
+    land_order(&owner, &order, &form).await.expect(200);
+    // The legacy landing reply still holds the unrounded amounts in its identity map.
+    let landed = owner.get(&order_path(&order)).await.expect(200);
+    for (item, expected) in [(first, "390.5213"), (second, "278.9438")] {
+        let line = row(&landed["lines"], "sku_id", text(&item["id"]));
+        assert_eq!(line["unit_cost_zar"], expected);
+    }
+}
+
+#[actix_web::test]
 async fn test_land_rejects_mixed_foreign_currencies_and_allows_corrected_retry() {
     let app = TestApp::new().await;
     let owner = app.owner().await;

@@ -6,7 +6,7 @@
 
 use chrono::{DateTime, FixedOffset, NaiveDate, NaiveDateTime, Utc};
 use rust_decimal::Decimal;
-use serde::de::DeserializeOwned;
+use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value, json};
 use utoipa::{
     PartialSchema, ToSchema, openapi,
@@ -211,6 +211,11 @@ pub trait FromInput: Sized {
     /// How a field of this type appears in the OpenAPI document.
     fn schema_ref() -> SchemaRef;
 
+    /// A literal default as Pydantic writes it in the document. Null defaults are omitted.
+    fn documented(&self) -> Value {
+        Value::Null
+    }
+
     /// Adds the named schemas `schema_ref` refers to.
     fn collect_schemas(_schemas: &mut Vec<(String, SchemaRef)>) {}
 
@@ -249,6 +254,10 @@ impl<T: FromInput> FromInput for Option<T> {
             .item(T::schema_ref())
             .item(null)
             .into()
+    }
+
+    fn documented(&self) -> Value {
+        self.as_ref().map_or(Value::Null, T::documented)
     }
 
     fn collect_schemas(schemas: &mut Vec<(String, SchemaRef)>) {
@@ -301,6 +310,10 @@ impl<T: FromInput> FromInput for Vec<T> {
         openapi::ArrayBuilder::new().items(T::schema_ref()).into()
     }
 
+    fn documented(&self) -> Value {
+        self.iter().map(T::documented).collect()
+    }
+
     fn collect_schemas(schemas: &mut Vec<(String, SchemaRef)>) {
         T::collect_schemas(schemas);
     }
@@ -351,6 +364,10 @@ macro_rules! number {
                 $schema
             }
 
+            fn documented(&self) -> Value {
+                json!(self)
+            }
+
             fn read(
                 value: &Value,
                 reader: &mut Reader,
@@ -391,10 +408,10 @@ fn decimal_pattern(precision: Option<(u32, u32)>) -> String {
     };
     let whole = max_digits - places;
     let digits_and_point = max_digits + 1;
-    // Lead and trailing zeros are ignored when measuring precision. Anchor the
-    // integer alternative too, since JSON Schema patterns otherwise match prefixes.
+    // Pydantic's own text. Its first alternative has no end, so the pattern also lets a longer
+    // number through, and "1e-2", which the decoder reads.
     format!(
-        r"{prefix}(?:\d{{0,{whole}}}|(?=[\d.]{{1,{digits_and_point}}}0*$)\d{{0,{whole}}}\.\d{{0,{places}}}0*$)$"
+        r"{prefix}(?:\d{{0,{whole}}}|(?=[\d.]{{1,{digits_and_point}}}0*$)\d{{0,{whole}}}\.\d{{0,{places}}}0*$)"
     )
 }
 
@@ -463,6 +480,10 @@ impl<T: TextEnum> FromInput for T {
         }
     }
 
+    fn documented(&self) -> Value {
+        json!(self.as_str())
+    }
+
     fn collect_schemas(schemas: &mut Vec<(String, SchemaRef)>) {
         if !T::IS_LITERAL {
             schemas.push((T::NAME.to_owned(), text_enum_schema::<T>()));
@@ -496,15 +517,16 @@ impl<T: TextEnum> FromInput for T {
 }
 
 /// `Field(strict=True)` on an integer: only a JSON integer, no text, float or boolean.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct StrictInt(pub i64);
 
 /// Pydantic's `EmailStr`: checked, with the domain in lower case.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Email(pub String);
 
 /// Python's `datetime` field: the offset is kept when the caller sent one.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(untagged)]
 pub enum DateInput {
     Naive(NaiveDateTime),
     Aware(DateTime<FixedOffset>),
@@ -853,9 +875,6 @@ impl InputConstraint {
                     Self::ExclusiveMaximum(value) => {
                         object.exclusive_maximum = Some((*value).into())
                     }
-                    Self::DecimalPrecision(_, places) => {
-                        object.multiple_of = Some(10f64.powf(-f64::from(*places)).into())
-                    }
                     _ => {}
                 },
                 _ => {}
@@ -873,11 +892,29 @@ pub struct InputField {
 }
 
 impl InputField {
-    pub fn new<T: FromInput>(name: &'static str, has_default: bool) -> Self {
+    pub fn new<T: FromInput>(name: &'static str, default: Option<T>, factory: bool) -> Self {
+        let required = default.is_none() && T::absent().is_none();
+        let mut schema = T::schema_ref();
+        if let Some(default) = default
+            .filter(|_| !factory)
+            .map(|value| value.documented())
+            .filter(|value| !value.is_null())
+        {
+            let place = match &mut schema {
+                openapi::RefOr::Ref(named) => Some(&mut named.default),
+                openapi::RefOr::T(Schema::Object(object)) => Some(&mut object.default),
+                openapi::RefOr::T(Schema::Array(array)) => Some(&mut array.default),
+                openapi::RefOr::T(Schema::AnyOf(choice)) => Some(&mut choice.default),
+                openapi::RefOr::T(_) => None,
+            };
+            if let Some(place) = place {
+                *place = Some(default);
+            }
+        }
         Self {
             name: name.strip_prefix("r#").unwrap_or(name),
-            required: !has_default && T::absent().is_none(),
-            schema: T::schema_ref(),
+            required,
+            schema,
         }
     }
 
@@ -949,7 +986,8 @@ pub fn model_parameters(
 /// }
 /// ```
 ///
-/// `= value` is the default; without one the field is required. `[rule, ...]` are functions
+/// `= value` is the default; without one the field is required. Use `= value => factory` for
+/// a Pydantic default factory, whose result is omitted from OpenAPI. `[rule, ...]` are functions
 /// from this module or your own `fn(T) -> Result<T, Fault>`, applied inside `Option` and
 /// `Patch`. Write `strict` after the braces for `extra="forbid"`, and `check function` for a
 /// `@model_validator(mode="after")`: `fn(&Self) -> Result<(), Fault>`.
@@ -960,7 +998,7 @@ macro_rules! input {
         $vis:vis struct $name:ident {
             $(
                 $(#[$field_meta:meta])*
-                $field_vis:vis $field:ident : $type:ty $(= $default:expr)? $(, $rules:tt)? ;
+                $field_vis:vis $field:ident : $type:ty $(= $default:expr $(=> $factory:ident)?)? $(, $rules:tt)? ;
             )*
         }
         $($options:tt)*
@@ -998,9 +1036,12 @@ macro_rules! input {
         impl $name {
             fn input_fields() -> Vec<$crate::api::input::InputField> {
                 vec![$({
-                    let field = $crate::api::input::InputField::new::<$type>(
+                    let default: Option<$type> = None;
+                    $(let default = default.or_else(|| Some($default));)?
+                    let field = $crate::api::input::InputField::new(
                         stringify!($field),
-                        $crate::input!(@has_default $($default)?),
+                        default,
+                        $crate::input!(@factory $($($factory)?)?),
                     );
                     $crate::input!(@field_schema field $($rules)?)
                 }),*]
@@ -1017,6 +1058,14 @@ macro_rules! input {
 
             fn schema_ref() -> $crate::api::input::SchemaRef {
                 utoipa::openapi::Ref::from_schema_name($crate::api::input::model_name(stringify!($name))).into()
+            }
+
+            fn documented(&self) -> serde_json::Value {
+                [$({
+                    let name = stringify!($field);
+                    let name = name.strip_prefix("r#").unwrap_or(name);
+                    (name.to_owned(), $crate::api::input::FromInput::documented(&self.$field))
+                }),*].into_iter().collect::<serde_json::Map<String, serde_json::Value>>().into()
             }
 
             fn collect_schemas(schemas: &mut Vec<(String, $crate::api::input::SchemaRef)>) {
@@ -1065,6 +1114,8 @@ macro_rules! input {
         $(let $item = ($rule)($item)?;)+
         Ok($item)
     }};
+    (@factory) => { false };
+    (@factory factory) => { true };
     (@most) => { None };
     (@most [$($rules:tt)*]) => { $crate::input!(@most_of $($rules)*) };
     (@most_of) => { None };
@@ -1090,8 +1141,6 @@ macro_rules! input {
     (@constraint $field:expr; digits($digits:expr, $places:expr)) => { $field.constrain($crate::api::input::InputConstraint::DecimalPrecision($digits, $places)) };
     (@constraint $field:expr; matches_pattern($pattern:expr, $matcher:expr)) => { $field.constrain($crate::api::input::InputConstraint::Pattern($pattern)) };
     (@constraint $field:expr; $rule:ident($($arg:expr),*)) => { $field };
-    (@has_default) => { false };
-    (@has_default $default:expr) => { true };
     (@options $reader:ident, $fields:ident, $known:expr, strict $($rest:tt)*) => {
         $reader.forbid_extra($fields, &$known);
     };

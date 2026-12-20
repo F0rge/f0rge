@@ -40,6 +40,25 @@ const WIDGETS: [&str; 9] = [
     "cash",
 ];
 
+#[actix_web::test]
+async fn fx_core_6_layout_rejects_an_oversized_list_before_checking_widgets() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let widgets = vec![json!({"key": "x", "size": "m"}); 13];
+    let response = owner.put(LAYOUT, json!({"widgets": widgets})).await;
+    assert_eq!(
+        response.expect(422),
+        json!({"detail": [{
+            "type": "too_long",
+            "loc": ["body", "widgets"],
+            "msg": "List should have at most 12 items after validation, not 13",
+            "input": widgets,
+            "ctx": {"field_type": "List", "max_length": 12, "actual_length": 13}
+        }]})
+    );
+    assert_eq!(owner.get(LAYOUT).await.expect(200)["widgets"], Value::Null);
+}
+
 async fn widget(client: &Client, name: &str, query: &[(&str, &str)]) -> Value {
     let request = client.request(Method::GET, &format!("{HOME}/{name}"));
     request.query(query).send().await.expect(200)

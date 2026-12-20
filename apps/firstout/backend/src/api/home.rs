@@ -16,7 +16,7 @@ use uuid::Uuid;
 
 use super::{
     extract::{Json, Query},
-    input::{Fault, FromInput, REQUEST_MODEL, Reader, SchemaRef, ge, le, max_length},
+    input::{Fault, FromInput, REQUEST_MODEL, Reader, SchemaRef, ge, le},
     reply::{Reply, ok},
     session::Staff,
 };
@@ -301,12 +301,12 @@ impl FromInput for HomeLayoutInput {
         rule: &dyn Fn(Self) -> Result<Self, Fault>,
     ) -> Option<Self> {
         let fields = reader.object(value)?;
-        let widgets = reader.field::<Option<Vec<HomeLayoutWidget>>>(
-            value,
-            "widgets",
-            Some(None),
-            &|widgets| each_widget_once(max_length(12)(widgets)?),
-        );
+        type Widgets = Option<Vec<HomeLayoutWidget>>;
+        let widgets = if reader.has_too_many::<Widgets>(value, "widgets", Some(12)) {
+            None
+        } else {
+            reader.field::<Widgets>(value, "widgets", Some(None), &each_widget_once)
+        };
         let running_low = reader.field(
             value,
             "running_low",

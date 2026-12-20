@@ -13,7 +13,7 @@ use super::{
     extract::{FormFields, Json, Path, Query},
     input::{
         DateInput, Fault, FromInput, Patch, Reader, SchemaRef, StrictInt, digits, ge, gt, le,
-        max_length, min_length, pattern,
+        matches_pattern, max_length, min_length,
     },
     reply::{Reply, created, no_content, ok},
     session::{Staff, blocking},
@@ -109,13 +109,13 @@ impl<const LOWER: bool> Patch<Cleaned<LOWER>> {
     }
 }
 
-fn colour_code(value: String) -> Result<String, Fault> {
-    pattern(value, "^#[0-9a-fA-F]{6}$", |text| {
-        text.len() == 7
-            && text.starts_with('#')
-            && text[1..].bytes().all(|byte| byte.is_ascii_hexdigit())
-    })
+fn is_colour_code(text: &str) -> bool {
+    let digits = text.strip_prefix('#').map(str::as_bytes);
+    digits.is_some_and(|digits| digits.len() == 6 && digits.iter().all(u8::is_ascii_hexdigit))
 }
+
+/// The document shows the pattern from here.
+const COLOUR_CODE: &str = "^#[0-9a-fA-F]{6}$";
 
 /// A bound on an `i32` that only takes a JSON integer.
 fn strict_i32(value: StrictInt) -> Option<i32> {
@@ -226,7 +226,7 @@ input! {
         pub colour_name: TidyText = Cleaned(None), [max_length(64)];
         pub main_material_id: Option<Uuid> = None;
         /// The other materials, in display order.
-        pub other_material_ids: Vec<Uuid> = Vec::new(), [max_length(20)];
+        pub other_material_ids: Vec<Uuid> = Vec::new() => factory, [max_length(20)];
         pub sell_multiple: StrictInt = StrictInt(1), [ge(1), le(MOST_SOLD_TOGETHER)];
         /// Omitted: the smallest valid minimum, which is the sell multiple.
         pub min_sell_qty: Option<StrictInt> = None, [ge(1), le(MOST_SOLD_TOGETHER)];
@@ -239,7 +239,7 @@ input! {
         pub opening_date: Option<NaiveDate> = None;
         pub carton_count: i32 = 1, [ge(1)];
         /// Finish colour as #rrggbb. Blank clears it.
-        pub swatch_hex: LowerText = Cleaned(None), [colour_code];
+        pub swatch_hex: LowerText = Cleaned(None), [matches_pattern(COLOUR_CODE, is_colour_code)];
     }
     check opening_fields_together
 }
@@ -355,7 +355,7 @@ input! {
         pub retail_ex_vat: Patch<Decimal>;
         pub retail_inc_vat: Patch<Decimal>;
         pub carton_count: Patch<i32>, [ge(1)];
-        pub swatch_hex: Patch<LowerText>, [colour_code];
+        pub swatch_hex: Patch<LowerText>, [matches_pattern(COLOUR_CODE, is_colour_code)];
     }
     strict
 }
@@ -452,7 +452,7 @@ input! {
     pub struct SkuPricePreviewRequest {
         pub classification: PriceClassification;
         pub quantity: StrictInt, [ge(1), le(999)];
-        pub price_changes: SkuPricePreviewChanges = SkuPricePreviewChanges::default();
+        pub price_changes: SkuPricePreviewChanges = SkuPricePreviewChanges::default() => factory;
     }
     strict
 }
