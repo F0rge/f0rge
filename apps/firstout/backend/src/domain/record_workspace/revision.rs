@@ -1,13 +1,9 @@
 //! Revision inputs match the Python models before their JSON serializers run.
 
-use rust_decimal::Decimal;
 use serde_json::Value;
 
 use super::{Fields, WorkspaceResource};
-use crate::domain::{
-    canonical_json::{canonical, payload_hash, serialized_payload},
-    quantity::quantity_text,
-};
+use crate::domain::canonical_json::{canonical, payload_hash, serialized_payload};
 
 pub fn revision(resource: WorkspaceResource, fields: &Fields) -> String {
     payload_hash(&normalized(resource, fields))
@@ -63,8 +59,8 @@ fn normalize_at(value: &mut Value, path: &[&str], kind: Kind) {
                 let text = value
                     .as_str()
                     .map_or_else(|| value.to_string(), str::to_owned);
-                if let Ok(decimal) = text.parse::<Decimal>() {
-                    *value = quantity_text(decimal).into();
+                if let Some(decimal) = decimal_text(&text) {
+                    *value = decimal.into();
                 }
             }
             Kind::DateTime => {
@@ -80,6 +76,55 @@ fn normalize_at(value: &mut Value, path: &[&str], kind: Kind) {
         },
         None => (),
     }
+}
+
+/// Spell a decimal as Python's fixed-point revision input. The weighted-cost projection
+/// already contains the correct significant digits, including fractions wider than Decimal.
+fn decimal_text(text: &str) -> Option<String> {
+    let (sign, text) = if let Some(text) = text.strip_prefix('-') {
+        ("-", text)
+    } else {
+        ("", text.strip_prefix('+').unwrap_or(text))
+    };
+    let (mantissa, exponent) = match text.split_once(['e', 'E']) {
+        Some((mantissa, exponent)) => {
+            // Fixed-point strings need no exponent. A JSON float may use an exponent
+            // within the finite f64 range.
+            let exponent: i32 = exponent.parse().ok()?;
+            if !(-324..=308).contains(&exponent) {
+                return None;
+            }
+            (mantissa, exponent)
+        }
+        None => (text, 0),
+    };
+    let (whole, fraction) = mantissa.split_once('.').unwrap_or((mantissa, ""));
+    let digits = [whole, fraction].concat();
+    if digits.is_empty() || !digits.bytes().all(|digit| digit.is_ascii_digit()) {
+        return None;
+    }
+    let unpadded = digits.trim_start_matches('0');
+    let significant = unpadded.trim_end_matches('0');
+    if significant.is_empty() {
+        return Some("0".into());
+    }
+    let point = i32::try_from(whole.len()).ok()? + exponent
+        - i32::try_from(digits.len() - unpadded.len()).ok()?;
+    if point <= 0 {
+        return Some(format!(
+            "{sign}0.{}{significant}",
+            "0".repeat(point.unsigned_abs() as usize)
+        ));
+    }
+    let point = point as usize;
+    if point >= significant.len() {
+        return Some(format!(
+            "{sign}{significant}{}",
+            "0".repeat(point - significant.len())
+        ));
+    }
+    let (whole, fraction) = significant.split_at(point);
+    Some(format!("{sign}{whole}.{fraction}"))
 }
 
 /// Decimal and datetime fields of the legacy endpoint models. Text resembling a number or a
@@ -262,5 +307,35 @@ fn paths(resource: WorkspaceResource) -> &'static [(&'static [&'static str], Kin
             (&["bill_amount_zar"], Decimal),
         ],
         SupplierPrices => &[(&["latest_price"], Decimal), (&["fixed_price"], Decimal)],
+    }
+}
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn workspace_revision_keeps_the_legacy_weighted_cost_digits() {
+        let input = Fields::from_iter([
+            (
+                "average_unit_cost_zar".into(),
+                json!("0.01666666666666666666666666667"),
+            ),
+            ("retail_inc_vat".into(), json!("0032.5000")),
+            ("width_cm".into(), json!(0.0001)),
+            ("last_landed_cost_zar".into(), json!("-0.0000")),
+            ("notes".into(), json!("0032.5000")),
+        ]);
+        let expected = json!({
+            "average_unit_cost_zar":"0.01666666666666666666666666667",
+            "retail_inc_vat":"32.5", "width_cm":"0.0001",
+            "last_landed_cost_zar":"0", "notes":"0032.5000",
+        });
+        assert_eq!(normalized(WorkspaceResource::Skus, &input), expected);
+        assert_eq!(
+            revision(WorkspaceResource::Skus, &input),
+            payload_hash(&expected)
+        );
     }
 }
