@@ -16,7 +16,8 @@
 //   check.postgres/redis  image of a throwaway database, reachable as `postgres` (f0rge:f0rge, database f0rge) / `redis`
 //   check.env             environment for the migrate and start containers
 import { execFileSync, spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 // Railway runs a pre-deploy or start command without a shell (quotes still group words; `a && b`
@@ -37,6 +38,14 @@ export const cacheFlags = (name, { containerd, push }) => {
     write: containerd && push ? ['--cache-to', `${ref},mode=max,compression=zstd,ignore-error=true`] : [],
   };
 };
+
+// Capture the digest returned by this push, never a later lookup of the mutable tag.
+export function pushedDigest(output, commit) {
+  const match = output.split(/\r?\n/).filter((line) => line.startsWith(`${commit}: digest: `));
+  const digest = match.length === 1 && match[0].match(/: digest: (sha256:[a-f0-9]{64}) size: \d+$/)?.[1];
+  if (!digest) throw new Error('docker push returned no unique manifest digest for the commit');
+  return digest;
+}
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const root = process.argv[2]?.replace(/\/+$/, '');
@@ -131,5 +140,13 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     for (const container of started) docker('rm', '--force', '--volumes', container);
     docker('network', 'rm', id);
   }
-  if (push) docker('push', image);
+  if (push && process.env.IMAGE_DIGEST_DIR) {
+    const output = execFileSync('docker', ['push', image], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] });
+    process.stdout.write(output);
+    const dir = process.env.IMAGE_DIGEST_DIR;
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, name), pushedDigest(output, commit) + '\n', { flag: 'wx' });
+  } else if (push) {
+    docker('push', image);
+  }
 }

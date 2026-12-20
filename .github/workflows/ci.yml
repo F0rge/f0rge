@@ -222,6 +222,14 @@ jobs:
         env:
           PROJECTS: ${{ matrix.projects }}
           IMAGE_PUSH: 'true'
+          IMAGE_DIGEST_DIR: ${{ matrix.app == 'firstout' && 'release-images' || '' }}
+      - name: Record Firstout image digests from this push
+        if: matrix.app == 'firstout'
+        uses: actions/upload-artifact@v7
+        with:
+          name: firstout-images-${{ github.run_attempt }}
+          path: release-images/
+          if-no-files-found: error
 
   merge-gate:
     needs: [plan, python, typescript, rust, swift, image, image-push]
