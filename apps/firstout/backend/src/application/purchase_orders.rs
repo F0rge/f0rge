@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+use bigdecimal::BigDecimal;
 use rust_decimal::Decimal;
 use uuid::Uuid;
 
@@ -13,6 +14,12 @@ use crate::{
     domain::{
         cost_audit::{CostChange, OrderLine as AuditLine, UnitCostAuditSource},
         error::{Error, Found, Result},
+        landed_cost::{
+            compute_landed_unit_costs, convert_landing_amount_to_zar, exact_factory_subtotal,
+            landed_cost_spelling, landing_approval_total_zar, stored_unit_cost,
+            validate_landing_bill_storage,
+        },
+        money::wide_decimal,
         numbering::DocumentType,
         page::{Page, PageParams},
         party_archive::assert_supplier_active,
@@ -20,7 +27,7 @@ use crate::{
         purchase_orders::{
             LandingUpload, LineWrite, NewPurchaseOrder, OrderLine, PurchaseOrder,
             PurchaseOrderListItem, PurchaseOrderResponse, PurchaseOrderStatus as Status,
-            SupplierOrderDocument, SupplierOrderLine, convert_to_zar, landed_unit_costs, nonblank,
+            SupplierOrderDocument, SupplierOrderLine, estimated_factory_total_zar, nonblank,
             require_complete_lines,
         },
         sku_changes::NewSku,
@@ -28,6 +35,7 @@ use crate::{
         skus::Sku,
         stock_movements::{Place, Reason},
         suppliers::{Supplier, normalize_currency, require_proforma_currency},
+        text::strip,
         text_enum::TextEnum,
     },
     infrastructure::{
@@ -64,11 +72,11 @@ pub fn get(tx: &mut Tx<'_>, id: Uuid) -> Result<PurchaseOrderResponse> {
     let billed: HashMap<_, _> = response
         .linked_bills
         .iter()
-        .map(|link| (link.supplier_ref.trim().to_lowercase(), link.id))
+        .map(|link| (strip(&link.supplier_ref).to_lowercase(), link.id))
         .collect();
     for bill in &mut response.bills {
         bill.bill_id = billed
-            .get(&bill.invoice_number.trim().to_lowercase())
+            .get(&strip(&bill.invoice_number).to_lowercase())
             .copied();
     }
     Ok(response)
@@ -113,7 +121,8 @@ pub fn create(tx: &mut Tx<'_>, mut data: NewPurchaseOrder) -> Result<PurchaseOrd
     let catalogue = validate_lines(tx, &data.lines, &[])?;
     fill_codes(tx, data.supplier_id, &catalogue, &mut data.lines)?;
     let total = factory_total(tx, &supplier, &data.lines)?;
-    let requires_approval = threshold.is_some_and(|cap| total.is_none_or(|amount| amount > cap))
+    let requires_approval = threshold
+        .is_some_and(|cap| total.is_none_or(|amount| amount > wide_decimal(cap)))
         && !tx.may(USERS_MANAGE);
     let status = if data.submit_for_approval
         || requires_approval
@@ -127,8 +136,16 @@ pub fn create(tx: &mut Tx<'_>, mut data: NewPurchaseOrder) -> Result<PurchaseOrd
     let id = Uuid::new_v4();
     let now = tx.now();
     orders::insert(tx, id, &number, &data, status, now)?;
-    orders::insert_lines(tx, id, &data.lines, now)?;
-    commit_and_read(tx, id)
+    let ids = orders::insert_lines(tx, id, &data.lines, now)?;
+    let mut response = commit_and_read(tx, id)?;
+    // The legacy loop holds only the final inserted line through the response reload.
+    if let Some((id, write)) = ids.into_iter().zip(data.lines).next_back()
+        && let Some(spelling) = write.factory_amount_spelling
+        && let Some(line) = response.lines.iter_mut().find(|line| line.id == id)
+    {
+        line.factory_unit_amount = Some(spelling);
+    }
+    Ok(response)
 }
 
 pub fn update_pending(
@@ -184,7 +201,18 @@ pub fn update_pending(
         }
     }
     orders::delete_lines(tx, id, &seen)?;
-    commit_and_read(tx, id)
+    let mut response = commit_and_read(tx, id)?;
+    // The existing-line map in the legacy edit retains each line's final assignment.
+    let mut edited_amounts: HashMap<_, _> = lines
+        .into_iter()
+        .filter_map(|line| Some((line.id?, line.factory_amount_spelling?)))
+        .collect();
+    for line in &mut response.lines {
+        if let Some(spelling) = edited_amounts.remove(&line.id) {
+            line.factory_unit_amount = Some(spelling);
+        }
+    }
+    Ok(response)
 }
 
 pub fn create_line_sku(
@@ -294,10 +322,11 @@ pub fn mark_on_water(tx: &mut Tx<'_>, id: Uuid) -> Result<PurchaseOrderResponse>
 pub fn land(
     tx: &mut Tx<'_>,
     id: Uuid,
-    fx: Decimal,
+    fx: &BigDecimal,
+    fx_spelling: String,
     uploads: &[LandingUpload; 3],
 ) -> Result<PurchaseOrderResponse> {
-    if fx <= Decimal::ZERO {
+    if *fx <= 0 {
         return Err(Error::validation("fx_to_zar must be positive"));
     }
     let order = find(tx, id, false)?;
@@ -330,11 +359,6 @@ pub fn land(
             "One exchange rate can only convert one foreign currency.",
         ));
     }
-    let bills_zar: Vec<_> = uploads
-        .iter()
-        .zip(&currencies)
-        .map(|(bill, currency)| convert_to_zar(bill.amount, currency, fx))
-        .collect();
     let line_amounts: Vec<_> = lines
         .iter()
         .map(|line| {
@@ -344,10 +368,13 @@ pub fn land(
                 .ok_or_else(|| Error::internal("Missing factory unit amount on a landing line"))
         })
         .collect::<Result<_>>()?;
-    let line_factory: Decimal = line_amounts.iter().map(|(qty, price)| qty * price).sum();
-    let zar = convert_to_zar(line_factory, &currencies[0], fx).max(bills_zar[0]);
+    let exact_subtotal = exact_factory_subtotal(line_amounts.iter().copied());
     let cap = team_settings::get_or_create(tx)?.po_approval_threshold_zar;
-    if let Some(cap) = cap.filter(|cap| zar > *cap && !tx.may(USERS_MANAGE)) {
+    if let Some(cap) = cap.filter(|cap| {
+        !tx.may(USERS_MANAGE)
+            && landing_approval_total_zar(&exact_subtotal, &uploads[0].amount, &currencies[0], fx)
+                > wide_decimal(*cap)
+    }) {
         return Err(Error::conflict(format!(
             "Purchase order total exceeds approval threshold ({cap} ZAR)"
         )));
@@ -355,12 +382,15 @@ pub fn land(
     if uploads.iter().any(|file| file.pdf.is_empty()) {
         return Err(Error::validation("All three bill PDFs are required"));
     }
-    let landed = landed_unit_costs(&line_amounts, bills_zar.iter().sum())?;
+    let bills_zar = std::array::from_fn(|i| {
+        convert_landing_amount_to_zar(uploads[i].amount.clone(), &currencies[i], fx)
+    });
+    let landed = compute_landed_unit_costs(&line_amounts, bills_zar, exact_subtotal)?;
     let now = tx.now();
     let user_id = tx.user_id()?;
     let note = format!("Landed on {}", order.po_number);
-    for (index, (line, cost)) in lines.iter().zip(landed).enumerate() {
-        if cost <= Decimal::ZERO {
+    for (index, (line, wide_cost)) in lines.iter().zip(&landed).enumerate() {
+        if *wide_cost <= 0 {
             return Err(Error::validation("Computed unit cost must be positive"));
         }
         if index == 0 {
@@ -368,6 +398,7 @@ pub fn land(
             orders::land(tx, &order, fx, now)?;
         }
         let sku_id = line.row.sku_id.found("SKU not found")?;
+        let cost = stored_unit_cost(wide_cost)?;
         orders::cost_line(tx, line.row.id, cost, now)?;
         cost_audit::record(
             tx,
@@ -387,6 +418,9 @@ pub fn land(
         )?;
     }
     let tenant = tx.team_id()?;
+    for bill in uploads {
+        validate_landing_bill_storage(&bill.amount)?;
+    }
     for (bill, currency) in uploads.iter().zip(currencies) {
         let path = format!(
             "landing-bills/{id}/{}-{}.pdf",
@@ -396,7 +430,22 @@ pub fn land(
         let key = tx.ports().storage.save(tenant, &path, &bill.pdf)?;
         orders::insert_bill(tx, id, bill, &currency, &key, now)?;
     }
-    commit_and_read(tx, id)
+    let mut response = commit_and_read(tx, id)?;
+    response.fx_to_zar = Some(fx_spelling);
+    let mut unit_costs: HashMap<_, _> = lines
+        .into_iter()
+        .zip(landed)
+        .map(|(line, cost)| (line.row.id, cost))
+        .collect();
+    for line in &mut response.lines {
+        if let Some(wide_cost) = unit_costs.remove(&line.id) {
+            line.unit_cost_zar = Some(landed_cost_spelling(&wide_cost));
+        }
+    }
+    // Legacy has already loaded the empty bill relationship when it inserts these three
+    // unique bill kinds. The committed bills appear in a later request.
+    response.bills.clear();
+    Ok(response)
 }
 
 pub fn receive(
@@ -547,16 +596,13 @@ fn factory_total(
     tx: &mut Tx<'_>,
     supplier: &Supplier,
     lines: &[LineWrite],
-) -> Result<Option<Decimal>> {
-    let total: Decimal = lines
-        .iter()
-        .map(|line| Decimal::from(line.qty) * line.factory_unit_amount)
-        .sum();
-    let currency = normalize_currency(Some(&supplier.default_currency));
-    if currency == "ZAR" {
-        return Ok(Some(total));
-    }
-    Ok(orders::latest_fx(tx, supplier.id)?.map(|fx| convert_to_zar(total, &currency, fx)))
+) -> Result<Option<BigDecimal>> {
+    let rate = if normalize_currency(Some(&supplier.default_currency)) == "ZAR" {
+        Some(Decimal::ONE)
+    } else {
+        orders::latest_fx(tx, supplier.id)?
+    };
+    Ok(rate.map(|fx| estimated_factory_total_zar(lines, fx)))
 }
 
 fn validate_lines(

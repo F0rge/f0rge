@@ -37,6 +37,7 @@ pub struct HeldSaleLine {
     pub discount_percent: Decimal,
     pub sku_code: String,
     pub sku_name: String,
+    #[schema(value_type = Option<crate::domain::money::DecimalText>, inline)]
     pub estimated_total_inc_vat: Option<Decimal>,
     #[serde(default, skip_serializing)]
     #[schema(ignore)]
@@ -59,6 +60,7 @@ pub struct HeldSale {
     pub note_internal: Option<String>,
     pub sales_staff_id: Option<Uuid>,
     pub quote_id: Option<Uuid>,
+    #[schema(value_type = Option<crate::domain::money::DecimalText>, inline)]
     pub estimated_total_inc_vat: Option<Decimal>,
     pub pick_id: Option<Uuid>,
     pub linked_pick_ids: BTreeMap<Uuid, Uuid>,

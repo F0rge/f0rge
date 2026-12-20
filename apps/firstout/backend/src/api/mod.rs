@@ -178,6 +178,7 @@ pub fn openapi_base() -> OpenApi {
 /// fields. And an operation ID is the function name, the path and the method.
 pub fn finish_document(mut document: OpenApi) -> OpenApi {
     repeating_invoices::document_run_body(&mut document);
+    till::document_sale_discount_default(&mut document);
     vat201::document_request_constraints(&mut document);
     let validation_response: RefOr<_> = ResponseBuilder::new()
         .description("Validation Error")

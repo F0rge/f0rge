@@ -60,7 +60,9 @@ pub struct QuoteLineResponse {
     pub our_ref: String,
     pub name: String,
     pub qty: i32,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub unit_ex_vat: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub discount_percent: Decimal,
     pub description: String,
     pub notes: Option<String>,
@@ -75,8 +77,11 @@ pub struct QuoteListItem {
     pub customer_id: Uuid,
     pub customer_name: String,
     pub status: QuoteStatus,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub subtotal_ex_vat: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub vat_amount: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub total_inc_vat: Decimal,
     pub notes: Option<String>,
     pub sales_staff_id: Option<Uuid>,
@@ -102,9 +107,13 @@ pub struct QuoteResponse {
     pub customer_id: Uuid,
     pub customer_name: String,
     pub status: QuoteStatus,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub subtotal_ex_vat: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub vat_amount: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub total_inc_vat: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub vat_rate: Decimal,
     pub notes: Option<String>,
     pub internal_note: Option<String>,

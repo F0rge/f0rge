@@ -6,6 +6,7 @@ use uuid::Uuid;
 
 use super::{
     error::{Error, Result},
+    text::strip,
     time::Timestamp,
 };
 
@@ -28,7 +29,7 @@ pub struct BankRuleChange {
 }
 
 pub fn normalize_pattern(pattern: &str) -> Result<&str> {
-    let normalized = pattern.trim();
+    let normalized = strip(pattern);
     if normalized.is_empty() {
         return Err(Error::validation("Pattern is required"));
     }

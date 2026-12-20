@@ -69,7 +69,9 @@ pub struct PortalCatalogueItem {
     pub id: Uuid,
     pub our_ref: String,
     pub name: String,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub unit_ex_vat: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub unit_inc_vat: Decimal,
     /// A line's quantity is a multiple of this and at least `min_sell_qty`.
     pub sell_multiple: i32,

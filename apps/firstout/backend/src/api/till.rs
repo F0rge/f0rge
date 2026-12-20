@@ -30,6 +30,19 @@ pub fn configure(cfg: &mut ServiceConfig<'_>) {
     cfg.service(preview_till_prices).service(create_till_sale);
 }
 
+/// Python declares a numeric zero, even though the runtime default is a Decimal.
+pub(super) fn document_sale_discount_default(document: &mut utoipa::openapi::OpenApi) {
+    use utoipa::openapi::{RefOr, Schema};
+
+    if let Some(components) = &mut document.components
+        && let Some(RefOr::T(Schema::Object(line))) =
+            components.schemas.get_mut("TillSaleLineCreate")
+        && let Some(RefOr::T(Schema::AnyOf(discount))) = line.properties.get_mut("discount_percent")
+    {
+        discount.default = Some(serde_json::json!(0));
+    }
+}
+
 input! {
     #[derive(Debug)]
     pub struct TillSaleLineCreate {
@@ -71,7 +84,7 @@ input! {
         pub due_date: Option<NaiveDate> = None;
         pub price_revision: Option<String> = None, [matches_pattern("^[0-9a-f]{64}$", is_price_revision)];
         pub pick_id: Option<Uuid> = None;
-        pub pick_ids: Vec<Uuid> = Vec::new();
+        pub pick_ids: Vec<Uuid> = Vec::new() => factory;
         pub credit_override: bool = false;
         pub credit_override_reason: Option<String> = None;
         pub basket_version: Option<i32> = None, [ge(1)];

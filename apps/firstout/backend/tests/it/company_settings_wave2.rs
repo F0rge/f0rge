@@ -161,3 +161,137 @@ async fn test_po_threshold_rechecks_land_fx() {
     let allowed = land(&owner, &created, "LAND", "25.00", "50.00").await;
     assert_eq!(allowed.status(), 200, "{}", allowed.text());
 }
+
+async fn order_for_quantity(
+    client: &Client,
+    supplier_id: &str,
+    item: &Value,
+    qty: i64,
+    price: &str,
+) -> Value {
+    let order = client
+        .post(
+            ORDERS,
+            json!({
+                "supplier_id": supplier_id,
+                "lines": [{"sku_id": item["id"], "qty": qty, "factory_unit_amount": price}],
+            }),
+        )
+        .await
+        .expect(201);
+    let path = format!("{ORDERS}/{}", order["id"].as_str().unwrap());
+    let saved = client.get(&path).await.expect(200);
+    assert_eq!(saved["status"], order["status"]);
+    let stored_price = match price {
+        "50" | "50.000000000000000000000000001" => "50.0000",
+        "25" | "25.000000000000000000000000001" => "25.0000",
+        "99999999999999.9999" => "99999999999999.9999",
+        _ => panic!("missing price control: {price}"),
+    };
+    assert_eq!(saved["lines"][0]["factory_unit_amount"], stored_price);
+    order
+}
+
+#[actix_web::test]
+async fn po_creation_uses_exact_weights_before_storing_four_place_amounts() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let buyer = app.staff("buyer-exact@example.com", "buyer").await;
+    cap(&owner, "po_approval_threshold_zar", "100.00").await;
+    let item = sku("CAP-EXACT").create(&owner).await;
+    let zar = supplier_in(&owner, "Local exact supplier", "ZAR").await;
+    let usd = supplier_in(&owner, "Imported exact supplier", "USD").await;
+    let seed = order(&owner, &usd, &item, "10.00").await;
+    on_water(&owner, &seed).await.expect(200);
+    land(&owner, &seed, "EXACT", "2.000000", "10.00")
+        .await
+        .expect(200);
+
+    for (supplier, equal, above) in [
+        (&zar, "50", "50.000000000000000000000000001"),
+        (&usd, "25", "25.000000000000000000000000001"),
+    ] {
+        let at_cap = order_for_quantity(&buyer, supplier, &item, 2, equal).await;
+        assert_eq!(at_cap["status"], "open");
+        let bypass = order_for_quantity(&owner, supplier, &item, 2, above).await;
+        assert_eq!(bypass["status"], "open");
+        let over = order_for_quantity(&buyer, supplier, &item, 2, above).await;
+        // The legacy decimal context rounds both amounts to 100 before comparison.
+        if std::env::var_os("FO_BRIDGE").is_some() {
+            assert_eq!(over["status"], "open");
+        } else {
+            assert_eq!(over["status"], "pending_approval");
+            on_water(&buyer, &over).await.expect(409);
+        }
+    }
+}
+
+#[actix_web::test]
+async fn po_creation_can_compare_a_converted_total_wider_than_a_fixed_decimal() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let buyer = app.staff("buyer-wide@example.com", "buyer").await;
+    cap(&owner, "po_approval_threshold_zar", "100.00").await;
+    let item = sku("CAP-WIDE").create(&owner).await;
+    let supplier = supplier_in(&owner, "Wide supplier", "USD").await;
+    let seed = order(&owner, &supplier, &item, "1.00").await;
+    on_water(&owner, &seed).await.expect(200);
+    land(&owner, &seed, "WIDE", "1000000.000000", "1.00")
+        .await
+        .expect(200);
+    let order = order_for_quantity(
+        &buyer,
+        &supplier,
+        &item,
+        2_000_000_000,
+        "99999999999999.9999",
+    )
+    .await;
+    assert_eq!(order["status"], "pending_approval");
+}
+
+#[actix_web::test]
+async fn po_creation_sums_both_line_orders_and_uses_the_latest_positive_rate() {
+    let app = TestApp::new().await;
+    app.fakes().clock.freeze("2026-10-15T08:00:00Z");
+    let owner = app.owner().await;
+    let buyer = app.staff("buyer-sum@example.com", "buyer").await;
+    cap(&owner, "po_approval_threshold_zar", "100.00").await;
+    let first = sku("CAP-SUM-A").create(&owner).await;
+    let second = sku("CAP-SUM-B").create(&owner).await;
+    let usd = supplier_in(&owner, "Imported cap supplier", "USD").await;
+    for (suffix, rate, status) in [
+        ("OLDER", "1.00", "open"),
+        ("LATEST", "2.00", "pending_approval"),
+    ] {
+        let seed = order(&owner, &usd, &first, "10.00").await;
+        on_water(&owner, &seed).await.expect(200);
+        land(&owner, &seed, suffix, rate, "10.00").await.expect(200);
+        let control = order(&buyer, &usd, &first, "60.00").await;
+        assert_eq!(control["status"], status);
+        app.fakes().clock.advance(chrono::TimeDelta::minutes(1));
+    }
+    let zar = supplier_in(&owner, "Local cap supplier", "ZAR").await;
+    for (supplier, left, right) in [
+        (&zar, "40", "60.000000000000000000000000001"),
+        (&usd, "20", "30.000000000000000000000000001"),
+    ] {
+        let mut lines = [
+            json!({"sku_id": first["id"], "qty": 1, "factory_unit_amount": left}),
+            json!({"sku_id": second["id"], "qty": 1, "factory_unit_amount": right}),
+        ];
+        for _ in 0..2 {
+            let placed = buyer
+                .post(ORDERS, json!({"supplier_id":supplier, "lines":lines}))
+                .await
+                .expect(201);
+            let expected = if std::env::var_os("FO_BRIDGE").is_some() {
+                "open"
+            } else {
+                "pending_approval"
+            };
+            assert_eq!(placed["status"], expected);
+            lines.reverse();
+        }
+    }
+}

@@ -1,7 +1,7 @@
 //! The one error type every layer returns. `api::reply` turns it into the HTTP answer.
 
 use serde::Serialize;
-use serde_json::{Value, json};
+use serde_json::{Value, json, value::RawValue};
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
 
@@ -149,7 +149,7 @@ impl Error {
                         }))
                         .collect(),
                     msg: message,
-                    input: Value::Null,
+                    input: Value::Null.into(),
                     ctx: None,
                 })
                 .collect(),
@@ -182,9 +182,34 @@ pub struct Issue {
     pub kind: String,
     pub loc: Vec<Value>,
     pub msg: String,
-    pub input: Value,
+    pub input: IssueInput,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ctx: Option<Value>,
+}
+
+/// JSON errors normally echo a decoded value. An integer outside serde_json's
+/// native integer width carries an exact JSON token, including inside a container.
+#[derive(Debug, Clone, Serialize)]
+#[serde(untagged)]
+pub enum IssueInput {
+    Decoded(Value),
+    Exact(Box<RawValue>),
+}
+
+impl From<Value> for IssueInput {
+    fn from(value: Value) -> Self {
+        Self::Decoded(value)
+    }
+}
+
+impl PartialEq for IssueInput {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Decoded(a), Self::Decoded(b)) => a == b,
+            (Self::Exact(a), Self::Exact(b)) => a.get() == b.get(),
+            _ => false,
+        }
+    }
 }
 
 #[cfg(test)]

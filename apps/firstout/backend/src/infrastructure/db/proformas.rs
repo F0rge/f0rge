@@ -11,6 +11,7 @@ use super::{
 };
 use crate::domain::{
     proformas::{NewProforma, ProformaOption, ProformaResponse},
+    text::strip,
     time::Timestamp,
 };
 
@@ -119,7 +120,7 @@ pub fn matching_invoice_numbers(
 ) -> QueryResult<Vec<Uuid>> {
     p::table
         .filter(p::supplier_id.eq(supplier))
-        .filter(lower(p::invoice_number).eq(invoice.trim().to_lowercase()))
+        .filter(lower(p::invoice_number).eq(strip(invoice).to_lowercase()))
         .select(p::id)
         .limit(2)
         .load(conn)

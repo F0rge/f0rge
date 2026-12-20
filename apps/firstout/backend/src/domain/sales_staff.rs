@@ -109,7 +109,9 @@ pub struct CommissionDocument {
     pub invoice_number: String,
     pub issue_date: NaiveDate,
     pub customer_name: String,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub commissionable_ex_vat: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub excluded_ex_vat: Decimal,
 }
 
@@ -120,12 +122,18 @@ pub struct CommissionRow {
     pub name: String,
     pub short_name: Option<String>,
     pub is_active: bool,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub commission_rate: Decimal,
     pub invoice_count: usize,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub commissionable_ex_vat: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub excluded_ex_vat: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub credit_deductions: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub net_commissionable: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub commission: Decimal,
     pub documents: Vec<CommissionDocument>,
 }
@@ -138,10 +146,15 @@ pub struct CommissionReport {
     pub rows: Vec<CommissionRow>,
     pub unattributed: CommissionRow,
     pub invoice_count: usize,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub commissionable_ex_vat: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub excluded_ex_vat: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub credit_deductions: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub net_commissionable: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub commission: Decimal,
 }
 

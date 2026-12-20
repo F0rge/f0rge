@@ -25,6 +25,7 @@ use crate::{
         error::{Error, Found, Result},
         journals::{AccountAmount, JournalDocumentType, JournalStatus, ManualJournal},
         money::{cents, format_money},
+        text::strip,
         time::UtcTimestamp,
     },
     infrastructure::db::{
@@ -294,7 +295,7 @@ pub fn create_journal(
     let line = lock_unmatched(tx, import.id, id)?;
     account(tx, target)?.require_bank_coding()?;
     let memo = memo
-        .map(str::trim)
+        .map(strip)
         .filter(|memo| !memo.is_empty())
         .unwrap_or(&line.description);
     post_line_journal(tx, import.account_id, &line, target, memo, LINE_JOURNAL)

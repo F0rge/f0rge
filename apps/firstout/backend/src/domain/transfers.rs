@@ -47,6 +47,7 @@ pub struct TransferLineResponse {
     pub qty_received: Option<Quantity>,
     pub from_bin_id: Option<Uuid>,
     pub to_bin_id: Option<Uuid>,
+    #[schema(value_type = Option<crate::domain::money::DecimalText>, inline)]
     pub unit_cost_zar: Option<Decimal>,
 }
 

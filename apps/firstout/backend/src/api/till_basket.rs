@@ -127,7 +127,7 @@ input! {
         pub quote_id: Option<Uuid> = None;
         pub pick_id: Option<Uuid> = None;
         pub linked_pick_ids: LinkedPicks = LinkedPicks::default();
-        pub lines: Vec<HeldSaleLineCreate> = Vec::new(), [max_length(100)];
+        pub lines: Vec<HeldSaleLineCreate> = Vec::new() => factory, [max_length(100)];
     }
     strict
     check valid_basket

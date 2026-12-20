@@ -426,3 +426,76 @@ async fn test_reorder_stops_after_a_durable_draft_whose_reload_fails() {
     let drafts = app.rows("SELECT supplier_id, status FROM purchase_orders", &[]);
     assert_eq!(drafts, [json!({"supplier_id": first, "status": "open"})]);
 }
+
+#[actix_web::test]
+async fn reorder_post_keeps_the_final_explicit_price_per_supplier() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let supplier = create_zar_supplier(&owner, "Reorder explicit price supplier").await;
+    let other = create_zar_supplier(&owner, "Reorder history price supplier").await;
+    let history = low_sku(
+        &app,
+        &owner,
+        "RO-WIRE-MIXED-HISTORY",
+        1,
+        Some(10),
+        Some(&supplier),
+    )
+    .await;
+    let explicit = low_sku(
+        &app,
+        &owner,
+        "RO-WIRE-EXPLICIT",
+        1,
+        Some(10),
+        Some(&supplier),
+    )
+    .await;
+    let history_only = low_sku(
+        &app,
+        &owner,
+        "RO-WIRE-HISTORY-ONLY",
+        1,
+        Some(10),
+        Some(&other),
+    )
+    .await;
+    raise_order(&owner, &supplier, json!([order_line(&history, 1, "12.3")])).await;
+    raise_order(
+        &owner,
+        &other,
+        json!([order_line(&history_only, 1, "74.25")]),
+    )
+    .await;
+    let (history, explicit, history_only) =
+        (id_of(&history), id_of(&explicit), id_of(&history_only));
+    let drafted = draft_orders(
+        &owner,
+        &[history, history_only, explicit],
+        json!({explicit: {"supplier_id":supplier, "amount":"74.25"}}),
+    )
+    .await
+    .expect(201);
+    assert_eq!(list(&drafted["purchase_orders"]).len(), 2);
+
+    let mixed = row(&drafted["purchase_orders"], "supplier_id", &supplier);
+    let read = owner.get(&order_path(mixed)).await.expect(200);
+    for (state, expected) in [(mixed, "74.25"), (&read, "74.2500")] {
+        assert_eq!(
+            row(&state["lines"], "sku_id", explicit)["factory_unit_amount"],
+            expected
+        );
+        assert_eq!(
+            row(&state["lines"], "sku_id", history)["factory_unit_amount"],
+            "12.3000"
+        );
+    }
+    let history_order = row(&drafted["purchase_orders"], "supplier_id", &other);
+    let read = owner.get(&order_path(history_order)).await.expect(200);
+    for state in [history_order, &read] {
+        assert_eq!(
+            row(&state["lines"], "sku_id", history_only)["factory_unit_amount"],
+            "74.2500"
+        );
+    }
+}

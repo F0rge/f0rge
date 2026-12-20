@@ -40,6 +40,25 @@ const WIDGETS: [&str; 9] = [
     "cash",
 ];
 
+#[actix_web::test]
+async fn fx_core_6_layout_rejects_an_oversized_list_before_checking_widgets() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let widgets = vec![json!({"key": "x", "size": "m"}); 13];
+    let response = owner.put(LAYOUT, json!({"widgets": widgets})).await;
+    assert_eq!(
+        response.expect(422),
+        json!({"detail": [{
+            "type": "too_long",
+            "loc": ["body", "widgets"],
+            "msg": "List should have at most 12 items after validation, not 13",
+            "input": widgets,
+            "ctx": {"field_type": "List", "max_length": 12, "actual_length": 13}
+        }]})
+    );
+    assert_eq!(owner.get(LAYOUT).await.expect(200)["widgets"], Value::Null);
+}
+
 async fn widget(client: &Client, name: &str, query: &[(&str, &str)]) -> Value {
     let request = client.request(Method::GET, &format!("{HOME}/{name}"));
     request.query(query).send().await.expect(200)
@@ -871,6 +890,59 @@ async fn test_stock_age_bands_by_last_receipt_else_creation() {
         .collect();
     let (seating, tables) = (json!([1.0, 6.0, 24.0, 32.0]), json!([0.0, 5.0, 0.0, 0.0]));
     assert_eq!(rows, [("Seating", &seating), ("Tables", &tables)].into());
+}
+
+#[actix_web::test]
+async fn saved_layout_skips_positional_widgets_and_preserves_the_first_valid_object() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    owner.put(LAYOUT, json!({"widgets":[]})).await.expect(200);
+    let widgets = json!([["sales", "m"], {"key":"sales","size":"l"}, {"key":"sales","size":"s"}]);
+    assert_eq!(
+        app.sql(
+            "UPDATE home_layouts SET widgets = $2::jsonb WHERE user_id = $1::uuid",
+            &[&owner_id(&app), &widgets.to_string()],
+        ),
+        1
+    );
+    let layout = owner.get(LAYOUT).await.expect(200);
+    assert_eq!(layout["widgets"], json!([{"key":"sales","size":"l"}]));
+}
+
+#[actix_web::test]
+async fn saved_layout_accepts_whole_number_text_and_defaults_an_invalid_rule_as_a_unit() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    owner.put(LAYOUT, json!({"widgets":[]})).await.expect(200);
+    for (text, expected) in [
+        ("0+5", None),
+        ("0_+5", None),
+        ("0-00", None),
+        ("-0", Some(0)),
+        ("-1", None),
+        ("5.0", Some(5)),
+        ("1_0", Some(10)),
+        (" +0009.00 ", Some(9)),
+        ("1.5", None),
+        ("1__0", None),
+        ("100", None),
+        ("1e1", None),
+    ] {
+        let rule = json!({"max_on_hand":text,"days":90,"include_do_not_reorder":true});
+        assert_eq!(
+            app.sql(
+                "UPDATE home_layouts SET running_low = $2::jsonb WHERE user_id = $1::uuid",
+                &[&owner_id(&app), &rule.to_string()],
+            ),
+            1
+        );
+        let layout = owner.get(LAYOUT).await.expect(200);
+        let expected_rule = match expected {
+            Some(max) => json!({"max_on_hand":max,"days":90,"include_do_not_reorder":true}),
+            None => json!({"max_on_hand":2,"days":60,"include_do_not_reorder":false}),
+        };
+        assert_eq!(layout["running_low"], expected_rule, "{text}");
+    }
 }
 
 #[actix_web::test]

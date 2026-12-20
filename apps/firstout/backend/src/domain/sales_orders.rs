@@ -88,7 +88,9 @@ pub struct SalesOrderLineResponse {
     pub our_ref: String,
     pub name: String,
     pub qty: i32,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub unit_ex_vat: Decimal,
+    #[schema(value_type = Option<crate::domain::money::DecimalText>, inline)]
     pub discount_percent: Option<Decimal>,
     pub description: String,
     pub notes: Option<String>,
@@ -101,6 +103,7 @@ pub struct SalesOrderLineResponse {
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct SalesOrderPaymentResponse {
     pub id: Uuid,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub amount: Decimal,
     pub tender: String,
     pub paid_on: NaiveDate,
@@ -122,10 +125,15 @@ pub struct SalesOrderListItem {
     pub hold_stock: bool,
     pub awaiting_stock: bool,
     pub status: SalesOrderStatus,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub subtotal_ex_vat: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub vat_amount: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub total_inc_vat: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub amount_paid: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub balance: Decimal,
     pub notes: Option<String>,
     pub items_label: String,
@@ -152,11 +160,17 @@ pub struct SalesOrderResponse {
     pub hold_stock: bool,
     pub awaiting_stock: bool,
     pub status: SalesOrderStatus,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub subtotal_ex_vat: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub vat_amount: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub total_inc_vat: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub vat_rate: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub amount_paid: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub balance: Decimal,
     pub notes: Option<String>,
     pub prices_include_vat: bool,

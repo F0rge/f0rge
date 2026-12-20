@@ -71,6 +71,9 @@ Messages, types and locations match Pydantic; `tests/it/fixtures/pydantic_golden
 - Without `= value` a field is required, also an `Option`, as in Pydantic.
 - `[rule, ...]` are functions from `api::input` (`ge gt le lt min_length max_length digits strip`) or your own `fn(T) -> Result<T, Fault>`. A Python `raise ValueError("x")` is `Err(Fault::value_error("x"))`. Put `digits` before bounds and `strip()` first. `Quantity` checks `numeric(14, 4)` itself.
 - The common length, bound, and `matches_pattern` rules also describe the request schema. Decimal and quantity inputs accept numbers and decimal strings. The generator uses `digits` and the built-in `Quantity` limits to describe decimal strings and numeric increments. The decoder applies precision and bounds to either representation and also reads scientific notation. Use `strict` for Python's `extra="forbid"` in runtime validation and in the schema.
+- `check` runs only when every field was accepted and, with `strict`, nothing undeclared was sent.
+- A Python `int` with an upper bound may be `i32`. Without one use `i64`, and narrow it where the value is stored (`i32::try_from(qty).map_err(Error::internal)?`), so that a 404 or a 409 still comes first. A number that the Rust type cannot hold is judged by the field's bounds first and then refused with `int_parsing_size`, or `decimal_parsing` for a `Decimal`.
+- `src/api/input/scalars.rs` reads numbers, IDs and dates. It follows the sources of pydantic-core 2.46.5, speedate 0.17.0 and uuid 1.23.0. Add a case to the golden file before changing it.
 - Types: `String bool i32 i64 StrictInt f64 Decimal Quantity Uuid NaiveDate DateInput Email`, `Vec<T>`, `Option<T>`, other `input!` structs, `text_enum!` enums, `Map<String, Value>`, `Value`.
 - A field that is `Literal["a", "b"]` in Python, not an `Enum` class, is `text_enum! { pub enum Name: Literal { .. } }`: the 422 says `literal_error` and the document has no schema with that name. A contract test finds a forgotten one.
 - A Python name that is a Rust keyword: `r#type`.
@@ -300,7 +303,7 @@ Tests may be `unit` in the ledger when they call an internal function: put the p
 
 ## Known traps
 
-- `rust_decimal` holds 28 digits and drops an exponent: Python's `1E+2` prints `100`. Division can differ from Python's in the last of 28 digits; round at the same place as the Python.
+- `rust_decimal` holds 28 digits and drops an exponent: Python's `1E+2` prints `100`. Its division keeps 28 or 29 digits; `domain::money::divide` gives Python's 28. Below 0.1 neither holds Python's digits: where such quotients are added, ranked or compared (shares of a total), work in integers or a wider decimal.
 - `Decimal::round_dp` rounds half to even, like `quantize` without a mode. `ROUND_HALF_UP` is `RoundingStrategy::MidpointAwayFromZero`.
 - Use `domain::text::strip` for Python `str.strip()` and `domain::text::words` for `str.split()` with no separator. Pydantic `StringConstraints(strip_whitespace=True)` uses `api::input::strip()`.
 - `BTreeSet<String>` and Python's `sorted()` agree on order; PostgreSQL's `ORDER BY` on text uses the locale.
@@ -313,6 +316,8 @@ Tests may be `unit` in the ledger when they call an internal function: put the p
 
 - Signed webhook JSON with `NaN`, overflowing exponents, a BOM, excessive nesting or lone surrogates can be accepted or fail differently in Python. Rust rejects these payloads.
 - Rust accepts an unpadded authentic webhook signature and the `webhook-*` header aliases alone. Python refuses the unpadded digest and requires `svix-id` after verification. Rust continues to the next candidate when a digest cannot be decoded, including padding errors that may stop the Python verifier.
-- Out-of-range numbers can produce different validation or server errors (decimals beyond Rust's capacity, integers beyond the field's representable type and numeric date strings). Quantities serialize signed zero as `0.0`.
+- Numbers end where the Rust types end, after the field's own bounds have answered. Python has no limit and goes on, often to a 500 from the database. An integer above 9,223,372,036,854,775,807 (or 2,147,483,647 in an `i32` field) is a 422 `int_parsing_size`. A JSON integer above 18,446,744,073,709,551,615 is read as a float, so it gets that answer before the bounds. A decimal above 79,228,162,514,264,337,593,543,950,335 is a 422 `decimal_parsing`, and one with more than 28 places is rounded, never to zero.
+- A decimal written in digits of another script (`\u0665`, full-width) is a 422 `decimal_parsing`; Python's `Decimal` reads them. Integers and dates refuse them in both.
+- Decimals print without an exponent: Python echoes `1e1` as `1E+1`, Rust as `10`. Quantities serialize signed zero as `0.0`.
 - Required JSON handles UTF-8, including a UTF-8 BOM. Python's decoder also accepts UTF-16, UTF-32 and some values outside Serde's number, string and nesting limits.
 - Rust's 64 MiB request-body cap includes form framing and epilogue bytes. Multipart uploads stay in memory within the cap. Starlette spools large files to disk.

@@ -8,7 +8,7 @@ use uuid::Uuid;
 
 use super::{
     extract::{Form, FormFields, Json, PageQuery, Path, Query, Uploads},
-    input::{FromInput, Patch, ge, gt, max_length, min_length},
+    input::{FromInput, LandingFormDecimal, Patch, SpelledDecimal, ge, gt, max_length, min_length},
     reply::{Reply, created, ok},
     session::Staff,
     skus::TidyText,
@@ -59,7 +59,7 @@ input! {
         pub description: Option<String> = None, [max_length(512)];
         pub notes: Option<String> = None;
         pub qty: i64, [ge(1)];
-        pub factory_unit_amount: Decimal, [gt(0)];
+        pub factory_unit_amount: SpelledDecimal, [gt(0)];
     }
 }
 
@@ -72,7 +72,7 @@ input! {
         pub description: Option<String> = None, [max_length(512)];
         pub notes: Option<String> = None;
         pub qty: i64, [ge(1)];
-        pub factory_unit_amount: Decimal, [gt(0)];
+        pub factory_unit_amount: SpelledDecimal, [gt(0)];
     }
 }
 
@@ -85,7 +85,8 @@ impl From<PoLineCreate> for LineWrite {
             description: line.description,
             notes: line.notes,
             qty: line.qty,
-            factory_unit_amount: line.factory_unit_amount,
+            factory_unit_amount: line.factory_unit_amount.value,
+            factory_amount_spelling: Some(line.factory_unit_amount.text),
         }
     }
 }
@@ -99,7 +100,8 @@ impl From<PoLineWrite> for LineWrite {
             description: line.description,
             notes: line.notes,
             qty: line.qty,
-            factory_unit_amount: line.factory_unit_amount,
+            factory_unit_amount: line.factory_unit_amount.value,
+            factory_amount_spelling: Some(line.factory_unit_amount.text),
         }
     }
 }
@@ -151,7 +153,7 @@ input! {
         pub subcategory_id: Patch<Uuid>;
         pub colour_name: Patch<TidyText>, [max_length(64)];
         pub main_material_id: Patch<Uuid>;
-        pub other_material_ids: Vec<Uuid> = Vec::new(), [max_length(20)];
+        pub other_material_ids: Vec<Uuid> = Vec::new() => factory, [max_length(20)];
     }
 }
 
@@ -182,15 +184,15 @@ input! {
 input! {
     #[derive(Debug)]
     pub struct LandingForm {
-        pub fx_to_zar: Decimal;
+        pub fx_to_zar: LandingFormDecimal;
         pub factory_invoice_number: String;
-        pub factory_amount: Decimal;
+        pub factory_amount: LandingFormDecimal;
         pub factory_currency: Option<String> = None;
         pub freight_invoice_number: String;
-        pub freight_amount: Decimal;
+        pub freight_amount: LandingFormDecimal;
         pub freight_currency: String;
         pub clearance_invoice_number: String;
-        pub clearance_amount: Decimal;
+        pub clearance_amount: LandingFormDecimal;
         pub clearance_currency: String;
     }
 }
@@ -216,14 +218,15 @@ impl FormFields for LandingForm {
 }
 
 impl LandingForm {
-    fn bills(self, mut uploads: Uploads) -> (Decimal, [LandingUpload; 3]) {
-        let mut bill = |kind, invoice_number, amount, currency, field| LandingUpload {
-            kind,
-            invoice_number,
-            amount,
-            currency,
-            pdf: uploads.take(field).map_or_else(Vec::new, |file| file.data),
-        };
+    fn bills(self, mut uploads: Uploads) -> (LandingFormDecimal, [LandingUpload; 3]) {
+        let mut bill =
+            |kind, invoice_number, amount: LandingFormDecimal, currency, field| LandingUpload {
+                kind,
+                invoice_number,
+                amount: amount.value,
+                currency,
+                pdf: uploads.take(field).map_or_else(Vec::new, |file| file.data),
+            };
         (
             self.fx_to_zar,
             [
@@ -418,7 +421,7 @@ async fn land_purchase_order(staff: Staff, po_id: Path<Uuid>, form: Form<Landing
             (po_id, form),
             |tx, (id, (form, uploads))| {
                 let (fx, bills) = form.bills(uploads);
-                purchase_orders::land(tx, id, fx, &bills)
+                purchase_orders::land(tx, id, &fx.value, fx.text, &bills)
             },
         )
         .await?)

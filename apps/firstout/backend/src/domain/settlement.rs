@@ -4,7 +4,7 @@ use rust_decimal::Decimal;
 
 use super::{
     error::{Error, Result},
-    money::{cents, format_money},
+    money::{cents, divide, format_money, times},
 };
 use crate::text_enum;
 
@@ -121,7 +121,8 @@ pub fn booked_portion(amount: Decimal, bill: &BookedBill) -> Decimal {
     if bill.amount_foreign.is_zero() {
         return Decimal::ZERO;
     }
-    cents(bill.amount_zar * amount / bill.amount_foreign).min(remaining_zar)
+    let portion = divide(times(bill.amount_zar, amount), bill.amount_foreign);
+    cents(portion.unwrap_or_default()).min(remaining_zar)
 }
 
 #[cfg(test)]

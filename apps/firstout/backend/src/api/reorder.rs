@@ -3,7 +3,6 @@
 use std::collections::HashMap;
 
 use actix_web::{get, post};
-use rust_decimal::Decimal;
 use serde_json::Value;
 use utoipa::openapi::{
     ObjectBuilder,
@@ -14,7 +13,7 @@ use uuid::Uuid;
 
 use super::{
     extract::Json,
-    input::{Fault, FromInput, Reader, SchemaRef, digits, gt, min_length},
+    input::{Fault, FromInput, Reader, SchemaRef, SpelledDecimal, digits, gt, min_length},
     reply::{Reply, created, ok},
     session::Staff,
 };
@@ -35,7 +34,7 @@ input! {
     #[derive(Debug)]
     pub struct ReorderFactoryUnitAmount {
         pub supplier_id: Uuid;
-        pub amount: Decimal, [digits(18, 4), gt(0)];
+        pub amount: SpelledDecimal, [digits(18, 4), gt(0)];
     }
 }
 
@@ -82,7 +81,8 @@ impl FromInput for FactoryAmountMap {
                         id,
                         FactoryAmount {
                             supplier_id: amount.supplier_id,
-                            amount: amount.amount,
+                            amount: amount.amount.value,
+                            spelling: amount.amount.text,
                         },
                     );
                 }
@@ -98,7 +98,7 @@ input! {
     #[derive(Debug)]
     pub struct ReorderDraftPoCreate {
         pub sku_ids: Vec<Uuid>, [min_length(1)];
-        pub factory_unit_amounts: FactoryAmountMap = FactoryAmountMap::default();
+        pub factory_unit_amounts: FactoryAmountMap = FactoryAmountMap::default() => factory;
     }
 }
 

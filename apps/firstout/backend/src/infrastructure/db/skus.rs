@@ -20,6 +20,7 @@ use super::{
 use crate::domain::{
     python_text::casefold,
     skus::{Lifecycle, PhotoKeys, Sku, SkuFilter, SkuLabel},
+    text::strip,
     time::{Timestamp, UtcTimestamp},
 };
 
@@ -357,7 +358,7 @@ pub fn list_categories(
         .select(skus::category)
         .distinct()
         .load(conn)?;
-    let names = names.iter().flatten().map(|name| name.trim());
+    let names = names.iter().flatten().map(|name| strip(name));
     let names: BTreeSet<&str> = names.filter(|name| !name.is_empty()).collect();
     let mut names: Vec<String> = names.into_iter().map(str::to_owned).collect();
     names.sort_by_cached_key(|name| casefold(name));

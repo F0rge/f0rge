@@ -69,7 +69,7 @@ input! {
         pub q: String = String::new(), [max_length(256)];
         pub lifecycle: Lifecycle = Lifecycle::Active;
         pub r#match: Match = Match::All;
-        pub filters: Vec<WorkspaceFilter> = Vec::new(), [max_length(20)];
+        pub filters: Vec<WorkspaceFilter> = Vec::new() => factory, [max_length(20)];
         pub sort: Option<WorkspaceSort> = None;
         pub limit: i64 = 25, [ge(1), le(100)];
         pub offset: i64 = 0, [ge(0)];
@@ -83,9 +83,9 @@ input! {
     #[derive(Debug)]
     pub struct WorkspacePreflight {
         pub action: WorkspaceAction;
-        pub ids: Vec<Uuid> = Vec::new(), [max_length(500)];
+        pub ids: Vec<Uuid> = Vec::new() => factory, [max_length(500)];
         pub selection_token: Option<String> = None, [max_length(131072)];
-        pub excluded_ids: Vec<Uuid> = Vec::new(), [max_length(500)];
+        pub excluded_ids: Vec<Uuid> = Vec::new() => factory, [max_length(500)];
         pub revisions: RevisionMap = RevisionMap::default();
         pub patch: JsonPatch = JsonPatch::default();
     }

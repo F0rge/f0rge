@@ -1,5 +1,6 @@
 //! Purchase orders, supplier costs and receipt read models.
 
+use bigdecimal::BigDecimal;
 use chrono::NaiveDate;
 use rust_decimal::{Decimal, prelude::ToPrimitive};
 use serde::Serialize;
@@ -10,7 +11,10 @@ use uuid::Uuid;
 use super::{
     bills::PurchaseOrderBillLink,
     error::{Error, Result},
+    landed_cost::exact_factory_subtotal,
+    money::wide_decimal,
     quantity::Quantity,
+    text::strip,
     text_enum::TextEnum,
     time::{Timestamp, UtcTimestamp},
 };
@@ -129,6 +133,8 @@ pub struct LineWrite {
     pub notes: Option<String>,
     pub qty: i64,
     pub factory_unit_amount: Decimal,
+    /// The caller's exact decimal text for the immediate mutation reply.
+    pub factory_amount_spelling: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -174,8 +180,10 @@ pub struct PoLineResponse {
     pub needs_sku: bool,
     pub carton_count: Option<i32>,
     pub qty: Quantity,
-    pub factory_unit_amount: Option<Decimal>,
-    pub unit_cost_zar: Option<Decimal>,
+    #[schema(value_type = Option<crate::domain::money::DecimalText>, inline)]
+    pub factory_unit_amount: Option<String>,
+    #[schema(value_type = Option<crate::domain::money::DecimalText>, inline)]
+    pub unit_cost_zar: Option<String>,
     pub source_cost: Option<String>,
     pub source_total: Option<String>,
 }
@@ -184,23 +192,24 @@ pub struct PoLineResponse {
 pub struct LandingBillResponse {
     pub kind: String,
     pub invoice_number: String,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub amount: Decimal,
     pub currency: String,
     pub bill_id: Option<Uuid>,
 }
 
 macro_rules! order_views {
-    ($($field:ident: $type:ty),+ $(,)?) => {
+    ($($(#[$attr:meta])* $field:ident: $type:ty),+ $(,)?) => {
         #[derive(Debug, Serialize, ToSchema)]
         pub struct PurchaseOrderListItem {
-            $(pub $field: $type,)+
+            $($(#[$attr])* pub $field: $type,)+
             pub line_count: usize,
             pub needs_sku_count: usize,
         }
 
         #[derive(Debug, Serialize, ToSchema)]
         pub struct PurchaseOrderResponse {
-            $(pub $field: $type,)+
+            $($(#[$attr])* pub $field: $type,)+
             pub needs_sku_count: usize,
             pub lines: Vec<PoLineResponse>,
             pub bills: Vec<LandingBillResponse>,
@@ -236,7 +245,8 @@ order_views! {
     proforma_id: Option<Uuid>,
     supplier_ref: Option<String>,
     notes: Option<String>,
-    fx_to_zar: Option<Decimal>,
+    #[schema(value_type = Option<crate::domain::money::DecimalText>, inline)]
+    fx_to_zar: Option<String>,
     received_location_id: Option<Uuid>,
     ordered_at: Option<UtcTimestamp>,
     on_water_at: Option<UtcTimestamp>,
@@ -276,7 +286,7 @@ impl PurchaseOrder {
             proforma_id: self.proforma_id,
             supplier_ref: self.supplier_ref,
             notes: self.notes,
-            fx_to_zar: self.fx_to_zar,
+            fx_to_zar: self.fx_to_zar.map(|amount| amount.to_string()),
             line_count,
             needs_sku_count,
             received_location_id: self.received_location_id,
@@ -317,7 +327,7 @@ impl OrderLine {
         self.row
             .description
             .as_deref()
-            .map(str::trim)
+            .map(strip)
             .filter(|text| !text.is_empty())
             .or_else(|| {
                 self.sku
@@ -366,8 +376,11 @@ impl OrderLine {
             needs_sku: self.row.sku_id.is_none(),
             carton_count: sku.map(|sku| sku.carton_count),
             qty: Quantity(self.row.qty),
-            factory_unit_amount: self.row.factory_unit_amount,
-            unit_cost_zar: self.row.unit_cost_zar,
+            factory_unit_amount: self
+                .row
+                .factory_unit_amount
+                .map(|amount| amount.to_string()),
+            unit_cost_zar: self.row.unit_cost_zar.map(|amount| amount.to_string()),
             source_cost: raw("Cost"),
             source_total: raw("Total"),
         }
@@ -376,7 +389,7 @@ impl OrderLine {
 
 pub fn nonblank(value: Option<&str>) -> Option<String> {
     value
-        .map(str::trim)
+        .map(strip)
         .filter(|text| !text.is_empty())
         .map(str::to_owned)
 }
@@ -395,29 +408,18 @@ pub fn require_complete_lines(lines: &[OrderLine], step: &str) -> Result<()> {
     Ok(())
 }
 
-pub fn convert_to_zar(amount: Decimal, currency: &str, fx: Decimal) -> Decimal {
-    if currency.eq_ignore_ascii_case("ZAR") {
-        amount
-    } else {
-        amount * fx
-    }
-}
-
-pub fn landed_unit_costs(lines: &[(Decimal, Decimal)], total_zar: Decimal) -> Result<Vec<Decimal>> {
-    let weight: Decimal = lines.iter().map(|(qty, price)| qty * price).sum();
-    if weight <= Decimal::ZERO {
-        return Err(Error::internal("Total line weight must be positive"));
-    }
-    Ok(lines
+/// Compare the submitted amounts before each line is stored at four places.
+pub(crate) fn estimated_factory_total_zar(lines: &[LineWrite], rate: Decimal) -> BigDecimal {
+    let weights = lines
         .iter()
-        .map(|(qty, price)| ((qty * price) / weight) * total_zar / qty)
-        .collect())
+        .map(|line| (Decimal::from(line.qty), line.factory_unit_amount));
+    exact_factory_subtotal(weights) * wide_decimal(rate)
 }
 
 pub struct LandingUpload {
     pub kind: LandingBillKind,
     pub invoice_number: String,
-    pub amount: Decimal,
+    pub amount: BigDecimal,
     pub currency: Option<String>,
     pub pdf: Vec<u8>,
 }

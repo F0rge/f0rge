@@ -67,12 +67,14 @@ pub struct LaybyLineResponse {
     pub our_ref: String,
     pub name: String,
     pub qty: i32,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub unit_ex_vat: Decimal,
 }
 
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct LaybyPaymentResponse {
     pub id: Uuid,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub amount: Decimal,
     pub tender: String,
     pub paid_on: NaiveDate,
@@ -91,10 +93,15 @@ pub struct LaybyListItem {
     pub due_date: NaiveDate,
     pub hold_stock: bool,
     pub status: LaybyStatus,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub subtotal_ex_vat: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub vat_amount: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub total_inc_vat: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub amount_paid: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub balance: Decimal,
     pub notes: Option<String>,
     pub items_label: String,
@@ -115,11 +122,17 @@ pub struct LaybyResponse {
     pub due_date: NaiveDate,
     pub hold_stock: bool,
     pub status: LaybyStatus,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub subtotal_ex_vat: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub vat_amount: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub total_inc_vat: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub vat_rate: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub amount_paid: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub balance: Decimal,
     pub notes: Option<String>,
     pub lines: Vec<LaybyLineResponse>,

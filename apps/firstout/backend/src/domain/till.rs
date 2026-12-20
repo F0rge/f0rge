@@ -74,9 +74,13 @@ pub struct TillSaleResponse {
     pub due_date: Option<NaiveDate>,
     pub on_account: bool,
     pub quote_number: Option<String>,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub subtotal_ex_vat: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub vat_amount: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub total_inc_vat: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub vat_rate: Decimal,
     pub prices_include_vat: bool,
     pub lines: Vec<InvoiceLineResponse>,

@@ -203,6 +203,41 @@ fn provider_event(
 }
 
 #[actix_web::test]
+async fn malformed_refund_offsets_leave_the_request_available_for_a_valid_event() {
+    let paid = Paid::made_to_order().await;
+    let requested = paid
+        .ask(&paid.staff(BOOKS), json!({"amount_minor": 57500}))
+        .await
+        .expect(200);
+    let request_id = &requested["id"];
+    let event = provider_event("refund-offset", CAPTURE, 57500, Some(request_id), None);
+    let snapshot = || {
+        (
+            paid.refund(request_id),
+            paid.sales_order(),
+            count_rows(&paid.app, "ops_commerce_refund_events"),
+            paid.journals_of(request_id),
+        )
+    };
+    let before = snapshot();
+    for at in ["2026-10-01T10:00:00+02:99", "2026-10-01T10:00:00+02:00x"] {
+        let mut bad = event.clone();
+        bad["event_timestamp"] = json!(at);
+        let refused = paid.shop.post(EVENTS, bad).await.expect(422);
+        assert_eq!(
+            refused["detail"][0]["loc"],
+            json!(["body", "event_timestamp"])
+        );
+        assert_eq!(refused["detail"][0]["type"], "datetime_from_date_parsing");
+        assert_eq!(refused["detail"][0]["input"], at);
+        assert_eq!(snapshot(), before);
+    }
+    assert_eq!(paid.report(&event).await["status"], "succeeded");
+    assert_eq!(paid.journals_of(request_id), 1);
+    assert_eq!(paid.sales_order()["amount_paid"], "575.00");
+}
+
+#[actix_web::test]
 async fn test_books_refund_command_records_verified_partial_refund_once() {
     let paid = Paid::made_to_order().await;
     let books = paid.staff(BOOKS);

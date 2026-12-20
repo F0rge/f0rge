@@ -31,12 +31,18 @@ pub struct LedgerAccount {
     pub created_at: Timestamp,
     #[schema(inline)]
     pub updated_at: Timestamp,
+    #[schema(value_type = Option<crate::domain::money::DecimalText>, inline)]
     pub opening: Option<Decimal>,
+    #[schema(value_type = Option<crate::domain::money::DecimalText>, inline)]
     pub movement: Option<Decimal>,
+    #[schema(value_type = Option<crate::domain::money::DecimalText>, inline)]
     pub closing: Option<Decimal>,
+    #[schema(value_type = Option<crate::domain::money::DecimalText>, inline)]
     pub debit: Option<Decimal>,
+    #[schema(value_type = Option<crate::domain::money::DecimalText>, inline)]
     pub credit: Option<Decimal>,
     pub active: bool,
+    #[schema(value_type = Vec<crate::domain::money::DecimalText>, inline)]
     pub month_ends: Vec<Decimal>,
     pub clearing_since: Option<NaiveDate>,
 }
@@ -44,17 +50,22 @@ pub struct LedgerAccount {
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct BooksMonth {
     pub month: NaiveDate,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub sales: Decimal,
+    #[schema(value_type = Option<crate::domain::money::DecimalText>, inline)]
     pub net_profit: Option<Decimal>,
 }
 
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct BooksProfit {
     pub income: Vec<ProfitLossLine>,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub sales: Decimal,
     pub cost_of_sales: Option<Vec<ProfitLossLine>>,
     pub operating_expenses: Option<Vec<ProfitLossLine>>,
+    #[schema(value_type = Option<crate::domain::money::DecimalText>, inline)]
     pub gross_profit: Option<Decimal>,
+    #[schema(value_type = Option<crate::domain::money::DecimalText>, inline)]
     pub net_profit: Option<Decimal>,
 }
 
@@ -110,8 +121,11 @@ pub struct AccountLedgerRow {
     pub party: Option<String>,
     pub memo: Option<String>,
     pub status: JournalStatus,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub debit_zar: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub credit_zar: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub balance_zar: Decimal,
     pub reconciled: Option<bool>,
 }
@@ -121,9 +135,13 @@ pub struct AccountLedger {
     pub account_id: Uuid,
     pub from_date: NaiveDate,
     pub to_date: NaiveDate,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub opening_zar: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub debit_zar: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub credit_zar: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub closing_zar: Decimal,
     pub items: Vec<AccountLedgerRow>,
 }

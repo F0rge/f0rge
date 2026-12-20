@@ -246,39 +246,130 @@ fn shared_input_schemas_expose_decoder_types_and_constraints() {
     assert_eq!(limit["schema"]["maximum"], 100);
 }
 
+/// Every parameter and every field of a request model: "post /path ?name" or "Model.field".
+fn request_schemas<'a>(
+    document: &'a Value,
+    implemented: &BTreeSet<String>,
+) -> BTreeMap<String, &'a Value> {
+    let schemas = object(document, "/components/schemas");
+    let mut found = BTreeMap::new();
+    let mut waiting = Vec::new();
+    for (path, item) in object(document, "/paths") {
+        for (method, operation) in item.as_object().unwrap() {
+            if !implemented.contains(&format!("{} {path}", method.to_uppercase())) {
+                continue;
+            }
+            for parameter in operation["parameters"].as_array().into_iter().flatten() {
+                let name = parameter["name"].as_str().unwrap();
+                found.insert(format!("{method} {path} ?{name}"), &parameter["schema"]);
+            }
+            waiting.extend(references(&operation["requestBody"]));
+        }
+    }
+    let mut seen = BTreeSet::new();
+    while let Some(reference) = waiting.pop() {
+        let name = reference.rsplit('/').next().unwrap();
+        let Some(schema) = schemas.get(name).filter(|_| seen.insert(name)) else {
+            continue;
+        };
+        waiting.extend(references(schema));
+        for (field, property) in schema["properties"].as_object().into_iter().flatten() {
+            found.insert(format!("{}.{field}", plain_name(name)), property);
+        }
+    }
+    found
+}
+
+/// MCP clients are shown these defaults.
+#[test]
+fn request_defaults_are_the_legacy_ones() {
+    let (old, new) = (legacy(), rust());
+    let implemented = operations(&new);
+    let mine = request_schemas(&new, &implemented);
+    let (mut total, mut wrong) = (0, Vec::new());
+    for (place, schema) in request_schemas(&old, &implemented) {
+        let want = schema.get("default");
+        let actual = mine.get(&place);
+        let have = actual.and_then(|schema| schema.get("default"));
+        if actual.is_none() && want.is_none() {
+            continue;
+        }
+        total += usize::from(want.is_some());
+        if want != have {
+            wrong.push(format!("{place}: {have:?}, legacy {want:?}"));
+        }
+    }
+    println!(
+        "{total} legacy request defaults checked, {} differences",
+        wrong.len()
+    );
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Bounds, lengths and patterns by type, however the two documents write "or null".
+fn rules(schema: &Value) -> BTreeMap<String, BTreeMap<&str, Value>> {
+    const RULES: [&str; 10] = [
+        "pattern",
+        "multipleOf",
+        "minimum",
+        "maximum",
+        "exclusiveMinimum",
+        "exclusiveMaximum",
+        "minLength",
+        "maxLength",
+        "minItems",
+        "maxItems",
+    ];
+    let mut found = BTreeMap::new();
+    for alternatives in ["anyOf", "oneOf", "allOf"] {
+        for choice in schema[alternatives].as_array().into_iter().flatten() {
+            found.extend(rules(choice));
+        }
+    }
+    if let Some(items) = schema.get("items") {
+        found.extend(
+            rules(items)
+                .into_iter()
+                .map(|(kind, rules)| (format!("items.{kind}"), rules)),
+        );
+    }
+    if let Some(kind) = schema["type"].as_str() {
+        let rule = |name: &'static str| {
+            let value = schema.get(name)?;
+            // 0 and 0.0 are the same bound.
+            Some((
+                name,
+                value.as_f64().map_or(value.clone(), |number| json!(number)),
+            ))
+        };
+        let own: BTreeMap<_, _> = RULES.into_iter().filter_map(rule).collect();
+        if !own.is_empty() {
+            found.insert(kind.to_owned(), own);
+        }
+    }
+    found
+}
+
+/// A decimal has the same bounds, the same pattern and no step: "1e-2" is read too.
 #[test]
 fn decimal_string_patterns_match_the_documented_precision() {
     let (old, new) = (legacy(), rust());
-    for (model, property) in [
-        ("SalesStaffCreate", "commission_rate"),
-        ("SalesStaffUpdate", "commission_rate"),
-        ("JournalLineCreate", "debit_zar"),
-        ("StocktakeLineCountUpdate", "counted_qty"),
-    ] {
-        let path = format!("/components/schemas/{model}/properties/{property}");
-        let pattern = |doc: &Value| {
-            let mut candidates = vec![doc.pointer(&path).unwrap()];
-            while let Some(schema) = candidates.pop() {
-                if let Some(items) = schema["anyOf"].as_array() {
-                    candidates.extend(items);
-                }
-                if schema["type"] == "string" {
-                    return schema["pattern"].clone();
-                }
-            }
-            panic!("missing string alternative at {path}");
-        };
-        let legacy = pattern(&old);
-        let legacy = legacy.as_str().unwrap();
-        // The constrained Pydantic expression leaves its integer alternative open
-        // to prefix matches. Require the complete value in the exported pattern.
-        let expected = if legacy.ends_with('$') {
-            legacy.to_owned()
-        } else {
-            format!("{legacy}$")
-        };
-        assert_eq!(pattern(&new), expected, "{path}");
+    let implemented = operations(&new);
+    let mine = request_schemas(&new, &implemented);
+    let (mut total, mut wrong) = (0, Vec::new());
+    for (place, schema) in request_schemas(&old, &implemented) {
+        let want = rules(schema);
+        let actual = mine.get(&place);
+        if actual.is_none() && want.is_empty() {
+            continue;
+        }
+        let have = actual.map_or_else(BTreeMap::new, |schema| rules(schema));
+        total += 1;
+        if want != have {
+            wrong.push(format!("{place}\n    {have:?}\n    legacy {want:?}"));
+        }
     }
+    report("request rules", total, &wrong);
 }
 
 /// Pydantic splits a model that differs between input and output; Rust has one name each.
@@ -844,4 +935,388 @@ fn storefront_schemas_keep_the_legacy_limits() {
     let shared = object(&new, "/components/schemas").contains_key("BTreeMap");
     assert!(!shared, "a map is written inline, not under a shared name");
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Collect schemas by the response slot that the client actually receives.
+fn response_roots<'a>(
+    document: &'a Value,
+    implemented: &Map<String, Value>,
+) -> BTreeMap<String, &'a Value> {
+    let mut roots = BTreeMap::new();
+    for (path, operations) in implemented {
+        for method in operations.as_object().unwrap().keys() {
+            if let Some(responses) = document["paths"][path][method]["responses"].as_object() {
+                for (status, response) in responses {
+                    if let Some(content) = response["content"].as_object() {
+                        for (media, body) in content {
+                            if let Some(schema) = body.get("schema") {
+                                roots.insert(format!("{method} {path} {status} {media}"), schema);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    roots
+}
+
+fn response_models<'a>(
+    document: &'a Value,
+    roots: &BTreeMap<String, &'a Value>,
+) -> BTreeMap<&'a str, &'a Value> {
+    let schemas = object(document, "/components/schemas");
+    let mut pending: Vec<_> = roots
+        .values()
+        .flat_map(|schema| references(schema))
+        .collect();
+    let mut reachable = BTreeMap::new();
+    while let Some(reference) = pending.pop() {
+        let Some(name) = reference.strip_prefix("#/components/schemas/") else {
+            continue;
+        };
+        if !reachable.contains_key(name)
+            && let Some(schema) = schemas.get(name)
+        {
+            reachable.insert(name, schema);
+            pending.extend(references(schema));
+        }
+    }
+    reachable
+}
+
+fn has_response_decimal(schema: &Value) -> bool {
+    const DECIMAL_PATTERN: &str = r"^(?!^[-+.]*$)[+-]?0*\d*\.?\d*$";
+    match schema {
+        Value::Array(items) => items.iter().any(has_response_decimal),
+        Value::Object(fields) => {
+            fields
+                .get("pattern")
+                .is_some_and(|pattern| pattern == DECIMAL_PATTERN)
+                || fields.values().any(has_response_decimal)
+        }
+        _ => false,
+    }
+}
+
+/// Compare the model references and their placement, including array and union
+/// alternatives. Decimal field validity is checked separately.
+fn response_model_binding(schema: &Value) -> Value {
+    let Some(fields) = schema.as_object() else {
+        return schema.clone();
+    };
+    let mut binding = Map::new();
+    for (key, value) in fields {
+        match key.as_str() {
+            "title" | "description" | "example" | "examples" | "default" => {}
+            "$ref" => {
+                let reference = value.as_str().unwrap_or_default();
+                let normalized = reference.strip_prefix("#/components/schemas/").map_or_else(
+                    || reference.to_owned(),
+                    |name| format!("#/components/schemas/{}", plain_name(name)),
+                );
+                binding.insert(key.clone(), json!(normalized));
+            }
+            "anyOf" | "oneOf" | "allOf" => {
+                let mut branches: Vec<_> = value
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(response_model_binding)
+                    .collect();
+                branches.sort_unstable_by_key(Value::to_string);
+                let label = if key == "allOf" {
+                    "allOf"
+                } else {
+                    "alternatives"
+                };
+                // AnyOf and OneOf name the same alternatives for model coverage.
+                // Keep both if a schema actually declares both constraints.
+                let label = if binding.contains_key(label) {
+                    key.as_str()
+                } else {
+                    label
+                };
+                binding.insert(label.into(), json!(branches));
+            }
+            "properties" | "$defs" => {
+                if let Some(children) = value.as_object() {
+                    let mapped: Map<_, _> = children
+                        .iter()
+                        .map(|(key, child)| (key.clone(), response_model_binding(child)))
+                        .collect();
+                    binding.insert(key.clone(), Value::Object(mapped));
+                }
+            }
+            "items" | "additionalProperties" | "not" => {
+                binding.insert(key.clone(), response_model_binding(value));
+            }
+            _ => {
+                binding.insert(key.clone(), value.clone());
+            }
+        }
+    }
+    Value::Object(binding)
+}
+
+fn response_slot_differences(old: &Value, new: &Value) -> (usize, Vec<String>) {
+    let implemented = object(new, "/paths");
+    let old_roots = response_roots(old, implemented);
+    let new_roots = response_roots(new, implemented);
+    let keys: BTreeSet<_> = old_roots.keys().chain(new_roots.keys()).collect();
+    let mut total = 0;
+    let mut wrong = Vec::new();
+    for slot in keys {
+        let want = old_roots.get(slot).copied().unwrap_or(&Value::Null);
+        let have = new_roots.get(slot).copied().unwrap_or(&Value::Null);
+        if references(want).is_empty()
+            && references(have).is_empty()
+            && !has_response_decimal(want)
+            && !has_response_decimal(have)
+        {
+            continue;
+        }
+        total += 1;
+        let (want, have) = (response_model_binding(want), response_model_binding(have));
+        if want != have {
+            wrong.push(format!("{slot}\n    Rust {have}\n  legacy {want}"));
+        }
+    }
+    (total, wrong)
+}
+
+#[test]
+fn response_models_match_legacy_at_each_endpoint() {
+    let (checked, wrong) = response_slot_differences(&legacy(), &rust());
+    assert!(
+        checked > 0,
+        "no response-model or inline decimal slots compared"
+    );
+    println!(
+        "response model slots: {checked} checked, {} differences",
+        wrong.len()
+    );
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// FastAPI can put null in a union where Utoipa uses a type array. Collapse
+/// only a bare nullable union so adjacent constraints and intersections still
+/// participate in the comparison.
+fn response_decimal_shape(schema: &Value) -> Value {
+    for composition in ["anyOf", "oneOf"] {
+        let bare = schema.as_object().is_some_and(|fields| {
+            fields.keys().all(|key| {
+                key == composition
+                    || ["title", "description", "example", "examples", "default"]
+                        .contains(&key.as_str())
+            })
+        });
+        if bare
+            && let Some(branches) = schema[composition].as_array()
+            && let [first, second] = branches.as_slice()
+            && let Some(base) = if first == &json!({"type": "null"}) {
+                Some(second)
+            } else if second == &json!({"type": "null"}) {
+                Some(first)
+            } else {
+                None
+            }
+        {
+            let mut shape = response_decimal_shape(base);
+            shape["nullable"] = json!(true);
+            return shape;
+        }
+    }
+    let mut types: BTreeSet<&str> = match &schema["type"] {
+        Value::Array(types) => types.iter().filter_map(Value::as_str).collect(),
+        Value::String(kind) => BTreeSet::from([kind.as_str()]),
+        _ => BTreeSet::new(),
+    };
+    let nullable = types.remove("null") || schema["nullable"] == true;
+    let mut shape = json!({"types":types, "nullable":nullable});
+    for rule in [
+        "format",
+        "pattern",
+        "multipleOf",
+        "maximum",
+        "minimum",
+        "exclusiveMaximum",
+        "exclusiveMinimum",
+        "minLength",
+        "maxLength",
+        "minItems",
+        "maxItems",
+        "enum",
+    ] {
+        if let Some(value) = schema.get(rule) {
+            shape[rule] = value.clone();
+        }
+    }
+    if let Some(items) = schema.get("items") {
+        shape["items"] = response_decimal_shape(items);
+    }
+    for composition in ["oneOf", "anyOf", "allOf"] {
+        if let Some(branches) = schema[composition].as_array() {
+            shape[composition] =
+                Value::Array(branches.iter().map(response_decimal_shape).collect());
+        }
+    }
+    shape
+}
+
+#[derive(Default)]
+struct ResponseDecimalComparison {
+    fields: usize,
+    defaults: usize,
+    wrong_shapes: Vec<String>,
+    wrong_defaults: Vec<String>,
+}
+
+fn compare_response_decimals(old: &Value, new: &Value) -> ResponseDecimalComparison {
+    let implemented = object(new, "/paths");
+    let old_models = response_models(old, &response_roots(old, implemented));
+    let new_models = response_models(new, &response_roots(new, implemented));
+    let mut comparison = ResponseDecimalComparison::default();
+    for (model, expected) in &old_models {
+        let actual = new_models
+            .get(model)
+            .or_else(|| new_models.get(plain_name(model)))
+            .copied()
+            .unwrap_or(&Value::Null);
+        let required = |schema: &Value, field: &String| {
+            schema["required"]
+                .as_array()
+                .is_some_and(|names| names.iter().any(|name| name == field))
+        };
+        let expected_props = expected["properties"].as_object();
+        let actual_props = actual["properties"].as_object();
+        let props: BTreeSet<_> = expected_props
+            .into_iter()
+            .chain(actual_props)
+            .flat_map(Map::keys)
+            .collect();
+        for field in props {
+            let want = expected_props
+                .and_then(|props| props.get(field))
+                .unwrap_or(&Value::Null);
+            let have = actual_props
+                .and_then(|props| props.get(field))
+                .unwrap_or(&Value::Null);
+            if !has_response_decimal(want) && !has_response_decimal(have) {
+                continue;
+            }
+            comparison.fields += 1;
+            let name = format!("{model}.{field}");
+            let (want_shape, have_shape) =
+                (response_decimal_shape(want), response_decimal_shape(have));
+            let (want_required, have_required) =
+                (required(expected, field), required(actual, field));
+            if want_shape != have_shape || want_required != have_required {
+                comparison.wrong_shapes.push(format!(
+                    "{name}\n    Rust {have_shape} required={have_required}\n  legacy {want_shape} required={want_required}"
+                ));
+            }
+
+            let (want_default, have_default) = (want.get("default"), have.get("default"));
+            comparison.defaults += usize::from(want_default.is_some() || have_default.is_some());
+            if want_default != have_default {
+                comparison.wrong_defaults.push(format!(
+                    "{name}: Rust {have_default:?}, legacy {want_default:?}"
+                ));
+            }
+        }
+    }
+    for (name, schema) in new_models {
+        if !old_models.keys().any(|old| plain_name(old) == name) && has_response_decimal(schema) {
+            comparison
+                .wrong_shapes
+                .push(format!("Rust-only response decimal model {name}"));
+        }
+    }
+    comparison
+}
+
+#[test]
+fn response_decimal_fields_match_legacy() {
+    let comparison = compare_response_decimals(&legacy(), &rust());
+    assert!(comparison.fields > 0, "no response decimal fields compared");
+    println!(
+        "response decimal fields: {} checked, {} shape differences; {} defaults, {} differences",
+        comparison.fields,
+        comparison.wrong_shapes.len(),
+        comparison.defaults,
+        comparison.wrong_defaults.len()
+    );
+    let differences = [comparison.wrong_shapes, comparison.wrong_defaults].concat();
+    assert!(differences.is_empty(), "{}", differences.join("\n"));
+}
+
+#[test]
+fn response_contract_rejects_retargeting_and_incompatible_schema_changes() {
+    let (old, mut changed) = (legacy(), rust());
+    let json_schema = |model: &str| json!({"$ref": format!("#/components/schemas/{model}")});
+    let bill = "/api/v1/bills/{bill_id}";
+    changed["paths"][bill]["get"]["responses"]["200"]["content"]["application/json"]["schema"] =
+        json_schema("BillListItem");
+    let inline = "/api/v1/health";
+    changed["paths"][inline]["get"]["responses"]["200"]["content"]["application/json"]["schema"] =
+        old["components"]["schemas"]["BillResponse"]["properties"]["amount_zar"].clone();
+    let rust_only = "UnexpectedResponseMoney";
+    changed["components"]["schemas"][rust_only] = json!({
+        "type":"object",
+        "properties":{"amount":old["components"]["schemas"]["BillResponse"]["properties"]["amount_zar"]}
+    });
+    let bills = "/api/v1/bills";
+    changed["paths"][bills]["get"]["responses"]["202"]["content"]["application/json"]["schema"] =
+        json_schema(rust_only);
+    let (_, bindings) = response_slot_differences(&old, &changed);
+    for changed_slot in [
+        format!("get {bill} 200"),
+        format!("get {inline} 200"),
+        format!("get {bills} 202"),
+    ] {
+        assert!(
+            bindings
+                .iter()
+                .any(|error| error.starts_with(&changed_slot)),
+            "{bindings:?}"
+        );
+    }
+
+    let models = &mut changed["components"]["schemas"];
+    models["BillResponse"]["properties"]["amount_zar"]["allOf"] = json!([{"type":"object"}]);
+    models["PoLineResponse"]["properties"]["factory_unit_amount"]["type"] = json!("object");
+    models["InvoiceListItem"]["properties"]["amount_credited"]["default"] = json!(0);
+    models["VatControl"]["properties"]["timing"]["default"] = json!("0");
+    models["PaymentResponse"]["properties"]["amount_on_account"]
+        .as_object_mut()
+        .unwrap()
+        .remove("default");
+    let checked = compare_response_decimals(&old, &changed);
+    for field in [
+        "BillResponse.amount_zar",
+        "PoLineResponse.factory_unit_amount",
+        "Rust-only response decimal model UnexpectedResponseMoney",
+    ] {
+        assert!(
+            checked
+                .wrong_shapes
+                .iter()
+                .any(|item| item.starts_with(field)),
+            "{field}"
+        );
+    }
+    for field in [
+        "InvoiceListItem.amount_credited",
+        "VatControl.timing",
+        "PaymentResponse.amount_on_account",
+    ] {
+        assert!(
+            checked
+                .wrong_defaults
+                .iter()
+                .any(|item| item.starts_with(field)),
+            "{field}"
+        );
+    }
 }

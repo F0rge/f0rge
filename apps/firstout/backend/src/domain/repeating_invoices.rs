@@ -45,6 +45,7 @@ pub struct RepeatingInvoiceLineResponse {
     pub id: Uuid,
     pub description: String,
     pub qty: i32,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub unit_ex_vat: Decimal,
     pub sort_order: i32,
 }
@@ -58,7 +59,7 @@ impl RepeatingInvoiceLineResponse {
         }
         Ok(RequestedLine {
             description: self.description,
-            qty: self.qty,
+            qty: self.qty.into(),
             unit_ex_vat: Some(self.unit_ex_vat),
             sku_id: None,
             discount_percent: Decimal::ZERO,

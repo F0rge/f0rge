@@ -212,6 +212,7 @@ pub struct SkuResponse {
     pub made_to_order_offer_id: Option<Uuid>,
     pub reorder_min: Option<i32>,
     /// Null without stock.cost.view.
+    #[schema(value_type = Option<crate::domain::money::DecimalText>, inline)]
     pub last_landed_cost_zar: Option<Decimal>,
     /// The top-level category's name, kept in sync with category_id.
     pub category: Option<String>,
@@ -232,16 +233,24 @@ pub struct SkuResponse {
     pub gallery_photo_count: usize,
     /// Null without a photo. Send as `v` on /skus/{id}/photo so the browser can keep the image.
     pub photo_version: Option<String>,
+    #[schema(value_type = Option<crate::domain::money::DecimalText>, inline)]
     pub stockist_ex_vat: Option<Decimal>,
+    #[schema(value_type = Option<crate::domain::money::DecimalText>, inline)]
     pub stockist_inc_vat: Option<Decimal>,
+    #[schema(value_type = Option<crate::domain::money::DecimalText>, inline)]
     pub wholesale_ex_vat: Option<Decimal>,
+    #[schema(value_type = Option<crate::domain::money::DecimalText>, inline)]
     pub wholesale_inc_vat: Option<Decimal>,
+    #[schema(value_type = Option<crate::domain::money::DecimalText>, inline)]
     pub decorator_ex_vat: Option<Decimal>,
+    #[schema(value_type = Option<crate::domain::money::DecimalText>, inline)]
     pub decorator_inc_vat: Option<Decimal>,
+    #[schema(value_type = Option<crate::domain::money::DecimalText>, inline)]
     pub retail_ex_vat: Option<Decimal>,
+    #[schema(value_type = Option<crate::domain::money::DecimalText>, inline)]
     pub retail_inc_vat: Option<Decimal>,
     /// On-hand weighted average. Null without stock.cost.view, or when nothing is on hand.
-    #[schema(value_type = Option<Decimal>)]
+    #[schema(value_type = Option<crate::domain::money::DecimalText>, inline)]
     pub average_unit_cost_zar: Option<String>,
     /// True when that tier's ex-VAT price is strictly under the average cost. Every role sees
     /// these four; the rand amount only with stock.cost.view.
@@ -411,10 +420,15 @@ pub struct SkuOption {
     pub exclude_from_commission: bool,
     pub sell_multiple: i32,
     pub min_sell_qty: i32,
+    #[schema(value_type = Option<crate::domain::money::DecimalText>, inline)]
     pub stockist_ex_vat: Option<Decimal>,
+    #[schema(value_type = Option<crate::domain::money::DecimalText>, inline)]
     pub wholesale_ex_vat: Option<Decimal>,
+    #[schema(value_type = Option<crate::domain::money::DecimalText>, inline)]
     pub decorator_ex_vat: Option<Decimal>,
+    #[schema(value_type = Option<crate::domain::money::DecimalText>, inline)]
     pub retail_ex_vat: Option<Decimal>,
+    #[schema(value_type = Option<crate::domain::money::DecimalText>, inline)]
     pub retail_inc_vat: Option<Decimal>,
     pub has_photo: bool,
     pub photo_version: Option<String>,
@@ -424,6 +438,7 @@ pub struct SkuOption {
 pub struct SkuUnitCostItem {
     pub sku_id: Uuid,
     /// Null without stock.cost.view.
+    #[schema(value_type = Option<crate::domain::money::DecimalText>, inline)]
     pub unit_cost_zar: Option<Decimal>,
 }
 

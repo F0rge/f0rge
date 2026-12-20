@@ -52,6 +52,7 @@ pub struct WorkspaceCatalogueRow {
     pub subcategory: Option<String>,
     pub preferred_supplier_name: Option<String>,
     pub is_kit: bool,
+    #[schema(value_type = Option<crate::domain::money::DecimalText>, inline)]
     pub retail_inc_vat: Option<Decimal>,
     pub on_hand: String,
     pub photo_version: Option<String>,

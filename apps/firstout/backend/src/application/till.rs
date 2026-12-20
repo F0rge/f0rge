@@ -322,11 +322,16 @@ fn post_sale(
             "Prices changed. Review the new total before completing the sale.",
         ));
     }
+    let quantities = preview
+        .lines
+        .iter()
+        .map(|line| i32::try_from(line.qty).map_err(Error::internal))
+        .collect::<Result<Vec<_>>>()?;
     let plan = plan_stock(
         tx,
         &location,
         &skus,
-        &preview,
+        &quantities,
         &data.pick_ids,
         basket.is_some(),
         customer.id,
@@ -346,9 +351,10 @@ fn post_sale(
     let lines = skus
         .iter()
         .zip(&preview.lines)
-        .map(|(sku, line)| NewInvoiceLine {
+        .zip(&quantities)
+        .map(|((sku, line), &qty)| NewInvoiceLine {
             description: sku.name.clone(),
-            qty: line.qty,
+            qty,
             unit_ex_vat: line.unit_ex_vat,
             discount_percent: Some(line.discount_percent),
             ex_vat: line.ex_vat,
@@ -510,7 +516,7 @@ fn plan_stock(
     tx: &mut Tx<'_>,
     location: &Location,
     skus: &[Sku],
-    preview: &SalePricePreview,
+    quantities: &[i32],
     candidate_ids: &[Uuid],
     has_basket: bool,
     customer_id: Uuid,
@@ -519,8 +525,8 @@ fn plan_stock(
     let mut explicit = HashMap::new();
     let mut used = HashSet::new();
     let mut linked_picks = Vec::new();
-    for (index, (sku, line)) in skus.iter().zip(&preview.lines).enumerate() {
-        if let Some(pick) = match_pick(tx, candidate_ids, sku, line.qty, &used, customer_id)? {
+    for (index, (sku, &qty)) in skus.iter().zip(quantities).enumerate() {
+        if let Some(pick) = match_pick(tx, candidate_ids, sku, qty, &used, customer_id)? {
             let withdrawals = sale_kit_stock::plan_pick_withdrawals(tx, &pick.pick)?;
             for item in &withdrawals {
                 if item.location_id == location.id {
@@ -547,14 +553,14 @@ fn plan_stock(
         linked_picks,
     };
     let mut blocks = Vec::new();
-    for (index, (sku, line)) in skus.iter().zip(&preview.lines).enumerate() {
+    for (index, (sku, &qty)) in skus.iter().zip(quantities).enumerate() {
         if let Some(picked) = explicit.remove(&index) {
             plan.lines.push(picked);
             continue;
         }
-        let components = sale_kit_stock::requirements(tx, sku.id, line.qty)?;
+        let components = sale_kit_stock::requirements(tx, sku.id, qty)?;
         if !components.is_empty() {
-            match showroom_kit(tx, sku, line.qty, location, &components, &mut claimed)? {
+            match showroom_kit(tx, sku, qty, location, &components, &mut claimed)? {
                 Ok(withdrawals) => plan.lines.push(StockLine {
                     index,
                     withdrawals,
@@ -568,8 +574,8 @@ fn plan_stock(
         } else {
             let available = showroom_on_hand(tx, sku.id, location.id)?
                 - Decimal::from(claimed.get(&sku.id).copied().unwrap_or_default());
-            let mut here = line.qty;
-            if available < Decimal::from(line.qty) {
+            let mut here = qty;
+            if available < Decimal::from(qty) {
                 if !has_basket {
                     return Err(Error::conflict(format!(
                         "Insufficient on-hand quantity for {} at this location",
@@ -578,7 +584,7 @@ fn plan_stock(
                 }
                 here = i32::try_from(whole_available_quantity(available.max(Decimal::ZERO)))
                     .map_err(Error::internal)?;
-                let rest = line.qty - here;
+                let rest = qty - here;
                 match plan.remainders.iter_mut().find(|(id, _)| *id == sku.id) {
                     Some((_, qty)) => *qty += rest,
                     None => plan.remainders.push((sku.id, rest)),

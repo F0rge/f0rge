@@ -14,6 +14,7 @@ use super::{
     money::cents,
     sku_classification::{FABRIC_PLACEHOLDER, finish_label, unknown_category_message},
     skus::Sku,
+    text::strip,
     time::{Timestamp, UtcTimestamp},
     vat::{inc_to_ex, retail_inc_to_ex, validate_non_negative_price},
 };
@@ -28,7 +29,7 @@ pub fn csv_style_barcode(our_ref: &str, attempt: u32) -> String {
     } else {
         format!("-{attempt}")
     };
-    let base = format!("csv:{}", our_ref.trim());
+    let base = format!("csv:{}", strip(our_ref));
     let kept = base.chars().take(BARCODE_MAX_LENGTH - suffix.len());
     kept.chain(suffix.chars()).collect()
 }
@@ -69,7 +70,7 @@ pub struct CatalogueLists {
 impl CatalogueChange {
     /// The category to look up by name.
     pub fn category_name(&self) -> Option<&str> {
-        let name = self.category.as_ref()?.as_deref()?.trim();
+        let name = strip(self.category.as_ref()?.as_deref()?);
         (!name.is_empty()).then_some(name)
     }
 
@@ -261,7 +262,7 @@ impl CatalogueChange {
         if !is_new && !changes {
             return sku.fabric.clone();
         }
-        let typed = self.fabric.iter().flatten().map(|fabric| fabric.trim());
+        let typed = self.fabric.iter().flatten().map(|fabric| strip(fabric));
         finish_label(colour.as_deref(), material.map(|row| row.name.as_str()))
             .or_else(|| {
                 let mut typed = typed.filter(|fabric| !fabric.is_empty());

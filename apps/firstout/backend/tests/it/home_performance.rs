@@ -20,6 +20,7 @@ use crate::support::{
         transfers::complete_transfer,
         values::{day, decimal, text},
     },
+    row,
 };
 
 const PERFORMANCE: &str = "/api/v1/home/performance";
@@ -46,6 +47,45 @@ async fn view_tomorrow(app: &TestApp, client: &Client, query: &[(&str, &str)]) -
 #[track_caller]
 fn last(rows: &Value) -> &Value {
     list(rows).last().unwrap()
+}
+
+#[actix_web::test]
+async fn fx_core_6_home_keeps_the_sign_of_a_small_loss() {
+    let app = TestApp::new().await;
+    app.fakes().clock.freeze("2026-03-16T22:30:00Z");
+    let owner = app.owner().await;
+    let customer = create_customer(&owner, "Margin check").await;
+    let invoice = insert(
+        &app,
+        "tax_invoices",
+        json!({
+            "invoice_number": "HOME-MARGIN", "customer_id": customer,
+            "issue_date": "2026-03-15", "subtotal_ex_vat": "100000.00", "vat_amount": "0",
+            "total_inc_vat": "100000.00", "amount_paid": "0", "is_archive": false,
+            "payment_status": "unpaid", "source": "manual", "amount_credited": "0",
+            "vat_rate": "0.15", "prices_include_vat": true, "reminders_paused": false,
+            "on_account": false
+        }),
+    );
+    let entry = Uuid::new_v4().to_string();
+    let team = app.team_id().to_string();
+    app.sql(
+        "INSERT INTO journal_entries (id, team_id, document_type, document_id, status, entry_date)
+         VALUES ($1::uuid, $2::uuid, 'invoice', $3::uuid, 'posted', '2026-03-15')",
+        &[&entry, &team, &invoice],
+    );
+    app.sql(
+        "INSERT INTO journal_lines (id, team_id, entry_id, account_id, debit_zar, credit_zar)
+         SELECT gen_random_uuid(), team_id, $1::uuid, id, 0, 100001.00
+         FROM accounts WHERE team_id = $2::uuid AND code = '1300'",
+        &[&entry, &team],
+    );
+    let data = view(&owner, &[("days", "30")]).await;
+    let current = &data["current"];
+    assert_eq!(current["totals"]["net_sales_zar"], "100000.00");
+    assert_eq!(current["totals"]["gross_margin_percent"], "-0.00");
+    let yesterday = row(&current["daily"], "date", "2026-03-15");
+    assert_eq!(yesterday["gross_margin_percent"], "-0.00");
 }
 
 #[actix_web::test]

@@ -102,7 +102,7 @@ input! {
 input! {
     pub struct PickLineUpdate {
         pub sku_id: Uuid;
-        pub allocations: Vec<PickAllocationUpdate> = Vec::new();
+        pub allocations: Vec<PickAllocationUpdate> = Vec::new() => factory;
     }
 }
 

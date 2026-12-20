@@ -20,6 +20,7 @@ use crate::{
         identity::StaffIdentity,
         laybys::{LaybyDraft, LaybyResponse, LaybyTender},
         locations::SEED_LOCATIONS,
+        money::wide_decimal,
         payments::{NewPayment, PaymentDirection, PaymentResponse},
         playground::{
             self, BI_MARKER, CATEGORIES, CHAIR, DEMO_MARKER, SOFA_MARKER, SUPPLIER, TABLE,
@@ -314,7 +315,7 @@ fn invoice(
             date,
             vec![RequestedLine {
                 description: description.into(),
-                qty,
+                qty: i64::from(qty),
                 unit_ex_vat: Some(unit),
                 sku_id: None,
                 discount_percent: Decimal::ZERO,
@@ -402,6 +403,7 @@ fn purchase_line(sku_id: Uuid, qty: i64, factory_unit_amount: Decimal) -> LineWr
         notes: None,
         qty,
         factory_unit_amount,
+        factory_amount_spelling: None,
     }
 }
 
@@ -438,7 +440,7 @@ fn land_order(
     let upload = |kind, (number, amount, currency): (&str, Decimal, &str)| LandingUpload {
         kind,
         invoice_number: number.into(),
-        amount,
+        amount: wide_decimal(amount),
         currency: Some(currency.into()),
         pdf: pdf.to_vec(),
     };
@@ -446,7 +448,8 @@ fn land_order(
     purchase_orders::land(
         tx,
         order,
-        fx,
+        &wide_decimal(fx),
+        fx.to_string(),
         &[
             upload(Factory, factory),
             upload(Freight, (freight.0, freight.1, "ZAR")),

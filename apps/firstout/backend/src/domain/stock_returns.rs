@@ -54,6 +54,7 @@ pub struct StockReturnLineResponse {
     pub sku_id: Option<Uuid>,
     pub description: String,
     pub qty: i32,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub unit_ex_vat: Decimal,
 }
 

@@ -44,7 +44,9 @@ pub struct SkuSupplierPriceResponse {
     pub is_preferred: bool,
     pub supplier_sku: Option<String>,
     /// Null without stock.cost.view, as is the fixed price.
+    #[schema(value_type = Option<crate::domain::money::DecimalText>, inline)]
     pub latest_price: Option<Decimal>,
+    #[schema(value_type = Option<crate::domain::money::DecimalText>, inline)]
     pub fixed_price: Option<Decimal>,
     pub min_order_qty: Option<i32>,
     pub pack_multiple: Option<i32>,

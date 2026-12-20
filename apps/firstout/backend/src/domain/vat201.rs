@@ -2,7 +2,7 @@
 use crate::domain::{
     error::{Error, Result},
     journals::JournalDocumentType,
-    reports::round_money,
+    reports::{negate, round_money},
     team_settings::{DEFAULT_LEGAL_NAME, DEFAULT_VAT_NUMBER},
     time::Timestamp,
 };
@@ -34,7 +34,9 @@ pub struct VatDocument {
     pub credit: bool,
     pub party: String,
     pub date: NaiveDate,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub amount_ex: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub vat: Decimal,
     #[serde(default)]
     pub supply_field: Option<String>,
@@ -57,7 +59,9 @@ pub struct LateVatDocument {
     pub credit: bool,
     pub party: String,
     pub date: NaiveDate,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub amount_ex: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub vat: Decimal,
     #[serde(default)]
     pub supply_field: Option<String>,
@@ -75,6 +79,7 @@ pub struct VatControlEntry {
     pub number: Option<String>,
     pub memo: Option<String>,
     pub date: NaiveDate,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub amount: Decimal,
 }
 
@@ -84,6 +89,7 @@ pub struct LateVatPurchase {
     pub number: Option<String>,
     pub memo: Option<String>,
     pub date: NaiveDate,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub amount: Decimal,
     pub source_id: Uuid,
     pub source_from: NaiveDate,
@@ -93,12 +99,18 @@ pub struct LateVatPurchase {
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct VatControl {
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub opening: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub closing: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub difference: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub settlements: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub sales_difference: Decimal,
     #[serde(default = "zero_vat")]
+    #[schema(value_type = String, pattern = r"^(?!^[-+.]*$)[+-]?0*\d*\.?\d*$", default = "0.00")]
     pub timing: Decimal,
     pub purchases: Vec<VatControlEntry>,
     #[serde(default)]
@@ -107,6 +119,7 @@ pub struct VatControl {
     #[schema(ignore)]
     pub purchase_ids: Vec<Uuid>,
     pub other: Vec<VatControlEntry>,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub other_total: Decimal,
     #[serde(default)]
     pub restricted: bool,
@@ -117,6 +130,7 @@ pub struct Vat201Field {
     #[serde(default)]
     pub number: Option<String>,
     pub label: String,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub amount: Decimal,
     #[serde(default)]
     pub note: Option<String>,
@@ -130,9 +144,13 @@ pub struct Vat201Draft {
     pub vendor_name: String,
     #[serde(default = "default_vat_number")]
     pub vendor_vat_number: String,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub standard_rated_supplies_ex_vat: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub output_tax: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub input_tax: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub net_vat_payable: Decimal,
     pub invoice_count: i64,
     pub credit_note_count: i64,
@@ -335,7 +353,7 @@ pub fn document_amounts(document: &VatDocument) -> impl Iterator<Item = (&str, D
             (
                 field,
                 if field == "18" {
-                    -document.vat
+                    negate(document.vat)
                 } else {
                     document.vat
                 },
@@ -611,7 +629,7 @@ pub fn reconcile(
             settlements += entry.amount;
         } else {
             other.push(VatControlEntry {
-                amount: -entry.amount,
+                amount: negate(entry.amount),
                 ..entry.clone()
             });
         }
@@ -673,5 +691,40 @@ impl ToSchema for LateVatItem {
         ));
         LateVatDocument::schemas(schemas);
         LateVatPurchase::schemas(schemas);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `app/services/vat201_fields.py`: Python's minus keeps a zero unsigned.
+    #[test]
+    fn a_credit_note_without_vat_leaves_the_fields_unsigned() {
+        let credit = VatDocument {
+            id: Uuid::nil(),
+            number: "CN-1".into(),
+            credit: true,
+            party: "Export".into(),
+            date: NaiveDate::default(),
+            amount_ex: Decimal::new(-10_000, 2),
+            vat: Decimal::new(0, 2),
+            supply_field: Some("2".into()),
+            tax_field: Some("18".into()),
+        };
+        for (number, amount) in document_amounts(&credit) {
+            let expected = if number == "2" { "-100.00" } else { "0.00" };
+            assert_eq!(amount.to_string(), expected, "{number}");
+        }
+        let fields = sars_fields([credit], Decimal::new(0, 2));
+        let shown = |number: &str| {
+            let field = fields
+                .iter()
+                .find(|field| field.number.as_deref() == Some(number));
+            field.unwrap().amount.to_string()
+        };
+        assert_eq!(shown("18"), "0.00");
+        assert_eq!(shown("19"), "0.00");
+        assert_eq!(shown("20"), "0.00");
     }
 }

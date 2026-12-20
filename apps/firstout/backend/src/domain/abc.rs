@@ -1,10 +1,12 @@
 //! SKU and category contribution to invoiced sales.
-use crate::domain::error::{Error, Result};
+use crate::domain::{
+    error::{Error, Result},
+    money::{in_context, wide_decimal},
+};
 use bigdecimal::{BigDecimal, RoundingMode, ToPrimitive};
 use chrono::{Months, NaiveDate};
 use rust_decimal::Decimal;
 use serde::Serialize;
-use std::num::NonZeroU64;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
@@ -15,8 +17,11 @@ pub struct SkuCriticalityLine {
     pub name: String,
     pub category: Option<String>,
     pub qty: i64,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub value_zar: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub share_pct: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub cumulative_pct: Decimal,
     pub abc_class: String,
     pub hits_50pct_band: bool,
@@ -27,8 +32,11 @@ pub struct SkuCriticalityLine {
 pub struct SkuCriticalityCategoryLine {
     pub category: String,
     pub qty: i64,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub value_zar: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub share_pct: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub cumulative_pct: Decimal,
     pub abc_class: String,
 }
@@ -39,6 +47,7 @@ pub struct SkuCriticalityReport {
     pub to_date: NaiveDate,
     pub sku_count_for_50pct: i64,
     pub sku_count_for_80pct: i64,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub top_sku_share_pct: Decimal,
     pub lines: Vec<SkuCriticalityLine>,
     pub categories: Vec<SkuCriticalityCategoryLine>,
@@ -90,24 +99,13 @@ struct Rank {
     class: &'static str,
 }
 
-// Python's decimal context rounds both division and each cumulative addition
-// to 28 significant digits. Leading fractional zeroes do not spend that budget.
-const ABC_PRECISION: NonZeroU64 = NonZeroU64::MIN.saturating_add(27);
-
-fn in_context(value: BigDecimal) -> BigDecimal {
-    value.with_precision_round(ABC_PRECISION, RoundingMode::HalfEven)
-}
-
 fn percentage(value: &BigDecimal) -> Decimal {
     let cents = (value * BigDecimal::from(10_000)).with_scale_round(0, RoundingMode::HalfEven);
     Decimal::new(cents.to_i64().unwrap_or_default(), 2)
 }
 
 fn ranks(values: impl IntoIterator<Item = Decimal>) -> Vec<(Rank, BigDecimal)> {
-    let values: Vec<_> = values
-        .into_iter()
-        .map(|value| BigDecimal::new(value.mantissa().into(), i64::from(value.scale())))
-        .collect();
+    let values: Vec<_> = values.into_iter().map(wide_decimal).collect();
     let total = values
         .iter()
         .fold(BigDecimal::from(0), |sum, value| in_context(sum + value));

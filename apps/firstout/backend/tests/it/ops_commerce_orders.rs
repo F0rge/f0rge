@@ -777,6 +777,77 @@ async fn test_late_already_paid_order_is_recorded_after_sku_archive() {
 }
 
 #[actix_web::test]
+async fn malformed_capture_offsets_leave_the_paid_order_unrecorded() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let shop = shop(&app, false).await;
+    let (order, sku_id) = paid_order(&app, &owner, "capture-offset").await;
+    let snapshot = || {
+        let counts = [
+            "ops_commerce_orders",
+            "sales_orders",
+            "tax_invoices",
+            "journal_entries",
+            "ops_commerce_acknowledgements",
+        ]
+        .map(|table| count_rows(&app, table));
+        (counts, on_hand(&app, &sku_id))
+    };
+    let before = snapshot();
+    for at in [
+        "2026-09-28T18:00:00+02:99",
+        "2026-09-28T18:00:00+02:00trailing",
+    ] {
+        let mut bad = order.clone();
+        bad["payment"]["captured_at"] = json!(at);
+        let refused = shop.post(PAID_ORDERS, bad).await.expect(422);
+        let reason = "unexpected extra characters at the end of the input";
+        assert_eq!(
+            refused["detail"],
+            json!([{
+                "type": "datetime_from_date_parsing",
+                "loc": ["body", "payment", "captured_at"],
+                "msg": format!("Input should be a valid datetime or date, {reason}"),
+                "input": at,
+                "ctx": {"error": reason}
+            }])
+        );
+        assert_eq!(snapshot(), before);
+    }
+    assert_eq!(import(&shop, &order).await["status"], "imported");
+    assert_eq!(on_hand(&app, &sku_id), [1.0]);
+}
+
+#[actix_web::test]
+async fn malformed_stock_report_offset_preserves_the_previous_report() {
+    let app = TestApp::new().await;
+    let shop = shop(&app, false).await;
+    let path = format!("{MACHINE}/stock-requests");
+    let sku = Uuid::new_v4();
+    let report = |waiting: i64, at: &str| {
+        json!({"items": [{
+            "source_sku_id": sku, "waiting": waiting, "oldest_at": at
+        }]})
+    };
+    shop.put(&path, report(3, "2026-03-04T05:06:07+02:00"))
+        .await
+        .expect(200);
+    let rows = || app.rows("SELECT * FROM storefront_stock_request_reports", &[]);
+    let before = rows();
+    assert!(!before.is_empty());
+    let refused = shop
+        .put(&path, report(1, "2026-03-04T05:06:07+02:99"))
+        .await
+        .expect(422);
+    assert_eq!(
+        refused["detail"][0]["loc"],
+        json!(["body", "items", 0, "oldest_at"])
+    );
+    assert_eq!(refused["detail"][0]["type"], "datetime_from_date_parsing");
+    assert_eq!(rows(), before);
+}
+
+#[actix_web::test]
 async fn test_paid_order_captured_in_locked_books_period_is_retryable_and_writes_nothing() {
     let app = TestApp::new().await;
     let owner = app.owner().await;

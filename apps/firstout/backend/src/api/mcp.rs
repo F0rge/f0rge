@@ -653,7 +653,18 @@ fn decode<T: FromInput<Inner = T>>(name: &str, arguments: &Value) -> Result<T, S
             let location = issue.loc.iter()
                 .map(|part| part.as_str().map_or_else(|| part.to_string(), str::to_owned))
                 .collect::<Vec<_>>().join(".");
-            let (input_type, input) = tool_input(&issue.input);
+            let (input_type, input) = match &issue.input {
+                crate::domain::error::IssueInput::Decoded(input) => tool_input(input),
+                crate::domain::error::IssueInput::Exact(input) => {
+                    let text = input.get();
+                    let kind = match text.as_bytes().first() {
+                        Some(b'{') => "dict",
+                        Some(b'[') => "list",
+                        _ => "int",
+                    };
+                    bounded_tool_input(kind, text.to_owned())
+                }
+            };
             let _ = write!(detail, "\n{location}\n  {} [type={}, input_value={input}, input_type={input_type}]\n    For further information visit https://errors.pydantic.dev/2.13/v/{}",
                 issue.msg, issue.kind, issue.kind);
         }
@@ -673,6 +684,10 @@ fn tool_input(value: &Value) -> (&'static str, String) {
         Value::Object(_) => ("dict", value.to_string()),
         Value::Array(_) => ("list", value.to_string()),
     };
+    bounded_tool_input(kind, text)
+}
+
+fn bounded_tool_input(kind: &'static str, text: String) -> (&'static str, String) {
     if text.chars().count() > 50 {
         let start = text.chars().take(25).collect::<String>();
         let end = text

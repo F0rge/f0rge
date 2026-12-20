@@ -80,7 +80,7 @@ input! {
         pub deposit: Option<String> = None;
         pub vat_total: Option<Decimal> = None;
         pub total: Option<Decimal> = None;
-        pub charges: Vec<ChargeIn> = Vec::new();
+        pub charges: Vec<ChargeIn> = Vec::new() => factory;
         pub lines: Vec<ConfirmLineIn>, [min_length(1)];
         pub submit_for_approval: bool = false;
     }
