@@ -153,6 +153,7 @@ async fn playground_leaves_disabled_seed_off_and_requires_its_home_owner() {
     startup::run(disabled.state()).unwrap();
     assert_eq!(count(&disabled, "skus"), 0);
     assert_eq!(count(&disabled, "suppliers"), 0);
+    assert_eq!(count(&disabled, "books_events"), 0);
     assert!(disabled.fakes().storage.calls().is_empty());
 
     let app = TestApp::with_config(|config| {
@@ -273,6 +274,34 @@ async fn playground_restart_preserves_demo_data_and_loopback_permissions() {
         })
         .unwrap();
     startup::run(app.state()).unwrap();
+
+    // The base and BI packs both file till invoices and payments as startup.
+    let demo_events = |app: &TestApp| {
+        app.rows(
+            "SELECT e.document_type, e.actor_user_id FROM books_events e
+         WHERE e.action = 'created' AND (
+             (e.document_type = 'invoice' AND e.document_id IN (
+                 SELECT id FROM tax_invoices WHERE source = 'till'
+             )) OR (e.document_type = 'payment' AND e.document_id IN (
+                 SELECT p.id FROM payments p JOIN tax_invoices i ON i.id = p.invoice_id
+                 WHERE i.source = 'till'
+             ))
+         ) ORDER BY e.document_type, e.document_id",
+            &[],
+        )
+    };
+    let demo = demo_events(&app);
+    for kind in ["invoice", "payment"] {
+        let events: Vec<_> = demo
+            .iter()
+            .filter(|row| row["document_type"] == kind)
+            .collect();
+        assert_eq!(events.len(), 27, "{kind}");
+        assert!(
+            events.iter().all(|row| row["actor_user_id"].is_null()),
+            "{kind}"
+        );
+    }
 
     let table = sku(&app, TABLE);
     let balances = app.rows(
@@ -421,5 +450,41 @@ async fn playground_restart_preserves_demo_data_and_loopback_permissions() {
         .unwrap();
     assert_eq!(stored.status(), 200);
     assert_eq!(stored.json::<Value>().await.unwrap()["our_ref"], TABLE);
+    assert_eq!(demo_events(&app), demo);
+    let showroom = app.location_id(&app.owner().await, "Bedfordview").await;
+    let sofa = sku(&app, PACK_MARKER);
+    let sale_payload = json!({
+        "location_id": showroom,
+        "lines": [{"sku_id": sofa["id"], "qty": 1}],
+        "tender": "cash",
+    });
+    let sale_request = || {
+        client
+            .post(format!("{base}/api/v1/till/sales"))
+            .header("host", "test")
+            .json(&sale_payload)
+    };
+    assert_eq!(sale_request().send().await.unwrap().status(), 401);
+    assert_eq!(demo_events(&app), demo);
+    let sale = sale_request()
+        .bearer_auth(app.token_for(OWNER_EMAIL).sign())
+        .send()
+        .await
+        .unwrap();
+    let status = sale.status();
+    let sale = sale.json::<Value>().await.unwrap();
+    assert_eq!(status, 201, "{sale}");
+    let actor = app.person(OWNER_EMAIL).to_string();
+    for (kind, id) in [
+        ("invoice", &sale["invoice_id"]),
+        ("payment", &sale["payment_id"]),
+    ] {
+        let rows = app.rows(
+            "SELECT actor_user_id FROM books_events
+             WHERE document_type = $1 AND document_id = $2::uuid AND action = 'created'",
+            &[kind, id.as_str().unwrap()],
+        );
+        assert_eq!(rows, [json!({"actor_user_id": actor})], "{kind}");
+    }
     handle.stop(false).await;
 }

@@ -472,7 +472,7 @@ fn till_sale(
     skus: &[Uuid],
     tender: TillTender,
 ) -> Result<TillSaleResponse> {
-    till::create(
+    till::create_playground_sale(
         tx,
         TillSale {
             price: TillPrice {
