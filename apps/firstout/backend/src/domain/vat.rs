@@ -7,15 +7,15 @@ use rust_decimal::Decimal;
 
 use super::{
     error::{Error, Result},
-    money::{DOWN, HALF_EVEN, cents, quantize},
+    money::{DOWN, HALF_EVEN, cents, divide, quantize, times},
 };
 
 pub fn ex_to_inc(ex: Decimal, vat_rate: Decimal) -> Decimal {
-    cents(ex * (Decimal::ONE + vat_rate))
+    cents(times(ex, Decimal::ONE + vat_rate))
 }
 
 pub fn inc_to_ex(inc: Decimal, vat_rate: Decimal) -> Decimal {
-    cents(inc / (Decimal::ONE + vat_rate))
+    cents(without_vat(inc, vat_rate))
 }
 
 /// Keeps the catalogue's retail cents: four decimals ex VAT when two do not convert back.
@@ -27,7 +27,12 @@ pub fn retail_inc_to_ex(inc: Decimal, vat_rate: Decimal) -> Decimal {
     }
     // Cutting off keeps the net price on the same side of a half-cent boundary for
     // invoicing. With VAT at most 100%, this loses under 0.0002 of gross.
-    quantize(inc / (Decimal::ONE + vat_rate), 4, DOWN)
+    quantize(without_vat(inc, vat_rate), 4, DOWN)
+}
+
+/// A rate is never below zero, so there is always a quotient.
+fn without_vat(inc: Decimal, vat_rate: Decimal) -> Decimal {
+    divide(inc, Decimal::ONE + vat_rate).unwrap_or_default()
 }
 
 /// 0.15 as 15.00, printed and returned beside the rate. Rounds half to even, unlike the rest.

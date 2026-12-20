@@ -9,7 +9,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::{
-    money::{HALF_UP, cents, quantize},
+    money::{HALF_UP, cents, quantize, times, total},
     proformas::ProformaResponse,
     purchase_orders::{PurchaseOrderResponse, nonblank},
     skus::SkuResponse,
@@ -531,8 +531,10 @@ fn net_unit(line: &ExtractedLine) -> Decimal {
         line.qty
     };
     let discount = line.discount_percent.unwrap_or_default() / Decimal::ONE_HUNDRED;
-    let price = line.unit_price * (Decimal::ONE - discount)
-        - line.discount_amount.unwrap_or_default() / qty;
+    let mut price = times(line.unit_price, Decimal::ONE - discount);
+    if let Some(amount) = line.discount_amount.filter(|amount| !amount.is_zero()) {
+        price -= amount / qty;
+    }
     quantize(price, 4, HALF_UP)
 }
 
@@ -575,10 +577,10 @@ fn line_flags(
             format!("{label}: the price after discount is not above zero."),
         ));
     }
-    let ex_vat = cents(net * line.qty);
+    let ex_vat = cents(times(net, line.qty));
     if line.qty > Decimal::ZERO {
         if let Some((rate, amount)) = line.vat_rate.zip(line.vat_amount) {
-            let expected = ex_vat * rate;
+            let expected = times(ex_vat, rate);
             if !within_cent(expected, amount) {
                 flags.push(ReviewFlag::new(
                     "vat_inconsistent",
@@ -622,9 +624,13 @@ fn document_flags(
     duplicate: bool,
 ) -> Vec<ReviewFlag> {
     let mut flags = Vec::new();
-    let charges: Decimal = extracted.charges.iter().map(|charge| charge.amount).sum();
-    let total_ex = cents(computed_ex + charges);
-    let total_inc = cents(computed_ex + charges + extracted.vat_total.unwrap_or_default());
+    let charges = total(extracted.charges.iter().map(|charge| charge.amount));
+    let total_ex = cents(total([computed_ex, charges]));
+    let total_inc = cents(total([
+        computed_ex,
+        charges,
+        extracted.vat_total.unwrap_or_default(),
+    ]));
     match extracted.total {
         None => flags.push(ReviewFlag::new("total_missing", "The document total was not read. Check the figures before saving.")),
         Some(total) if !within_cent(total, total_ex) && !within_cent(total, total_inc) => flags.push(ReviewFlag::new("totals_mismatch", format!("Totals do not add up: lines, VAT and charges come to {total_inc} but the document says {}.", cents(total)))),
@@ -658,7 +664,7 @@ fn document_flags(
     if extracted.document_date.is_none() {
         flags.push(ReviewFlag::new(
             "date_missing",
-            "The proforma date was not read. Type it in before saving.",
+            "The document date was not read. Type it in before saving.",
         ));
     }
     if extracted.lines.is_empty() {
@@ -711,11 +717,7 @@ pub fn review(
             }
         })
         .collect();
-    let rounded_charges = extracted
-        .charges
-        .iter()
-        .map(|row| cents(row.amount))
-        .sum::<Decimal>();
+    let rounded_charges = total(extracted.charges.iter().map(|row| cents(row.amount)));
     let charges = extracted
         .charges
         .iter()
@@ -738,9 +740,11 @@ pub fn review(
         subtotal: decimal_text(extracted.subtotal, 2),
         vat_total: decimal_text(extracted.vat_total, 2),
         total: decimal_text(extracted.total, 2),
-        computed_total: cents(
-            computed_ex + rounded_charges + extracted.vat_total.unwrap_or_default(),
-        )
+        computed_total: cents(total([
+            computed_ex,
+            rounded_charges,
+            extracted.vat_total.unwrap_or_default(),
+        ]))
         .to_string(),
         flags,
         usage,

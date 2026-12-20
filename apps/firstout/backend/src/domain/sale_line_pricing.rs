@@ -14,7 +14,7 @@ use super::{
     customers::{Customer, PriceClassification},
     error::{Error, Result},
     identity::hex,
-    money::cents,
+    money::{cents, times, total},
     permissions::{SALES_PRICE_OVERRIDE, TILL_DISCOUNT, USERS_MANAGE},
     skus::Sku,
     vat::ex_to_inc,
@@ -63,11 +63,13 @@ pub fn line_amounts(
 ) -> LineAmounts {
     let quantity: i64 = quantity.into();
     let share = Decimal::ONE_HUNDRED - discount_percent.unwrap_or_default();
-    let ex_vat = cents(unit_ex_vat * Decimal::from(quantity) * share / Decimal::ONE_HUNDRED);
+    let before_discount = times(unit_ex_vat, quantity.into());
+    let percent = Decimal::new(1, 2);
+    let ex_vat = cents(times(times(before_discount, share), percent));
     let inc_vat = ex_to_inc(ex_vat, vat_rate);
     LineAmounts {
         ex_vat,
-        vat: inc_vat - ex_vat,
+        vat: total([inc_vat, -ex_vat]),
         inc_vat,
     }
 }

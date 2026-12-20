@@ -408,3 +408,51 @@ async fn one_item_too_many_is_the_only_fault_of_a_list() {
         assert!(list(&body["detail"]).len() >= 20, "{body}");
     }
 }
+
+/// Python's `Decimal` shows the sign of an amount that rounds to nothing, and adds such amounts
+/// up to a plain zero.
+#[actix_web::test]
+async fn amounts_about_zero_keep_the_sign_that_python_shows() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+
+    let mut document = read_proforma();
+    document["document_date"] = Value::Null;
+    document["lines"] = json!([
+        {"description": "Returned", "qty": "1", "unit_price": "-2.00", "discount_percent": "100", "line_total": "-0.004"},
+        {"description": "Free", "qty": "1", "unit_price": "0.00"},
+    ]);
+    document["charges"] = json!([
+        {"description": "Rounding", "amount": "-0.004"},
+        {"description": "Courier", "amount": "0.004"},
+    ]);
+    document["subtotal"] = json!("-0.001");
+    document["vat_total"] = Value::Null;
+    let read = review(&app, &owner, &document).await;
+    assert_eq!(read["lines"][0]["net_unit_price"], "-0.0000", "{read}");
+    assert_eq!(read["lines"][0]["line_total"], "-0.00");
+    assert_eq!(read["lines"][1]["net_unit_price"], "0.0000");
+    assert_eq!(read["charges"][0]["amount"], "-0.00");
+    assert_eq!(read["charges"][1]["amount"], "0.00");
+    assert_eq!(read["subtotal"], "-0.00");
+    assert_eq!(read["computed_total"], "0.00");
+    let flags = list(&read["flags"]);
+    let undated = flags.iter().find(|flag| flag["code"] == "date_missing");
+    assert_eq!(
+        undated.unwrap()["message"],
+        "The document date was not read. Type it in before saving."
+    );
+
+    let csv = "Date,Narration,Account,Debit,Credit\n\
+               2026-09-01,Nothing,5000,-0,(0.00)\n\
+               2026-09-01,Nothing,1100,(0.00),-0\n";
+    let file = ("file", "nothing.csv", "text/csv", csv.as_bytes());
+    let request = owner.request(Method::POST, "/api/v1/journal-imports/preview");
+    let shown = request.multipart(&[], &[file]).send().await.expect(200);
+    for side in ["debit", "credit"] {
+        let total = format!("{side}_total");
+        assert_eq!(shown["lines"][0][format!("{side}_zar")], "-0.00", "{shown}");
+        assert_eq!(shown["journals"][0][&total], "0.00", "{shown}");
+        assert_eq!(shown[&total], "0.00");
+    }
+}

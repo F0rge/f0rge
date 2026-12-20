@@ -12,7 +12,7 @@ use super::{
     csv_reader::{decode, find_column, is_blank, rows},
     error::{Error, Result},
     journals::is_one_sided,
-    money::{HALF_EVEN, quantize},
+    money::{HALF_EVEN, quantize, total},
     text::strip,
 };
 
@@ -67,8 +67,12 @@ impl JournalCsvGroup {
         Self {
             entry_date,
             narration: first_narration(&lines),
-            debit_total: quantize(lines.iter().map(|line| line.debit_zar).sum(), 2, HALF_EVEN),
-            credit_total: quantize(lines.iter().map(|line| line.credit_zar).sum(), 2, HALF_EVEN),
+            debit_total: quantize(total(lines.iter().map(|line| line.debit_zar)), 2, HALF_EVEN),
+            credit_total: quantize(
+                total(lines.iter().map(|line| line.credit_zar)),
+                2,
+                HALF_EVEN,
+            ),
             lines,
         }
     }
@@ -155,13 +159,12 @@ pub fn parse_journal_csv(content: &[u8]) -> Result<JournalCsv> {
             lines.push(parse_row(number, row, &columns, &mut errors));
         }
     }
-    let (mut debit_total, mut credit_total) = (Decimal::ZERO, Decimal::ZERO);
-    for line in &lines {
-        if is_one_sided(line.debit_zar, line.credit_zar) {
-            debit_total += line.debit_zar;
-            credit_total += line.credit_zar;
-        }
-    }
+    let counted = || {
+        let lines = lines.iter();
+        lines.filter(|line| is_one_sided(line.debit_zar, line.credit_zar))
+    };
+    let debit_total = total(counted().map(|line| line.debit_zar));
+    let credit_total = total(counted().map(|line| line.credit_zar));
     let mut parsed = JournalCsv {
         groups: group_by_date(&lines),
         debit_total: quantize(debit_total, 2, HALF_EVEN),

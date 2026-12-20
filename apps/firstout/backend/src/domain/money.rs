@@ -9,11 +9,28 @@ pub const HALF_EVEN: RoundingStrategy = RoundingStrategy::MidpointNearestEven;
 pub const DOWN: RoundingStrategy = RoundingStrategy::ToZero;
 
 /// Python's `value.quantize(Decimal("0.01"), rounding=...)`: exactly `places` decimals, so
-/// `5` becomes `5.00`. Each call site keeps the rounding its Python has.
+/// `5` becomes `5.00`, and a small loss `-0.00`. Each call site keeps the rounding its Python
+/// has.
 pub fn quantize(value: Decimal, places: u32, rounding: RoundingStrategy) -> Decimal {
     let mut rounded = value.round_dp_with_strategy(places, rounding);
     rounded.rescale(places);
+    // `rust_decimal` drops the sign with the last digit, Python keeps it.
+    rounded.set_sign_negative(value.is_sign_negative());
     rounded
+}
+
+/// Python's `sum(values)`. It starts at a positive zero, so it never ends in a negative one;
+/// `rust_decimal` makes `0 + -0` a `-0`.
+pub fn total(values: impl IntoIterator<Item = Decimal>) -> Decimal {
+    let sum: Decimal = values.into_iter().sum();
+    if sum.is_zero() { sum.abs() } else { sum }
+}
+
+/// Python's `left * right`. Zero times a negative number is `-0`; `rust_decimal` drops the sign.
+pub fn times(left: Decimal, right: Decimal) -> Decimal {
+    let mut product = left * right;
+    product.set_sign_negative(left.is_sign_negative() != right.is_sign_negative());
+    product
 }
 
 /// Two decimals, half up.
@@ -108,6 +125,34 @@ mod tests {
         assert_eq!(text("2.005", 2, HALF_EVEN), "2.00");
         assert_eq!(text("2.015", 2, HALF_EVEN), "2.02");
         assert_eq!(text("2.0099", 2, DOWN), "2.00");
+    }
+
+    /// Expected values from Python's `decimal`.
+    #[test]
+    fn a_zero_has_the_sign_that_python_gives_it() {
+        let d = |value: &str| value.parse::<Decimal>().unwrap();
+        for rounding in [HALF_UP, HALF_EVEN, DOWN] {
+            assert_eq!(text("-0.004", 2, rounding), "-0.00");
+            assert_eq!(text("0.004", 2, rounding), "0.00");
+            assert_eq!(text("0", 2, rounding), "0.00");
+        }
+        assert_eq!(cents(d("-0.005")).to_string(), "-0.01");
+        // The margin of R100,000.00 sales that cost R100,001.00.
+        let lost = Decimal::ONE_HUNDRED * (d("100000.00") - d("100001.00")) / d("100000.00");
+        assert_eq!(cents(lost).to_string(), "-0.00");
+        assert_eq!(cents(d("2.50") - d("2.50")).to_string(), "0.00");
+
+        let small_loss = cents(d("-0.004"));
+        assert_eq!(total([small_loss, small_loss]).to_string(), "0.00");
+        assert_eq!(total([d("-1.00"), small_loss]).to_string(), "-1.00");
+        assert_eq!(total([d("1.00"), d("-1.00")]).to_string(), "0.00");
+
+        assert!(times(d("-2.50"), Decimal::ZERO).is_sign_negative());
+        assert!(times(small_loss, d("1.15")).is_sign_negative());
+        assert!(!times(small_loss, d("-1")).is_sign_negative());
+        assert!(!times(d("2.50"), Decimal::ZERO).is_sign_negative());
+        assert_eq!(times(d("-2.50"), d("2")).to_string(), "-5.00");
+        assert_eq!(format_money(d("-0.001"), "ZAR"), "R -0.00");
     }
 
     /// Expected values from Python's `decimal`.
