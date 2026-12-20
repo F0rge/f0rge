@@ -2,7 +2,7 @@
 
 These records use the temporary register IDs. They become the repo's canonical decisions only after this change is reviewed, approved, and merged. The planning Page stays a planning aid, not a second policy copy.
 
-Policy status `Accepted` means the decision was agreed. It does not mean the software already implements it. `Conditional` means the selection is not accepted policy. Proposed enforcement is not installed. No legacy app is an approved exception.
+Policy status `Accepted` means the decision was agreed. It does not mean the software already implements it. `Conditional` means the selection is not accepted policy. Proposed enforcement is not installed. Legacy status alone grants no exception. See [P-046](delivery.md#p-046) for the Firstout image rule.
 
 ## P-051
 
@@ -10,7 +10,7 @@ Policy status `Accepted` means the decision was agreed. It does not mean the sof
 - **Temporary ID:** P-051
 - **Category:** Operations
 - **Decision:** Health checks and operational visibility are mandatory on Pi and Railway. Every Artifact is health-checked in CI before it is pushed, and every Release waits until the Host reports the new services healthy.
-- **Amendment (20 November 2026):** Leo requested one pipeline for every App (P-006). This replaces the Firstout-only controller with its digest, receipt and asset-hash checks.
+- **Amendment (20 November 2026):** Leo requested one pipeline for every App (P-006). This replaced the earlier Firstout controller. The shared pipeline now retains Firstout digest verification and image receipts under [P-046](delivery.md#p-046).
 - **Enforcement:** A service's `healthcheckPath` in its Project's deploy block is used by the CI image check and sent to Railway with each Release. On the Pi, Coolify's own Healthcheck stays off: each Pi image carries a Docker `HEALTHCHECK`, and a service counts as healthy only when Coolify reports `running:healthy` (or `running:unknown`) throughout a settle window (90 s by default). `.github/deploy/deploy.mjs` polls the Host until each service succeeds or fails, within a timeout per service (900 s by default); a failed Release puts each service back on the image it ran before (P-054).
 - **Gate and limit:** A service without a health path is judged by the Host's deployment status alone. Nothing checks a whole App before production, and there is no platform-wide monitor.
 - **Approved exception:** None.
@@ -50,6 +50,7 @@ Policy status `Accepted` means the decision was agreed. It does not mean the sof
 - **Category:** Operations
 - **Decision:** Backups, tested restoration and recovery procedures are required on both hosts. A failed Release of any App automatically puts each service it touched back on the image it ran before, and fails the run. That rollback never downgrades a database or restores a backup.
 - **Amendment (20 November 2026):** Leo requested automatic rollback for every App and no backup preflight (P-006, P-020). This replaces Firstout's backup check, release journal and release pause.
-- **Enforcement:** Before changing a service, `.github/deploy/deploy.mjs` records the image the Host has it configured to run. On failure it puts each touched service back on that image, in reverse order and without its `preDeployCommand`, then exits non-zero. A service with no previous image (a first Release, or one still built from the repository) is left as it is. The App is released again on the next run on `main`.
+- **Enforcement:** The generic path in `.github/deploy/deploy.mjs` records the image configured on the Host before changing a service. On failure it puts each touched service back on that image, in reverse order and without its `preDeployCommand`, then exits non-zero. A service with no previous image (a first Release, or one still built from the repository) is left as it is. The App is released again on the next run on `main`.
+- **Firstout recovery.** Under [P-046](delivery.md#p-046), Firstout records the verified serving image. A failed later attempt can leave the Host configured for a different image. CD restores the serving image by digest when it can confirm the outcome. It reports incomplete recovery if the outcome is uncertain. Follow the [Firstout runbook](../../apps/firstout/backend/db/README.md#firstout-cutover) before another attempt.
 - **Gate and limit:** No backup is checked before a Release or its migrations. A migration that is not backward compatible can make the rollback fail. Database restoration is a separately authorized operation. Backup cadence, restore drills and recovery targets are not set or checked by the pipeline.
 - **Approved exception:** None.
