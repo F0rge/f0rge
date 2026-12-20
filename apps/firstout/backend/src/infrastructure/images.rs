@@ -102,10 +102,6 @@ struct AdmittedImage {
 }
 
 impl ImageProcessor for JpegImageProcessor {
-    fn is_busy(&self) -> bool {
-        self.slot.available_permits() == 0
-    }
-
     fn try_start(&self) -> Option<Box<dyn ImageJob>> {
         let permit = self.slot.clone().try_acquire_owned().ok()?;
         Some(Box::new(AdmittedImage { _permit: permit }))

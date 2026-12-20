@@ -84,9 +84,6 @@ pub trait Storage: Send + Sync {
 }
 
 pub trait ImageProcessor: Send + Sync {
-    /// A snapshot for early upload refusal before admitting its body. Only acquisition
-    /// grants access to the decoder.
-    fn is_busy(&self) -> bool;
     /// Reserves a decode slot immediately.
     fn try_start(&self) -> Option<Box<dyn ImageJob>>;
     /// Queued cold copies call this only after taking a bounded request slot and releasing

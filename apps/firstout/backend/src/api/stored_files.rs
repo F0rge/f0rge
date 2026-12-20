@@ -61,10 +61,12 @@ pub(super) async fn photo_form<T: 'static>(
         .run(require, (), |_, ()| Ok(()))
         .await?;
     let state = app_state(req)?;
-    let upload = state.try_photo_upload().ok_or_else(photos_busy)?;
-    if state.ports().images.is_busy() {
-        return Err(photos_busy());
-    }
+    let upload = {
+        // A cold copy samples the upload reservation while holding this same permit.
+        // Reserve ingress before releasing it, then read the body without a decode job.
+        let _admission = state.ports().images.try_start().ok_or_else(photos_busy)?;
+        state.try_photo_upload().ok_or_else(photos_busy)?
+    };
     let form = tokio::time::timeout(UPLOAD_TIME, Form::collect_photo(req, payload.into_inner()))
         .await
         .map_err(|_| Error::validation("Photo upload timed out"))??;

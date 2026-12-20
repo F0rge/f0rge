@@ -698,23 +698,19 @@ async fn test_upload_releases_database_and_rechecks_gallery_after_decode() {
 
     struct PausedProcessor {
         real: JpegImageProcessor,
-        gate: Mutex<Option<Gate>>,
+        gate: Arc<Mutex<Option<Gate>>>,
     }
 
     struct PausedJob {
         real: Box<dyn ImageJob>,
-        gate: Mutex<Option<Gate>>,
+        gate: Arc<Mutex<Option<Gate>>>,
     }
 
     impl ImageProcessor for PausedProcessor {
-        fn is_busy(&self) -> bool {
-            self.real.is_busy()
-        }
-
         fn try_start(&self) -> Option<Box<dyn ImageJob>> {
             Some(Box::new(PausedJob {
                 real: self.real.try_start()?,
-                gate: Mutex::new(self.gate.lock().unwrap().take()),
+                gate: self.gate.clone(),
             }))
         }
 
@@ -730,7 +726,8 @@ async fn test_upload_releases_database_and_rechecks_gallery_after_decode() {
             edge: u32,
             reserved: usize,
         ) -> Result<Vec<u8>, ImageFailure> {
-            if let Some(gate) = self.gate.lock().unwrap().take() {
+            let gate = self.gate.lock().unwrap().take();
+            if let Some(gate) = gate {
                 let _ = gate.entered.send(());
                 let _ = gate.resume.recv_timeout(Duration::from_secs(8));
             }
@@ -747,7 +744,7 @@ async fn test_upload_releases_database_and_rechecks_gallery_after_decode() {
     let ports = Ports {
         images: Arc::new(PausedProcessor {
             real: JpegImageProcessor::default(),
-            gate: Mutex::new(Some(Gate { entered, resume })),
+            gate: Arc::new(Mutex::new(Some(Gate { entered, resume }))),
         }),
         ..small_pool.ports().clone()
     };
@@ -1116,6 +1113,138 @@ async fn test_photo_writes_recheck_authority_after_the_team_lock() {
             }
         }
     }
+}
+
+#[actix_web::test]
+async fn refused_upload_does_not_reduce_the_cold_thumbnail_budget() {
+    use std::{
+        sync::{Arc, Mutex, mpsc},
+        time::Duration,
+    };
+
+    use actix_web::test::TestRequest;
+    use firstout_backend::{
+        app::InProcess,
+        application::ports::{ImageJob, ImageProcessor},
+        infrastructure::images::JpegImageProcessor,
+        state::AppState,
+    };
+    use tokio::sync::oneshot;
+
+    struct AdmissionGate {
+        entered: oneshot::Sender<()>,
+        release: mpsc::Receiver<()>,
+    }
+
+    type ColdGate = (oneshot::Sender<()>, oneshot::Receiver<()>);
+
+    struct GatedProcessor {
+        real: JpegImageProcessor,
+        cold: Mutex<Option<ColdGate>>,
+        upload: Mutex<Option<AdmissionGate>>,
+    }
+
+    impl ImageProcessor for GatedProcessor {
+        fn try_start(&self) -> Option<Box<dyn ImageJob>> {
+            let decoder = self.real.try_start();
+            let gate = self.upload.lock().unwrap().take().unwrap();
+            gate.entered.send(()).unwrap();
+            gate.release.recv_timeout(Duration::from_secs(8)).unwrap();
+            decoder
+        }
+
+        fn start(&self) -> futures_util::future::BoxFuture<'_, Option<Box<dyn ImageJob>>> {
+            Box::pin(async {
+                let decoder = self.real.start().await?;
+                let (entered, release) = self.cold.lock().unwrap().take().unwrap();
+                entered.send(()).unwrap();
+                release.await.unwrap();
+                Some(decoder)
+            })
+        }
+    }
+
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let path = create_sku(&owner).await;
+    let original = Bucket::new(&app).put("cold-admission-legacy.jpg", LEGACY_24MP);
+    set_key(&app, &owner, &path, "photo_storage_key", &original).await;
+    let (cold_entered, cold_observed) = oneshot::channel();
+    let (release_cold, cold_release) = oneshot::channel();
+    let (upload_entered, upload_observed) = oneshot::channel();
+    let (release_upload, upload_release) = mpsc::channel();
+    let base = app.state();
+    let mut ports = base.ports().clone();
+    ports.images = Arc::new(GatedProcessor {
+        real: JpegImageProcessor::default(),
+        cold: Mutex::new(Some((cold_entered, cold_release))),
+        upload: Mutex::new(Some(AdmissionGate {
+            entered: upload_entered,
+            release: upload_release,
+        })),
+    });
+    let state = AppState::new(base.config().clone(), ports, base.db().clone());
+    let token = app.token_for("owner@example.com").sign();
+    let client = Client::new(InProcess::new(state.clone()).await).with_bearer(&token);
+    let photo = format!("{path}/photo");
+    let thumb = format!("{photo}?size=thumb");
+    let read = client.get(&thumb);
+    let contend = async {
+        tokio::time::timeout(Duration::from_secs(3), cold_observed)
+            .await
+            .unwrap()
+            .unwrap();
+        let (completed, outcome) = oneshot::channel();
+        let upload = std::thread::spawn(move || {
+            let result = actix_web::rt::System::new().block_on(async {
+                let server = InProcess::new(state).await;
+                let raw: actix_http::BoxedPayloadStream =
+                    Box::pin(futures_util::stream::poll_fn(|_| {
+                        panic!("the competing upload body was read");
+                    }));
+                let (request, _) = TestRequest::post()
+                    .uri(&photo)
+                    .insert_header(("host", "test"))
+                    .insert_header(("authorization", format!("Bearer {token}")))
+                    .insert_header(("content-type", "multipart/form-data; boundary=photo-form"))
+                    .to_request()
+                    .replace_payload(raw.into());
+                let answer = server.call(request).await.unwrap();
+                (
+                    answer.status().as_u16(),
+                    answer
+                        .headers()
+                        .get("cache-control")
+                        .unwrap()
+                        .to_str()
+                        .unwrap()
+                        .to_owned(),
+                )
+            });
+            completed.send(result).unwrap();
+        });
+        tokio::time::timeout(Duration::from_secs(3), upload_observed)
+            .await
+            .unwrap()
+            .unwrap();
+        // The outer join lets the cold response finish while upload admission is parked.
+        release_cold.send(()).unwrap();
+        let result = outcome.await.unwrap();
+        upload.join().unwrap();
+        result
+    };
+    let (cold, upload) = futures_util::future::join(
+        async {
+            let answer = read.await;
+            release_upload.send(()).unwrap();
+            answer
+        },
+        contend,
+    )
+    .await;
+    assert_eq!(upload, (503, "no-store".to_owned()));
+    assert_eq!(cold.status(), 200, "{}", cold.text());
+    assert_eq!(dimensions(cold.bytes()), (160, 107));
 }
 
 #[actix_web::test]
