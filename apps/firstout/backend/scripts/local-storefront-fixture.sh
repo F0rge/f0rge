@@ -39,8 +39,8 @@ if [[ $command == serve ]]; then
 fi
 
 sql() { psql "$owner" --no-psqlrc --quiet --tuples-only --no-align --set ON_ERROR_STOP=1 "$@"; }
-[[ $(sql -c "SELECT count(*) FROM pg_tables WHERE schemaname = 'public'") == 0 ]] ||
-  fail "The fixture needs an empty disposable database"
+tables=$(sql -c "SELECT count(*) FROM pg_tables WHERE schemaname = 'public'")
+[[ $tables == 0 ]] || fail "The fixture needs an empty disposable database"
 env -i DATABASE_URL="$owner" "$programs/release" --schema-only
 sql <<'SQL'
 DO $$ BEGIN
