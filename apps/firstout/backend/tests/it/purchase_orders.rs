@@ -1,5 +1,7 @@
 //! S4 purchase orders, packing sheet, transit, land, receive, inventory tests.
 
+use std::{collections::BTreeSet, fs, path::PathBuf};
+
 use actix_web::http::Method;
 use rust_decimal::Decimal;
 use serde_json::{Value, json};
@@ -14,7 +16,7 @@ use crate::support::{
             hide_after_commit, land_order, landing_form, order_line, order_path, raise_order,
             receive_order, ship_order,
         },
-        purchasing::create_supplier,
+        purchasing::{MINIMAL_PDF, create_supplier},
         skus::sku,
         stock::inventory_row,
         values::{dec, decimal, text},
@@ -850,11 +852,10 @@ async fn test_po_mutations_stay_committed_if_the_response_cannot_reload() {
                 let audit = app.rows("SELECT new_cost_zar::text AS new_cost_zar FROM unit_cost_audit WHERE po_id = $1::uuid AND source::text = $2", &[id, step]);
                 assert_eq!(audit.len(), 1);
                 assert_eq!(decimal(&audit[0]["new_cost_zar"]), dec("13"));
-                assert_eq!(
-                    app.rows("SELECT id FROM landing_bills WHERE po_id = $1::uuid", &[id])
-                        .len(),
-                    3
-                );
+                let linked =
+                    linked_landing_pdf_paths(&app, &order, ["20.0000", "4.0000", "2.0000"]);
+                assert_eq!(linked.len(), 3);
+                assert_eq!(landing_pdf_paths(&app, &order), linked);
                 if step == "receive" {
                     let stock = inventory_row(&owner, sku_id).await;
                     assert_eq!(stock["on_order"].as_f64(), Some(0.0));
@@ -1924,4 +1925,247 @@ async fn landing_multipart_excessive_scale_leaves_the_order_available_to_retry()
     .await
     .expect(200);
     assert_landing_first_receipt(&app, &owner, &order, &landed, "0.0300", Some("0.03")).await;
+}
+
+const BILL_KINDS: [&str; 3] = ["factory", "freight", "clearance"];
+
+fn landing_pdf_paths(app: &TestApp, order: &Value) -> BTreeSet<PathBuf> {
+    let directory = app
+        .fakes()
+        .storage
+        .folder()
+        .join("tenants")
+        .join(app.team_id().to_string())
+        .join("landing-bills")
+        .join(text(&order["id"]));
+    let entries = match fs::read_dir(&directory) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return BTreeSet::new(),
+        Err(error) => panic!("{}: {error}", directory.display()),
+    };
+    entries
+        .map(|entry| {
+            let path = entry.unwrap().path();
+            assert_eq!(fs::read(&path).unwrap(), MINIMAL_PDF, "{}", path.display());
+            fs::canonicalize(path).unwrap()
+        })
+        .collect()
+}
+
+fn linked_landing_pdf_paths(
+    app: &TestApp,
+    order: &Value,
+    persisted_amounts: [&str; 3],
+) -> BTreeSet<PathBuf> {
+    let bills = app.rows(
+        "SELECT kind, currency, amount::text AS amount, pdf_storage_key
+         FROM landing_bills WHERE po_id = $1::uuid",
+        &[text(&order["id"])],
+    );
+    assert_eq!(bills.len(), BILL_KINDS.len());
+    BILL_KINDS
+        .into_iter()
+        .zip(persisted_amounts)
+        .map(|(kind, amount)| {
+            let bill = bills.iter().find(|bill| bill["kind"] == kind).unwrap();
+            assert_eq!(bill["amount"], amount, "{kind}");
+            let key = fs::canonicalize(text(&bill["pdf_storage_key"])).unwrap();
+            let filename = key.file_name().unwrap().to_str().unwrap();
+            assert!(filename.starts_with(&format!("{kind}-")), "{filename}");
+            assert!(filename.ends_with(".pdf"), "{filename}");
+            key
+        })
+        .collect()
+}
+
+async fn assert_failed_landing_is_uncommitted(
+    app: &TestApp,
+    owner: &Client,
+    before: &Value,
+    stock: &Value,
+) {
+    let fresh = owner.get(&order_path(before)).await.expect(200);
+    assert_eq!(fresh, *before);
+    assert_eq!(fresh["status"], "on_water");
+    let sku = text(&fresh["lines"][0]["sku_id"]);
+    assert_eq!(inventory_row(owner, sku).await, *stock);
+    for query in [
+        "SELECT id FROM landing_bills WHERE po_id = $1::uuid",
+        "SELECT id FROM unit_cost_audit WHERE po_id = $1::uuid",
+        "SELECT id FROM po_lines WHERE po_id = $1::uuid AND unit_cost_zar IS NOT NULL",
+    ] {
+        assert!(
+            app.rows(query, &[text(&before["id"])]).is_empty(),
+            "{query}"
+        );
+    }
+}
+
+struct BillStorageCase<'a> {
+    position: usize,
+    qty: i64,
+    unstorable: &'a str,
+    corrected: &'a str,
+    stored_bill: &'a str,
+    reply_cost: &'a str,
+    stored_cost: &'a str,
+}
+
+async fn check_landing_bill_storage(case: BillStorageCase<'_>) {
+    let legacy = std::env::var_os("FO_BRIDGE").is_some();
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let supplier = create_supplier(&owner, "Landing bill projection supplier").await;
+    let item = sku("LAND-BILL-PROJECTION").create(&owner).await;
+    let order = raise_order(
+        &owner,
+        &supplier,
+        json!([order_line(&item, case.qty, "1.0000")]),
+    )
+    .await;
+    let form = |amount| {
+        let mut bills = [
+            ["PROJECTION-FACTORY", "0.01", "ZAR"],
+            ["PROJECTION-FREIGHT", "0.01", "ZAR"],
+            ["PROJECTION-CLEARANCE", "0.01", "ZAR"],
+        ];
+        bills[case.position][1] = amount;
+        landing_form("1", bills[0], bills[1], bills[2])
+    };
+    let invalid = form(case.unstorable);
+    let premature = land_order(&owner, &order, &invalid).await.expect(409);
+    assert_eq!(
+        premature["detail"],
+        "Purchase order must be on water to land"
+    );
+    assert!(landing_pdf_paths(&app, &order).is_empty());
+
+    ship_order(&owner, &order).await;
+    let before = owner.get(&order_path(&order)).await.expect(200);
+    let stock = inventory_row(&owner, text(&item["id"])).await;
+    let refused = land_order(&owner, &order, &invalid).await;
+    assert_eq!(refused.status(), 500, "{}", refused.text());
+    assert_eq!(refused.text(), "Internal Server Error");
+    assert_failed_landing_is_uncommitted(&app, &owner, &before, &stock).await;
+    let unreferenced = landing_pdf_paths(&app, &order);
+    let seen: Vec<_> = unreferenced
+        .iter()
+        .map(|path| path.file_name().unwrap().to_string_lossy())
+        .collect();
+    eprintln!(
+        "{} refused 500, no database writes, unattached PDFs {seen:?}",
+        BILL_KINDS[case.position]
+    );
+
+    let posted = land_order(&owner, &order, &form(case.corrected))
+        .await
+        .expect(200);
+    let mut amounts = ["0.0100"; 3];
+    amounts[case.position] = case.stored_bill;
+    let linked = linked_landing_pdf_paths(&app, &order, amounts);
+    assert_eq!(linked.len(), 3);
+    assert!(unreferenced.is_disjoint(&linked));
+    assert_eq!(
+        landing_pdf_paths(&app, &order),
+        unreferenced
+            .union(&linked)
+            .cloned()
+            .collect::<BTreeSet<_>>(),
+    );
+    assert_landing_first_receipt(
+        &app,
+        &owner,
+        &order,
+        &posted,
+        case.stored_cost,
+        Some(case.reply_cost),
+    )
+    .await;
+    eprintln!(
+        "{} retry bill={} POST cost={} GET/LAND/RECEIVE cost={} linked PDFs={}",
+        BILL_KINDS[case.position],
+        case.stored_bill,
+        case.reply_cost,
+        case.stored_cost,
+        linked.len(),
+    );
+    let expected_unreferenced = if legacy { case.position + 1 } else { 0 };
+    assert_eq!(unreferenced.len(), expected_unreferenced, "{seen:?}");
+}
+
+#[actix_web::test]
+async fn landing_bill_storage_rejects_all_positions_that_round_to_zero_before_upload() {
+    let just_below_half_quantum = format!("0.00004{}", "9".repeat(80));
+    for position in [2, 0, 1] {
+        check_landing_bill_storage(BillStorageCase {
+            position,
+            qty: 1,
+            unstorable: &just_below_half_quantum,
+            corrected: "0.00005",
+            stored_bill: "0.0001",
+            reply_cost: "0.02005",
+            stored_cost: "0.0201",
+        })
+        .await;
+    }
+}
+
+#[actix_web::test]
+async fn landing_bill_storage_rejects_upper_carry_before_upload() {
+    let just_below_carry = format!("99999999999999.99994{}", "9".repeat(80));
+    check_landing_bill_storage(BillStorageCase {
+        position: 2,
+        qty: 10,
+        unstorable: "99999999999999.99995",
+        corrected: &just_below_carry,
+        stored_bill: "99999999999999.9999",
+        reply_cost: "10000000000000.001995000",
+        stored_cost: "10000000000000.0020",
+    })
+    .await;
+}
+
+#[actix_web::test]
+async fn landing_bill_storage_preserves_wide_positive_cost_through_zero_storage_and_receipt() {
+    let legacy = std::env::var_os("FO_BRIDGE").is_some();
+    for (index, (fx, wide)) in [("1e-16382", "3E-16384"), ("1e-16383", "3E-16385")]
+        .into_iter()
+        .enumerate()
+    {
+        let app = TestApp::new().await;
+        let owner = app.owner().await;
+        let supplier = create_supplier(&owner, "Landing wide derived cost supplier").await;
+        let item = sku(&format!("LAND-DERIVED-WIDE-{index}"))
+            .create(&owner)
+            .await;
+        let order = raise_order(&owner, &supplier, json!([order_line(&item, 1, "1.0000")])).await;
+        ship_order(&owner, &order).await;
+        let before = owner.get(&order_path(&order)).await.expect(200);
+        let stock = inventory_row(&owner, text(&item["id"])).await;
+        let form = landing_form(
+            fx,
+            ["DERIVED-FACTORY", "0.01", "USD"],
+            ["DERIVED-FREIGHT", "0.01", "USD"],
+            ["DERIVED-CLEARANCE", "0.01", "USD"],
+        );
+        let landed = land_order(&owner, &order, &form).await;
+        if legacy {
+            assert_eq!(landed.status(), 500, "{}", landed.text());
+            assert_failed_landing_is_uncommitted(&app, &owner, &before, &stock).await;
+            assert!(landing_pdf_paths(&app, &order).is_empty());
+            eprintln!("FX {fx} legacy 500 binding cost {wide}, no persisted state or PDFs");
+        } else {
+            let posted = landed.expect(200);
+            assert_eq!(posted["fx_to_zar"], fx.replace('e', "E"));
+            let fresh = owner.get(&order_path(&order)).await.expect(200);
+            assert_eq!(fresh["fx_to_zar"], "0.000000");
+            let linked = linked_landing_pdf_paths(&app, &order, ["0.0100"; 3]);
+            assert_eq!(linked.len(), 3);
+            assert_eq!(landing_pdf_paths(&app, &order), linked);
+            assert_landing_first_receipt(&app, &owner, &order, &posted, "0.0000", Some(wide)).await;
+            eprintln!(
+                "FX {fx} native POST cost {wide}, GET/LAND/RECEIVE 0.0000, three linked PDFs"
+            );
+        }
+    }
 }
