@@ -53,7 +53,8 @@ pub fn preview(tx: &mut Tx<'_>, request: &TillPrice) -> Result<SalePricePreview>
     let team = tx.team_id()?;
     let ids: Vec<_> = request.lines.iter().map(|line| line.sku_id).collect();
     let skus = sku_rows::list_by_ids(tx, team, &ids)?;
-    Ok(price(tx, request, &customer, skus, false, None)?.1)
+    let actor = tx.user_id()?;
+    Ok(price(tx, request, &customer, skus, false, None, Some(actor))?.1)
 }
 
 fn active_customer(tx: &mut Tx<'_>, id: Option<Uuid>) -> Result<Customer> {
@@ -73,6 +74,7 @@ fn price(
     skus: Vec<Sku>,
     enforce: bool,
     rate: Option<Decimal>,
+    actor: Option<Uuid>,
 ) -> Result<(Vec<Sku>, SalePricePreview)> {
     let by_id: HashMap<_, _> = skus.into_iter().map(|sku| (sku.id, sku)).collect();
     let mut skus = Vec::with_capacity(request.lines.len());
@@ -83,8 +85,7 @@ fn price(
         }
         skus.push(sku.clone());
     }
-    let actor = tx.user_id()?;
-    let authority = authority_of(tx, Some(actor))?;
+    let authority = authority_of(tx, actor)?;
     let pricing = SaleLinePricing::for_customer(
         tx,
         customer,
@@ -154,6 +155,30 @@ struct PostedSale {
 }
 
 pub fn create(tx: &mut Tx<'_>, request: TillSale) -> Result<TillSaleResponse> {
+    let actor = tx.user_id()?;
+    create_as(tx, request, Some(actor))
+}
+
+/// The playground's stock movements use its verified home operator, while the
+/// resulting books events record that startup filed the sale.
+pub(super) fn create_playground_sale(
+    tx: &mut Tx<'_>,
+    request: TillSale,
+) -> Result<TillSaleResponse> {
+    if !tx.config().seed_playground || tx.staff()?.team_slug != crate::domain::users::HOME_TEAM_SLUG
+    {
+        return Err(Error::forbidden(
+            "Playground sale requires the active home seed",
+        ));
+    }
+    create_as(tx, request, None)
+}
+
+fn create_as(
+    tx: &mut Tx<'_>,
+    request: TillSale,
+    filing_actor: Option<Uuid>,
+) -> Result<TillSaleResponse> {
     let started = till_basket::now(tx);
 
     // Fulfilment can create settings with a first-use checkpoint. Prepare them before the
@@ -168,17 +193,18 @@ pub fn create(tx: &mut Tx<'_>, request: TillSale) -> Result<TillSaleResponse> {
         // lock here in that case too, before taking any sale locks.
         tx.checkpoint()?;
     }
-    let result = tx.unit_of_work(|tx| post_sale(tx, &request, started, first_use));
+    let result = tx.unit_of_work(|tx| post_sale(tx, &request, started, first_use, filing_actor));
     let sale = till_basket::after_rollback(tx, result)?;
 
     // An error creating a delivery cannot un-sell the invoice.
     tx.checkpoint()?;
-    let actor = tx.user_id()?;
-    for pick in &sale.linked_picks {
-        picks::ensure_delivery(tx, *pick, actor)?;
-        tx.checkpoint()?;
+    if let Some(actor) = filing_actor {
+        for pick in &sale.linked_picks {
+            picks::ensure_delivery(tx, *pick, actor)?;
+            tx.checkpoint()?;
+        }
     }
-    let mut invoice = tax_invoices::get(tx, sale.invoice_id, Some(actor))?;
+    let mut invoice = tax_invoices::get(tx, sale.invoice_id, filing_actor)?;
     // The Python receipt builds its own InvoiceLineResponse and leaves this field at its
     // default. The stored invoice and its ordinary read route retain the actual snapshot.
     for line in &mut invoice.lines {
@@ -215,6 +241,7 @@ fn post_sale(
     data: &TillSale,
     started: UtcTimestamp,
     first_use: bool,
+    filing_actor: Option<Uuid>,
 ) -> Result<PostedSale> {
     let (team, actor) = (tx.team_id()?, tx.user_id()?);
     stocktakes::assert_location_unlocked(tx, data.location_id)?;
@@ -252,7 +279,7 @@ fn post_sale(
             CreditOverride {
                 wanted: data.credit_override,
                 reason: data.credit_override_reason.as_deref(),
-                user_id: Some(actor),
+                user_id: filing_actor,
             },
         )?;
         customer_credit::assert_not_held(&customer, data.credit_override)?;
@@ -276,7 +303,15 @@ fn post_sale(
     } else {
         None
     };
-    let (skus, preview) = price(tx, &data.price, &customer, locked_skus, true, rate)?;
+    let (skus, preview) = price(
+        tx,
+        &data.price,
+        &customer,
+        locked_skus,
+        true,
+        rate,
+        filing_actor,
+    )?;
     if data
         .price_revision
         .as_ref()
@@ -341,7 +376,7 @@ fn post_sale(
                 lines,
                 preview.vat_rate,
                 "Till tax invoice",
-                Some(actor),
+                filing_actor,
             )
         },
     )?;
@@ -386,7 +421,7 @@ fn post_sale(
             BooksDocumentType::Payment,
             payment.id,
             BooksEventAction::Created,
-            Some(actor),
+            filing_actor,
             None,
         )?;
     }
