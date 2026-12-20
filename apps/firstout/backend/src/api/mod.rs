@@ -32,6 +32,7 @@ pub mod auth;
 pub mod bills;
 pub mod books_events;
 pub mod books_periods;
+pub mod books_reports;
 pub mod catalogue_imports;
 pub mod catalogue_lists;
 pub mod category_accounts;
@@ -52,6 +53,7 @@ pub mod proformas;
 pub mod purchase_orders;
 pub mod records;
 pub mod reorder;
+pub mod reports;
 pub mod roles;
 pub mod sales_staff;
 pub mod search;
@@ -63,6 +65,7 @@ pub mod suppliers;
 pub mod tax_invoices;
 pub mod tenant_signup;
 pub mod users;
+pub mod vat201;
 
 /// Every route. A path with a fixed segment must be registered before one with a parameter
 /// in the same place, as in FastAPI.
@@ -74,6 +77,7 @@ pub fn configure(cfg: &mut ServiceConfig<'_>) {
         .configure(bills::configure)
         .configure(books_events::configure)
         .configure(books_periods::configure)
+        .configure(books_reports::configure)
         .configure(catalogue_imports::configure)
         .configure(catalogue_lists::configure)
         .configure(category_accounts::configure)
@@ -94,6 +98,7 @@ pub fn configure(cfg: &mut ServiceConfig<'_>) {
         .configure(purchase_orders::configure)
         .configure(records::configure)
         .configure(reorder::configure)
+        .configure(reports::configure)
         .configure(roles::configure)
         .configure(sales_staff::configure)
         .configure(search::configure)
@@ -104,7 +109,8 @@ pub fn configure(cfg: &mut ServiceConfig<'_>) {
         .configure(suppliers::configure)
         .configure(tax_invoices::configure)
         .configure(tenant_signup::configure)
-        .configure(users::configure);
+        .configure(users::configure)
+        .configure(vat201::configure);
 }
 
 /// The document without its routes; `app::create` adds those as it registers them.
@@ -120,6 +126,7 @@ pub fn openapi_base() -> OpenApi {
         .components(Some(
             ComponentsBuilder::new()
                 .schema_from::<PurchaseOrderStatus>()
+                .schema_from::<vat201::Vat201PeriodLock>()
                 .build(),
         ))
         .build()
@@ -129,6 +136,7 @@ pub fn openapi_base() -> OpenApi {
 /// model is required, because the server always sends it; request models keep their optional
 /// fields. And an operation ID is the function name, the path and the method.
 pub fn finish_document(mut document: OpenApi) -> OpenApi {
+    vat201::document_request_constraints(&mut document);
     let validation_response: RefOr<_> = ResponseBuilder::new()
         .description("Validation Error")
         .content(

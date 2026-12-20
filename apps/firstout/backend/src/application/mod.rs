@@ -7,6 +7,7 @@ pub mod auth;
 pub mod bills;
 pub mod books_events;
 pub mod books_periods;
+pub mod books_reports;
 pub mod catalogue_imports;
 pub mod catalogue_lists;
 pub mod category_accounts;
@@ -40,6 +41,7 @@ pub mod record_tokens;
 pub mod records;
 pub mod release;
 pub mod reorder;
+pub mod reports;
 pub mod roles;
 pub mod sale_line_pricing;
 pub mod sales_staff;
@@ -66,6 +68,7 @@ pub mod tax_invoices;
 pub mod team_settings;
 pub mod tenant_signup;
 pub mod users;
+pub mod vat201;
 
 /// The request transaction every use case takes. `api` knows it by this name only.
 pub use crate::infrastructure::db::{Isolation, Tx};

@@ -3,10 +3,12 @@
 //! `FIRSTOUT_CONTRACT_REPORT=1 cargo test --test it contract -- --nocapture` prints what is
 //! missing and passes. Without it, anything missing fails.
 
-use std::collections::{BTreeMap, BTreeSet};
-
 use firstout_backend::app;
-use serde_json::{Map, Value, json};
+use serde_json::Map;
+use serde_json::Value;
+use serde_json::json;
+use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 
 /// Schemas FastAPI generates itself, and names that only differ between the generators.
 const NOT_OURS: [&str; 2] = ["HTTPValidationError", "ValidationError"];
@@ -623,4 +625,38 @@ fn all_24_purchasing_operations_preserve_client_request_and_response_shapes() {
             );
         }
     }
+}
+
+#[test]
+fn vat_operation_schemas_preserve_body_presence_and_the_late_items_union() {
+    let contract = rust();
+    let path = "/api/v1/vat201/periods/{period_id}/lock";
+    let body = &contract["paths"][path]["post"]["requestBody"];
+    assert!(!body["required"].as_bool().unwrap_or(false));
+    assert_eq!(
+        body["content"]["application/json"]["schema"]["$ref"],
+        "#/components/schemas/Vat201PeriodLock"
+    );
+    assert_eq!(
+        contract["components"]["schemas"]["Vat201PeriodLock"]["properties"]["lock_books"]["default"],
+        false
+    );
+    let reason = &contract["components"]["schemas"]["Vat201PeriodReopen"]["properties"]["reason"];
+    assert_eq!(reason["minLength"], 1);
+    assert_eq!(reason["maxLength"], 512);
+    let late = &contract["paths"]["/api/v1/vat201/periods/late-items"]["get"]["responses"]["200"]["content"]
+        ["application/json"]["schema"]["items"];
+    let types: BTreeSet<_> = late["anyOf"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["$ref"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        types,
+        BTreeSet::from([
+            "#/components/schemas/LateVatDocument",
+            "#/components/schemas/LateVatPurchase"
+        ])
+    );
 }

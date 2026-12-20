@@ -90,15 +90,29 @@ impl<T: FromInput<Inner = T> + Send + 'static> Input for Json<T> {
     }
 }
 
-/// A JSON body that may be left out: `body: Optional[X] = None`.
-impl<T: FromInput<Inner = T> + Send + 'static> Input for Option<Json<T>> {
+/// A missing body or a JSON null is allowed. Malformed JSON and payload errors
+/// are returned to Actix. Its blanket `Option<T>` extractor would swallow them.
+pub struct OptionalJson<T>(Json<T>);
+
+impl<T: FromInput<Inner = T> + Send + 'static> Input for OptionalJson<T> {
     type Out = Option<T>;
 
-    fn read(self, reader: &mut Reader) -> Option<Option<T>> {
-        match self {
-            Some(body) if !body.value.is_null() => body.read(reader).map(Some),
-            _ => Some(None),
+    fn read(self, reader: &mut Reader) -> Option<Self::Out> {
+        if self.0.value.is_null() {
+            Some(None)
+        } else {
+            self.0.read(reader).map(Some)
         }
+    }
+}
+
+impl<T: 'static> FromRequest for OptionalJson<T> {
+    type Error = Error;
+    type Future = LocalBoxFuture<'static, Result<Self>>;
+
+    fn from_request(req: &HttpRequest, payload: &mut Payload) -> Self::Future {
+        let body = Json::<T>::from_request(req, payload);
+        Box::pin(async move { body.await.map(Self) })
     }
 }
 

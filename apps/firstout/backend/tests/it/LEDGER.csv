@@ -786,7 +786,7 @@ tests/test_sku_catalogue_lists_migration.py,test_frozen_shop_sections_match_the_
 tests/test_sku_catalogue_page.py,test_sku_list_without_limit_stays_an_array,tests/it/sku_catalogue_page.rs,ported,
 tests/test_sku_catalogue_page.py,test_sku_page_and_unit_costs_share_filters,tests/it/sku_catalogue_page.rs,ported,
 tests/test_sku_catalogue_page.py,test_unit_costs_hidden_without_permission,tests/it/sku_catalogue_page.rs,ported,
-tests/test_sku_criticality.py,test_abc_three_way_split_50_30_20,src/domain/abc.rs,unit_pending,build_abc_report (app/services/abc.py); owed by i-reports
+tests/test_sku_criticality.py,test_abc_three_way_split_50_30_20,src/domain/abc.rs,unit,build_abc_report (app/services/abc.py)
 tests/test_sku_criticality.py,test_sku_criticality_till_sale_ex_vat,tests/it/sku_criticality.rs,ported,
 tests/test_sku_criticality.py,test_sales_by_sku_csv_header_unchanged,tests/it/sku_criticality.rs,ported,
 tests/test_sku_criticality.py,test_sku_criticality_does_not_write_lead_time_days,tests/it/sku_criticality.rs,ported,
@@ -1035,8 +1035,8 @@ tests/test_vat201_control.py,test_imported_purchase_and_locked_exports,tests/it/
 tests/test_vat201_control.py,test_control_keeps_totals_but_scopes_live_and_frozen_journals,tests/it/vat201_control.rs,ported,
 tests/test_vat201_control.py,test_legacy_lock_does_not_recalculate_input,tests/it/vat201_control.rs,ported,
 tests/test_vat201_control.py,test_payment_refund_mixed_vat_and_unmatched_output,tests/it/vat201_control.rs,ported,
-tests/test_vat201_export.py,test_csv_exports_worksheet_labels_and_snapshot_amounts,,unit_pending,app.services.vat201_export.build_vat201_csv (legacy_fields)
-tests/test_vat201_export.py,test_pdf_exports_worksheet_labels_and_snapshot_amounts,,unit_pending,app.services.vat201_export.build_vat201_pdf (legacy_fields)
+tests/test_vat201_export.py,test_csv_exports_worksheet_labels_and_snapshot_amounts,src/infrastructure/pdf/vat201.rs,unit,app.services.vat201_export.build_vat201_csv (legacy_fields)
+tests/test_vat201_export.py,test_pdf_exports_worksheet_labels_and_snapshot_amounts,src/infrastructure/pdf/vat201.rs,unit,app.services.vat201_export.build_vat201_pdf (legacy_fields)
 tests/test_vat201_fields.py,test_zero_rated_sale_is_excluded_from_standard_sales,tests/it/vat201_fields.rs,ported,
 tests/test_vat201_fields.py,test_sars_fields_follow_document_rates_and_survive_lock_and_export,tests/it/vat201_fields.rs,ported,
 tests/test_vat201_late.py,test_late_sales_count_once_even_after_original_relocks,tests/it/vat201_late.rs,ported,

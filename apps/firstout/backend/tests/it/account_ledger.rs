@@ -254,3 +254,153 @@ async fn test_account_ledger_follows_cost_access_and_tenancy() {
     assert_eq!(decimal(&bank["closing_zar"]), dec("-10"));
     assert_eq!(ledger(&clerk, &ids["1300"]).await.status(), 404);
 }
+
+pub(crate) async fn wait_for_advisory(app: &TestApp, sql: &str) {
+    use std::time::Duration;
+
+    actix_web::rt::time::timeout(Duration::from_secs(8), async {
+        while app.value(
+            "SELECT to_jsonb(EXISTS (
+                 SELECT 1 FROM pg_stat_activity
+                 WHERE datname = current_database() AND wait_event = 'advisory'
+                   AND query LIKE $1
+             )) AS value",
+            &[sql],
+        ) != true
+        {
+            actix_web::rt::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("the report never reached its database barrier: {sql}"));
+}
+
+/// Holds the server query on a disposable database until a separate writer commits.
+async fn after_advisory_wait<T>(
+    app: &TestApp,
+    sql: &str,
+    key: i64,
+    request: impl std::future::Future<Output = T>,
+    write: impl std::future::Future<Output = ()>,
+) -> T {
+    use diesel::connection::SimpleConnection;
+    use futures_util::future::join;
+
+    let mut blocker = app.admin();
+    blocker
+        .batch_execute(&format!("BEGIN; SELECT pg_advisory_xact_lock({key})"))
+        .unwrap();
+    let writer = async {
+        wait_for_advisory(app, sql).await;
+        write.await;
+        blocker.batch_execute("COMMIT").unwrap();
+    };
+    join(request, writer).await.0
+}
+
+#[actix_web::test]
+async fn test_void_during_report_keeps_eligibility_balances_and_status_together() {
+    let range = "?from=2026-09-01&to=2026-09-30";
+    let key = 592017;
+    for report in ["journal", "journal-csv", "account"] {
+        let app = TestApp::new().await;
+        let owner = app.owner().await;
+        let ids = account_ids(&owner).await;
+        let original = journal(
+            &owner,
+            &ids,
+            ("1100", "4000"),
+            "100.00",
+            "2026-09-07",
+            "Concurrent void",
+        )
+        .await;
+        let statement = Uuid::new_v4().to_string();
+        app.sql(
+            "INSERT INTO bank_imports (id, filename, line_count, account_id, created_at, updated_at)
+             VALUES ($1::uuid, 'race.csv', 1, $2::uuid, now(), now())",
+            &[&statement, &ids["1100"]],
+        );
+        app.sql(
+            "INSERT INTO bank_import_lines (id, import_id, transaction_date, description, amount_zar, matched_journal_id, created_at, updated_at)
+             VALUES (gen_random_uuid(), $1::uuid, '2026-09-07', 'Deposit', 100.00, $2::uuid, now(), now())",
+            &[&statement, id_of(&original)],
+        );
+        let (path, prefix) = match report {
+            "journal" => (
+                format!("/api/v1/reports/journals{range}"),
+                r#"SELECT "journal_entries"."id" FROM%"#,
+            ),
+            "journal-csv" => (
+                format!("/api/v1/reports/journals/csv{range}"),
+                r#"SELECT "journal_entries"."id" FROM%"#,
+            ),
+            _ => (
+                format!("/api/v1/accounts/{}/ledger{range}", ids["1100"]),
+                r#"SELECT "journal_lines"."id" FROM%"#,
+            ),
+        };
+        // A restrictive, always-true fixture policy pauses the first read after
+        // PostgreSQL has acquired its statement snapshot.
+        app.sql(
+            &format!(
+                "CREATE FUNCTION report_fixture_barrier() RETURNS boolean VOLATILE
+                 LANGUAGE plpgsql AS $fixture$
+                 BEGIN
+                   IF current_query() LIKE '{prefix}' THEN
+                     PERFORM pg_advisory_xact_lock({key});
+                   END IF;
+                   RETURN true;
+                 END
+                 $fixture$"
+            ),
+            &[],
+        );
+        app.sql(
+            "CREATE POLICY report_fixture_barrier ON journal_entries AS RESTRICTIVE
+             FOR SELECT USING (report_fixture_barrier())",
+            &[],
+        );
+        let void = format!("/api/v1/journals/{}/void", id_of(&original));
+        let answer = after_advisory_wait(&app, prefix, key, owner.get(&path), async {
+            post_empty(&owner, &void).await.expect(200);
+        })
+        .await;
+        if report == "journal-csv" {
+            assert_eq!(answer.status(), 200);
+            let csv = answer.text();
+            assert!(csv.contains(",Concurrent void,posted,") || csv.contains(",void,Void of "));
+            if csv.contains(",Concurrent void,voided,") {
+                assert!(csv.contains(",void,Void of "), "{csv}");
+            }
+            continue;
+        }
+        let body = answer.expect(200);
+        let rows = list(
+            &body[if report == "account" {
+                "items"
+            } else {
+                "entries"
+            }],
+        );
+        match rows.as_slice() {
+            [row] => {
+                assert_eq!(row["status"], "posted", "{report}: {body}");
+                if report == "account" {
+                    assert_eq!(decimal(&body["closing_zar"]), dec("100.00"));
+                    assert_eq!(row["reconciled"], true);
+                }
+            }
+            [first, second] => {
+                assert_eq!(first["status"], "voided", "{report}: {body}");
+                assert_eq!(second["status"], "posted", "{report}: {body}");
+                if report == "account" {
+                    assert_eq!(decimal(&body["closing_zar"]), Decimal::ZERO);
+                    assert_eq!(first["reconciled"], false);
+                    assert_eq!(second["reconciled"], false);
+                }
+            }
+            _ => panic!("{report}: unexpected number of rows: {body}"),
+        }
+    }
+}
