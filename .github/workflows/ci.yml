@@ -139,23 +139,17 @@ jobs:
       - run: node .github/rust/guard.mjs # every Cargo project is registered before Nx selects any
       # What firstout-backend links: libpq, and libheif with its HEIC and AVIF decoders. Its Dockerfile lists the same.
       - name: Install system libraries
-        id: libraries
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends libheif-dev libheif-plugin-dav1d libheif-plugin-libde265 libpq-dev pkg-config
-          echo "versions=$(dpkg-query --show --showformat='${Version}_' libheif-dev libpq-dev)" >> "$GITHUB_OUTPUT"
-      # Compiled third-party crates only, and only for the same lockfiles, toolchain and libraries.
-      # Cargo still checks each one, and this repository's crates are always built from source.
+          dpkg-query --show libheif-dev libheif-plugin-dav1d libheif-plugin-libde265 libpq-dev
+      # Cache downloaded registry contents. Every run compiles its own Cargo target tree.
       - uses: actions/cache@v6
         with:
-          path: |
-            ~/.cargo/registry
-            target/nx
-          key: rust-${{ runner.os }}-${{ runner.arch }}-${{ steps.libraries.outputs.versions }}-${{ hashFiles('rust-toolchain.toml', '**/Cargo.toml', '**/Cargo.lock') }}
+          path: ~/.cargo/registry
+          key: rust-registry-${{ runner.os }}-${{ hashFiles('**/Cargo.lock') }}
       # firstout-backend's tests start their own PostgreSQL 18 container.
       - run: npx nx affected -t lint,format-check,test,build --exclude='*,!tag:platform:rust'
-      - name: Keep this repository's crates out of the cache
-        run: find target/nx -path '*/debug/*' \( -name '*firstout*' -o -name '*f0rge*' -o -name 'it-*' -o -name 'release-*' -o -name 'operator-*' -o -name 'export_contract-*' \) -prune -exec rm -rf {} +
 
   # Apple-platform apps (P-065): built and tested here, never released, so no App lists them.
   swift:
