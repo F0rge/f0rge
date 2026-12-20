@@ -2109,3 +2109,70 @@ async fn test_generated_mcp_body_faults_keep_typed_parameters_and_request_id() {
             .all(|statement| !statement.to_ascii_lowercase().contains("stock_adjustment"))
     );
 }
+
+#[actix_web::test]
+async fn test_generated_mcp_parameters_with_valid_omitted_and_null_bodies() {
+    let it = connection().await;
+    let valid = Uuid::new_v4();
+    let shouted = format!("URN:UUID:{valid}");
+    let unexpected = format!("unknown.{}-/~", "field".repeat(18));
+    let extra = format!("line_id (uuid_type), {unexpected} (extra_forbidden)");
+    for (action, arguments, expected) in [
+        (
+            "match_bank_line",
+            json!({"line_id":true,"import_id":valid,"body":{"payment_id":valid}}),
+            "line_id (uuid_type)",
+        ),
+        (
+            "match_bank_line",
+            json!({"line_id":false,"import_id":valid}),
+            "line_id (uuid_type), body (missing)",
+        ),
+        (
+            "match_bank_line",
+            json!({"line_id":false,"import_id":valid,"body":null}),
+            "line_id (uuid_type), body (model_type)",
+        ),
+        (
+            "match_bank_line",
+            json!({"line_id":shouted,"import_id":valid,"body":{"payment_id":false}}),
+            "line_id (uuid_parsing), body.payment_id (uuid_type)",
+        ),
+        (
+            "match_bank_line",
+            json!({"line_id":true,"import_id":format!("urn:uuid:{valid}"),"body":{"payment_id":valid},(unexpected.as_str()):"private-synthetic-value"}),
+            extra.as_str(),
+        ),
+        (
+            "pack_delivery",
+            json!({"delivery_id":false}),
+            "delivery_id (uuid_type)",
+        ),
+        (
+            "pack_delivery",
+            json!({"delivery_id":false,"body":null}),
+            "delivery_id (uuid_type), body (model_type)",
+        ),
+        (
+            "pack_delivery",
+            json!({"delivery_id":false,"body":{}}),
+            "delivery_id (uuid_type)",
+        ),
+    ] {
+        let change = write(action, arguments);
+        it.app.take_statements();
+        let reply = it.mcp.write_refused(&change, "Invalid arguments: ").await;
+        assert!(
+            reply.ends_with(&format!("Invalid arguments: {expected}")),
+            "{reply} expected {expected}"
+        );
+        assert!(!reply.contains("private-synthetic-value"));
+        assert!(it.app.take_statements().iter().all(|statement| {
+            let sql = statement.replace('"', "").to_ascii_lowercase();
+            !sql.contains("insert into mcp_operations")
+                && !sql.contains("bank_import")
+                && !sql.contains("from deliveries")
+        }));
+        assert_eq!(it.operation(&change), Value::Null);
+    }
+}
