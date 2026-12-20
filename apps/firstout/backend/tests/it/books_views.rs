@@ -205,3 +205,101 @@ async fn test_lock_through_is_atomic_and_team_year_is_editable() {
     let till = app.staff("till-only@example.com", "till").await;
     assert_eq!(till.post(LOCK, dates("2026-10-31")).await.status(), 403);
 }
+
+#[actix_web::test]
+async fn test_pre_lock_ignores_excluded_bank_lines_until_restored() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    // The statement is a fixture so this report check also runs before the bank lane lands.
+    let ids = account_ids(&owner).await;
+    let statement = uuid::Uuid::new_v4().to_string();
+    app.sql(
+        "INSERT INTO bank_imports (id, filename, line_count, account_id, created_at, updated_at)
+         VALUES ($1::uuid, 'pre-lock-fixture.csv', 3, $2::uuid, now(), now())",
+        &[&statement, &ids["1100"]],
+    );
+    app.sql(
+        "INSERT INTO bank_import_lines (id, import_id, transaction_date, description, amount_zar, excluded_at, created_at, updated_at)
+         VALUES (gen_random_uuid(), $1::uuid, '2026-09-04', 'Excluded synthetic line', 50, now(), now(), now()),
+                (gen_random_uuid(), $1::uuid, '2026-09-09', 'Synthetic gap', 20, NULL, now(), now()),
+                (gen_random_uuid(), $1::uuid, '2026-10-01', 'After period end', 20, NULL, now(), now())",
+        &[&statement],
+    );
+    let report = async || {
+        let path = format!("{REPORTS}pre-lock{RANGE}");
+        let report = owner.get(&path).await.expect(200);
+        let bank = row(&report["banks"], "code", "1100");
+        json!([
+            bank["last_imported"],
+            bank["first_unmatched"],
+            bank["matched_through"]
+        ])
+    };
+    assert_eq!(
+        report().await,
+        json!(["2026-09-09", "2026-09-09", "2026-09-04"])
+    );
+    app.sql(
+        "UPDATE bank_import_lines SET excluded_at = NULL WHERE import_id = $1::uuid",
+        &[&statement],
+    );
+    assert_eq!(report().await, json!(["2026-09-09", "2026-09-04", null]));
+}
+
+#[actix_web::test]
+async fn test_pre_lock_uses_johannesburg_posting_month_and_caps_scoped_journals() {
+    use crate::support::factories::ledger::post_pair;
+
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let ids = account_ids(&owner).await;
+    let mut late = Vec::new();
+    for day in 1..=23 {
+        let cost = day == 1;
+        let journal = post_pair(
+            &owner,
+            &ids,
+            &format!("2026-09-{day:02}"),
+            "1100",
+            if cost { "1300" } else { "4000" },
+            "10",
+        )
+        .await;
+        let id = id_of(&journal);
+        // The journal itself is created in September. The posting event controls the cutoff.
+        app.sql(
+            "UPDATE journal_entries SET created_at = '2026-09-10 10:00:00' WHERE id = $1::uuid",
+            &[id],
+        );
+        let posted = if day == 23 {
+            "2026-09-30 21:59:59"
+        } else {
+            "2026-09-30 22:00:00"
+        };
+        assert_eq!(
+            app.sql(
+                "UPDATE books_events SET created_at = $2::timestamp
+             WHERE document_type = 'journal' AND action = 'posted' AND document_id = $1::uuid",
+                &[id, posted],
+            ),
+            1
+        );
+        if day != 23 {
+            late.push(journal["id"].clone());
+        }
+    }
+    let report = format!("{REPORTS}pre-lock{RANGE}");
+    let checks = owner.get(&report).await.expect(200);
+    assert_eq!(checks["late_count"], 22);
+    assert_eq!(list(&checks["late_journals"]), &late[..20]);
+    let role = create_role(&owner, "Pre-lock reader", &["books.mutate"]).await;
+    let clerk = app
+        .staff(
+            "pre-lock-reader@example.com",
+            role["slug"].as_str().unwrap(),
+        )
+        .await;
+    let checks = clerk.get(&report).await.expect(200);
+    assert_eq!(checks["late_count"], 21);
+    assert_eq!(list(&checks["late_journals"]), &late[1..21]);
+}
