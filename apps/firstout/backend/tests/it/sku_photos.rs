@@ -787,36 +787,11 @@ async fn test_upload_releases_database_and_rechecks_gallery_after_decode() {
 
 #[actix_web::test]
 async fn test_logo_decode_error_logs_only_the_codec_category() {
-    use std::{
-        io,
-        sync::{Arc, Mutex},
-    };
     use tracing::instrument::WithSubscriber;
 
-    #[derive(Clone)]
-    struct Capture(Arc<Mutex<Vec<u8>>>);
-    impl io::Write for Capture {
-        fn write(&mut self, data: &[u8]) -> io::Result<usize> {
-            self.0.lock().unwrap().extend_from_slice(data);
-            Ok(data.len())
-        }
-
-        fn flush(&mut self) -> io::Result<()> {
-            Ok(())
-        }
-    }
-    // With one subscriber in the process, `tracing` asks the thread that reaches a log line first
-    // whether anyone listens, and keeps the answer. Another test's thread would say no.
-    let _ = tracing::subscriber::set_global_default(tracing_subscriber::registry());
     let app = TestApp::new().await;
     let owner = app.owner().await;
-    let trace = Capture(Arc::default());
-    let writer = trace.clone();
-    let subscriber = tracing_subscriber::fmt()
-        .with_writer(move || writer.clone())
-        .without_time()
-        .with_ansi(false)
-        .finish();
+    let trace = crate::support::logs::Logs::default();
 
     let marker = "SYNTHETIC_PHOTO_FIELD_".repeat(12);
     let input =
@@ -825,12 +800,11 @@ async fn test_logo_decode_error_logs_only_the_codec_category() {
         .request(Method::POST, "/api/v1/settings/logo")
         .multipart(&[], &[("logo", "bad.jpg", "image/jpeg", input.as_bytes())])
         .send()
-        .with_subscriber(subscriber)
+        .with_subscriber(trace.subscriber())
         .await;
     assert_eq!(refusal.status(), 500, "{}", refusal.text());
     assert!(!refusal.text().contains("SYNTHETIC_PHOTO_FIELD_"));
-    let log = trace.0.lock().unwrap();
-    let log = String::from_utf8_lossy(&log);
+    let log = trace.text();
     assert!(log.contains("image format=pnm category=decode"), "{log}");
     assert!(!log.contains("SYNTHETIC_PHOTO_FIELD_"), "{log}");
     assert!(log.len() < 512);

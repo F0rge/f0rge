@@ -28,22 +28,6 @@ async fn database_http_failures_keep_classification_and_hide_driver_diagnostics(
     use firstout_backend::{
         domain::locations::LocationType, infrastructure::db::locations as location_rows,
     };
-    use std::{
-        io,
-        sync::{Arc, Mutex},
-    };
-
-    #[derive(Clone)]
-    struct Writer(Arc<Mutex<Vec<u8>>>);
-    impl io::Write for Writer {
-        fn write(&mut self, data: &[u8]) -> io::Result<usize> {
-            self.0.lock().unwrap().extend_from_slice(data);
-            Ok(data.len())
-        }
-        fn flush(&mut self) -> io::Result<()> {
-            Ok(())
-        }
-    }
 
     let app = TestApp::new().await;
     let owner = app.owner().await;
@@ -83,14 +67,8 @@ async fn database_http_failures_keep_classification_and_hide_driver_diagnostics(
     assert_eq!(info.details(), Some("fx5-fixture-detail"));
     assert_eq!(info.hint(), Some("fx5-fixture-hint"));
 
-    let log = Arc::new(Mutex::new(Vec::new()));
-    let writer = Writer(log.clone());
-    let subscriber = tracing_subscriber::fmt()
-        .without_time()
-        .with_ansi(false)
-        .with_writer(move || writer.clone())
-        .finish();
-    let _guard = tracing::subscriber::set_default(subscriber);
+    let log = crate::support::logs::Logs::default();
+    let _guard = tracing::subscriber::set_default(log.subscriber());
     let answer = owner
         .post(
             "/api/v1/locations",
@@ -99,7 +77,7 @@ async fn database_http_failures_keep_classification_and_hide_driver_diagnostics(
         .await;
     assert_eq!(answer.status(), 500);
     assert_eq!(answer.text(), "Internal Server Error");
-    let recorded = String::from_utf8(log.lock().unwrap().clone()).unwrap();
+    let recorded = log.text();
     assert!(
         recorded.contains("database_serialization_failure"),
         "{recorded}"

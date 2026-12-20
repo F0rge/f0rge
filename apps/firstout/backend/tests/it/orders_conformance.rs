@@ -255,24 +255,6 @@ async fn quote_and_portal_request_media_and_unicode_errors_match_fastapi() {
 
 #[actix_web::test]
 async fn committed_order_payment_uses_classified_private_response_failure_logs() {
-    use std::{
-        io,
-        sync::{Arc, Mutex},
-    };
-
-    #[derive(Clone)]
-    struct Capture(Arc<Mutex<Vec<u8>>>);
-    impl io::Write for Capture {
-        fn write(&mut self, data: &[u8]) -> io::Result<usize> {
-            self.0.lock().unwrap().extend_from_slice(data);
-            Ok(data.len())
-        }
-
-        fn flush(&mut self) -> io::Result<()> {
-            Ok(())
-        }
-    }
-
     let app = TestApp::new().await;
     let owner = app.owner().await;
     let held = open_held_order(&app, &owner, "FX2-PRIVATE-ORDER-SKU", None).await;
@@ -300,14 +282,8 @@ async fn committed_order_payment_uses_classified_private_response_failure_logs()
              FOR SELECT TO fo_test_app USING (fx2_private_order_read());",
         )
         .unwrap();
-    let log = Arc::new(Mutex::new(Vec::new()));
-    let capture = Capture(log.clone());
-    let subscriber = tracing_subscriber::fmt()
-        .without_time()
-        .with_ansi(false)
-        .with_writer(move || capture.clone())
-        .finish();
-    let _guard = tracing::subscriber::set_default(subscriber);
+    let log = crate::support::logs::Logs::default();
+    let _guard = tracing::subscriber::set_default(log.subscriber());
     let response = owner
         .post(
             &format!("{path}/payments"),
@@ -316,7 +292,7 @@ async fn committed_order_payment_uses_classified_private_response_failure_logs()
         .await;
     assert_eq!(response.status(), 500);
     assert_eq!(response.text(), "Internal Server Error");
-    let recorded = String::from_utf8(log.lock().unwrap().clone()).unwrap();
+    let recorded = log.text();
     assert!(
         recorded.contains("database_serialization_failure"),
         "{recorded}"
