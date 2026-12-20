@@ -61,7 +61,7 @@ On startup, if the `users` table is empty the API seeds one team (`Firstout`) an
 - `SEED_OWNER_EMAIL` (default `owner@example.com`)
 - `SEED_OWNER_PASSWORD` (default `change-me-owner`)
 
-`SEED_BOOT_FIXTURES` (default **false**) creates these role users if the email is missing, plus the disabled storefront system user and the Walk-in customer. Leave it false on the live service so a wipe stays empty. Owner bootstrap above does not use this flag. When the flag is true, the role users are idempotent and the owner is never replaced:
+`SEED_BOOT_FIXTURES` (default **false**) creates these role users if the email is missing, plus the disabled storefront system user and the Walk-in customer. Keep it false on the live service. Empty databases still run the owner bootstrap above. When the flag is true, the role users are idempotent and the owner is never replaced:
 
 | Email | Role | Password env | Default |
 |-------|------|--------------|---------|
@@ -112,9 +112,9 @@ suppliers + SKUs (ZAR, VAT 15%) → proforma PDF → PO → transit → land →
 
 **Backdate limits:** till/PO/transfer services stamp "now"; the pack then writes `tax_invoices.issue_date`, `payments.paid_on`, PO lead timestamps, transfer timestamps, and dead-stock `location_stock.updated_at`. Journals and stock-movement audit rows stay at seed-run time. Books `InvoiceCreate` does not move stock — BI books invoices are AR-only (no `sku_id`) so sales-by-SKU does not claim units still on hand. SKU sales signal comes from till + completed laybys.
 
-**Demo access:** use a disposable local database and Clerk test identities with verified links to the seeded users and memberships. Fixture passwords do not authenticate. Keep `SEED_PLAYGROUND` off in production. Walk stock → proforma → PO → receive → transfer → till → books.
+**Demo access:** use Clerk test identities with verified links to the seeded users and memberships. Fixture passwords do not authenticate. Walk stock → proforma → PO → receive → transfer → till → books.
 
-Local: `SEED_PLAYGROUND=true` in `apps/firstout/backend/.env`, then restart the API.
+For a demo, start one API process with `SEED_BOOT_FIXTURES=true` and `SEED_PLAYGROUND=true`. Use a fresh database in a disposable, isolated PostgreSQL 18 instance, a restricted runtime role and dedicated empty file storage. Use a clean process environment and an explicit `DATABASE_URL` for that instance's loopback endpoint. Check for inherited libpq settings such as `PGHOSTADDR` and `PGSERVICE`, `DIRECT_DATABASE_URL` or query-string endpoint overrides, and bucket settings before launch. A loopback URL can reach a forwarded database. Keep both seed flags false on the live service.
 
 ## S2 locations
 
@@ -125,7 +125,7 @@ Endpoints: `GET/POST /api/v1/locations`, `PATCH /api/v1/locations/{id}`. Archive
 | List locations | any authenticated |
 | Create / update / archive | `stock.receive` |
 
-Startup seeds two locations when the table is empty: Kramerville (warehouse), Bedfordview (showroom). Same rows are inserted by migration `003_locations`.
+The Diesel baseline and startup defaults provide Kramerville (warehouse) and Bedfordview (showroom).
 
 ## F0 warehouse bins
 
@@ -699,7 +699,7 @@ Read APIs (any authenticated user; cost fields are null without `stock.cost.view
 - **Deploy blocks:** `apps/firstout/{backend,frontend}/project.json` name the services, health paths and the migration command (`/app/release`, run by Railway before each Release; [how migrations work](backend/db/README.md)). Both services run CI-built images; Railway does not build from the repo.
 - **Images:** build context is the repo root. The backend image holds the programs `firstout-backend` (its `CMD`), `release` and `operator`. The deploy block has no `startCommand`: a rollback would send it to the previous image.
 - **Auth bootstrap:** on first deploy with empty `users`, seeds owner from `SEED_OWNER_EMAIL` / `SEED_OWNER_PASSWORD` (defaults `owner@example.com` / `change-me-owner`). `SEED_BOOT_FIXTURES` defaults false; set true only to also seed `till@` / `books@` / `warehouse@` / `buyer@example.com`, the storefront system user, and the Walk-in customer. Leave it false on the live API. These records require verified Clerk links and memberships before staff can sign in.
-- **Playground dataset:** use `SEED_PLAYGROUND=true` only with a disposable local database for catalogue / PO / till / books demos. Keep it off in production. See [Playground seed](#playground-seed-disposable-local-demos).
+- **Playground dataset:** keep both seed flags false in production. See [Playground seed](#playground-seed-disposable-local-demos) for the isolated local setup.
 - **Object storage:** committed notes name the dedicated `firstout-dev` bucket in this project. Verify its current provider binding before any rename; never reuse Marrow `photos` / `photos-dev` or Marrow project buckets. On `firstout-api`: `BUCKET_NAME` / `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` reference `${{firstout-dev.*}}`; `AWS_ENDPOINT_URL_S3` uses the bucket provider’s configured S3 endpoint; `AWS_REGION=auto`. Keep `DATABASE_URL`, the Clerk configuration, and `COOKIE_SECURE` for historical-cookie cleanup. When those AWS vars are unset (local), uploads use `STORAGE_DIR`. Verify the live bucket binding before changing storage configuration.
 
 ## V2 shell (issue #530)
