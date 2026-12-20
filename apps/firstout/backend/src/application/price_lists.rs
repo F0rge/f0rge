@@ -45,8 +45,9 @@ pub fn set_archived(tx: &mut Tx<'_>, id: Uuid, is_archived: bool) -> Result<Pric
         is_archived,
         ..before.clone()
     };
-    let list = save(tx, &before, list)?;
-    with_price(tx, list)
+    save(tx, &before, list)?;
+    tx.checkpoint()?;
+    get(tx, id)
 }
 
 pub fn create(tx: &mut Tx<'_>, name: &str, till_require_listed_price: bool) -> Result<PricedList> {
@@ -79,8 +80,9 @@ pub fn update(
         till_require_listed_price: required,
         ..before.clone()
     };
-    let list = save(tx, &before, list)?;
-    with_price(tx, list)
+    save(tx, &before, list)?;
+    tx.checkpoint()?;
+    get(tx, id)
 }
 
 /// Refused while a customer has the list. Assigning it takes the same lock.

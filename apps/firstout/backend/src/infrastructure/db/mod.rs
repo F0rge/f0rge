@@ -50,6 +50,7 @@ pub mod price_lists;
 pub mod proformas;
 pub mod purchase_orders;
 pub mod quotes;
+pub mod record_workspace;
 pub mod records;
 pub mod reorder;
 pub mod repeating_invoices;

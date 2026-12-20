@@ -103,7 +103,10 @@ pub fn update(tx: &mut Tx<'_>, id: Uuid, change: &CustomerChange) -> Result<Cust
     change.apply_credit(&mut customer)?;
     let customer = save(tx, &before, customer)?;
     let reclassified = customer.price_classification != before.price_classification;
-    let mut account = with_balance(tx, customer)?;
+    // The top-level write is durable before building the response, which can fail.
+    // The workspace stages the matching record outcome in this same transaction.
+    tx.checkpoint()?;
+    let mut account = get(tx, id)?;
     if reclassified {
         account.drafts = draft_reprice::count(tx, id)?;
     }
@@ -129,8 +132,9 @@ pub fn set_archived(tx: &mut Tx<'_>, id: Uuid, is_archived: bool) -> Result<Cust
         is_archived,
         ..before.clone()
     };
-    let customer = save(tx, &before, customer)?;
-    with_balance(tx, customer)
+    save(tx, &before, customer)?;
+    tx.checkpoint()?;
+    get(tx, id)
 }
 
 fn find(tx: &mut Tx<'_>, id: Uuid) -> Result<Customer> {
