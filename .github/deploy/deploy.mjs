@@ -65,12 +65,12 @@ const hosts = {
     const { projectId, environmentId } = (await gql('query { projectToken { projectId environmentId } }')).projectToken;
     const { project } = await gql('query($id:String!){ project(id:$id){ services { edges { node { id name } } } } }', { id: projectId });
     const read = async (service, { inspect = false, checkReplicas = false } = {}) => {
-      const fields = inspect ? 'id status deploymentStopped meta' : 'id status';
+      const fields = inspect ? 'id createdAt status deploymentStopped meta' : 'id status';
       const { serviceInstance, environment } = await gql(
         `query($service:String!,$env:String!){
           serviceInstance(serviceId:$service,environmentId:$env){
             source { image } latestDeployment { ${fields} }
-            ${inspect ? 'activeDeployments { id status deploymentStopped meta }' : ''}
+            ${inspect ? `activeDeployments { ${fields} }` : ''}
             ${checkReplicas ? 'numReplicas' : ''}
           }
           ${checkReplicas ? 'environment(id:$env){ config(decryptVariables:false) }' : ''}

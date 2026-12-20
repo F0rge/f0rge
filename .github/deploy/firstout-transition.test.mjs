@@ -29,7 +29,7 @@ function rehearsal({
   digestMismatch, noTransitionApproval, forbidActive, attempt = '1', retiredCandidate = false,
   latestAttempt, latestService = 'api', wrongRegistryCommit, webFrom = from, noOpPatch = false, head = to,
   retirementProof = 'exact', reportDigest = digest, indexed = [], tagsUnavailable = false,
-  frontendAfterFailure,
+  frontendAfterFailure, inspectApi,
 } = {}) {
   const traces = [];
   const logs = [];
@@ -44,7 +44,10 @@ function rehearsal({
     const healthcheckPath = id === 'api' ? '/api/v1/ready' : '/healthz';
     const deploy = { startCommand, healthcheckPath, preDeployCommand: id === 'api' ? priorMigrations : [] };
     if (id === 'api' && priorMigrations === 'omit') delete deploy.preDeployCommand;
-    const deployment = { id: `${id}-old`, status: 'SUCCESS', deploymentStopped: false, meta: { imageDigest: reportDigest(id, commit), serviceManifest: { deploy } } };
+    const deployment = {
+      id: `${id}-old`, createdAt: '2026-12-19T12:34:56.923Z', status: 'SUCCESS', deploymentStopped: false,
+      meta: { imageDigest: reportDigest(id, commit), serviceManifest: { deploy } },
+    };
     records.set(deployment.id, deployment);
     return [id, { numReplicas: id === 'api' ? apiReplicas : 1, source: { image: pinnedFrom ? ref(id, commit) : image(id, commit) }, deploy, latestDeployment: deployment, activeDeployments: [deployment] }];
   }));
@@ -56,7 +59,7 @@ function rehearsal({
         isDeepStrictEqual(service.deploy, config.deploy)) return service.latestDeployment;
     const status = outcome(id, commit, kind);
     const deployment = {
-      id: `${id}-${++next}`, status, deploymentStopped: false,
+      id: `${id}-${++next}`, createdAt: new Date(Date.UTC(2026, 11, 20, 1, 0, next)).toISOString(), status, deploymentStopped: false,
       meta: { imageDigest: reportDigest(id, commit), serviceManifest: { deploy: config.deploy } },
     };
     records.set(deployment.id, deployment);
@@ -110,6 +113,13 @@ function rehearsal({
     if (query.includes('serviceInstance')) {
       if (query.includes('activeDeployments') && forbidActive) return { ok: false, status: 403, json: async () => ({}) };
       const data = { serviceInstance: structuredClone(services[variables.service]) };
+      if (variables.service === 'api' && inspectApi) {
+        inspectApi(data.serviceInstance, traces, exactReads);
+        if (!/activeDeployments\s*\{[^}]*createdAt/.test(query)) {
+          for (const deployment of data.serviceInstance.activeDeployments) delete deployment.createdAt;
+        }
+        if (!/latestDeployment\s*\{[^}]*createdAt/.test(query)) delete data.serviceInstance.latestDeployment?.createdAt;
+      }
       if (query.includes('environment(')) {
         assert.match(query, /environment\(id:\$env\)\s*\{\s*config\(decryptVariables:false\)/);
         assert.equal(variables.env, 'env');
@@ -216,6 +226,14 @@ function rehearsal({
 const stop = (m) => m.kind === 'stop';
 const patch = (id, commit) => (m) => m.kind === 'patch' && m.id === id && m.source.image.startsWith(image(id, commit));
 
+const history = { id: 'api-history', createdAt: '2026-11-08T18:39:15.633Z', status: 'FAILED', deploymentStopped: true };
+function showHistory(api) {
+  if (!api.latestDeployment || api.latestDeployment.status === 'REMOVED') {
+    api.activeDeployments = api.activeDeployments.filter(({ status }) => status !== 'REMOVED');
+    api.latestDeployment = { ...history };
+  }
+}
+
 test('transition: lost stop reply, old SUCCESS and no active writer; waits for teardown before proceeding', async () => {
   const sim = rehearsal({ fault: (m) => stop(m) && 'lost-stop-delayed' });
   await sim.result;
@@ -229,6 +247,157 @@ test('transition: empty active set and stale SUCCESS without REMOVED cannot laun
   await assert.rejects(sim.result, /recovery incomplete/);
   assert.deepEqual(sim.traces, [{ kind: 'stop', id: 'api-old' }]);
   assert.deepEqual(sim.running('api'), []);
+});
+
+test('transition: unknown writer ID or creation time blocks removal before losing the only API', async () => {
+  for (const invalid of [{ id: ' ' }, { id: ' api-old' }, { createdAt: undefined }, { createdAt: '2026-02-31T12:34:56.923Z' }]) {
+    const sim = rehearsal({ inspectApi: (api) => { Object.assign(api.activeDeployments[0], invalid); } });
+    await assert.rejects(sim.result, /API deployment ID and creation time/);
+    assert.deepEqual(sim.traces, []);
+  }
+});
+
+test('transition: history can first appear after exact removal or when restoring a rejected patch', async () => {
+  for (const clearLatestOnRemoval of [false, true]) {
+    for (const restore of [false, true]) {
+      const sim = rehearsal({
+        clearLatestOnRemoval,
+        inspectApi: (api, traces, reads) => {
+          if (reads.includes('api-old') && (!restore || traces.some(patch('api', RUST)))) showHistory(api);
+        },
+        fault: (m) => restore && patch('api', RUST)(m) && 'refused',
+      });
+      if (restore) await assert.rejects(sim.result, /previous deployments verified/);
+      else await sim.result;
+      assert.deepEqual(sim.running('api'), [digest('api', restore ? PY : RUST)]);
+      assert.equal(sim.maxWriters(), 1);
+    }
+  }
+});
+
+test('transition: a historical failure never replaces exact removal proof or an empty active set', async () => {
+  for (const active of [false, true]) {
+    const sim = rehearsal({
+      fault: (m) => !active && stop(m) && 'lost-stop-unconfirmed',
+      inspectApi: (api, traces) => {
+        if (!traces.some(stop)) return;
+        api.latestDeployment = { ...history };
+        api.activeDeployments = active ? [{ id: 'foreign-active', status: 'SUCCESS' }] : [];
+      },
+    });
+    await assert.rejects(sim.result, /recovery incomplete/);
+    if (!active) assert.ok(sim.exactReads.includes('api-old'));
+    assert.deepEqual(sim.traces, [{ kind: 'stop', id: 'api-old' }]);
+  }
+});
+
+test('transition: a different latest must be an older, explicitly stopped failure', async () => {
+  for (const invalid of [{ status: 'SUCCESS' }, { status: 'PENDING' }, { status: 'CRASHED' }, { deploymentStopped: false },
+    { deploymentStopped: undefined }, { id: '' }, { id: ' ' }, { id: ' foreign' }, { createdAt: null }, { createdAt: 'bad' },
+    { createdAt: '2026-02-31T00:00:00.000Z' }, { createdAt: '2026-11-08' },
+    { createdAt: '2026-12-19T12:34:56.923Z' }, { createdAt: '2026-12-21T00:00:00.000Z' }]) {
+    const sim = rehearsal({ inspectApi: (api, traces) => {
+      if (traces.some(stop)) api.latestDeployment = { ...history, ...invalid };
+    } });
+    await assert.rejects(sim.result, /recovery incomplete/);
+    assert.deepEqual(sim.traces, [{ kind: 'stop', id: 'api-old' }]);
+  }
+});
+
+test('transition: changed history, image or active set after a rejected patch prevents any second start', async () => {
+  for (const change of [
+    (api) => { api.latestDeployment.id = 'different-history'; },
+    (api) => { api.latestDeployment.deploymentStopped = false; },
+    (api) => { api.source.image = ref('api', NEXT); },
+    (api) => { api.activeDeployments = [{ id: 'foreign-active', status: 'SUCCESS' }]; },
+  ]) {
+    const sim = rehearsal({
+      fault: (m) => patch('api', RUST)(m) && 'retry',
+      inspectApi: (api, traces) => {
+        showHistory(api);
+        if (traces.some(patch('api', RUST))) change(api);
+      },
+    });
+    await assert.rejects(sim.result, /recovery incomplete/);
+    assert.deepEqual(sim.traces.map((m) => m.kind), ['stop', 'patch']);
+  }
+});
+
+test('transition: a delayed replacement is not confused with history after the configured image changes', async () => {
+  let delayed = false;
+  const sim = rehearsal({
+    inspectApi: (api, traces) => {
+      showHistory(api);
+      if (!delayed && traces.some(patch('api', RUST))) {
+        delayed = true;
+        api.latestDeployment = { ...history };
+        api.activeDeployments = [];
+      }
+    },
+    fault: (m) => patch('api', RUST)(m) && 'lost',
+  });
+  await sim.result;
+  assert.ok(delayed);
+  assert.deepEqual(sim.running('api'), [digest('api', RUST)]);
+  assert.deepEqual(sim.traces.map((m) => m.kind), ['stop', 'patch', 'patch']);
+});
+
+test('transition: an unrelated earlier or unidentified deployment cannot become a replacement candidate', async () => {
+  for (const invalid of [{ createdAt: history.createdAt }, { createdAt: null }, { id: ' ' }, { id: ' foreign' }]) {
+    const sim = rehearsal({
+      inspectApi: (api, traces) => {
+        showHistory(api);
+        if (traces.some(patch('api', RUST))) {
+          api.latestDeployment = { ...api.latestDeployment, id: 'foreign', status: 'FAILED', ...invalid };
+          api.activeDeployments = [];
+        }
+      },
+    });
+    await assert.rejects(sim.result, /recovery incomplete/);
+    assert.deepEqual(sim.traces.map((m) => m.kind), ['stop', 'patch']);
+  }
+});
+
+test('transition: a rejected patch can restore the exact stopped API despite a historical latest', async () => {
+  const sim = rehearsal({
+    inspectApi: showHistory, pinnedFrom: true,
+    fault: (m) => patch('api', RUST)(m) && 'refused',
+  });
+  await assert.rejects(sim.result, /previous deployments verified/);
+  assert.deepEqual(sim.traces.at(-1), { kind: 'redeploy', id: 'api-old' });
+  assert.deepEqual(sim.running('api'), [digest('api', PY)]);
+});
+
+test('transition: already retired candidate with an older failed latest must be confirmed by its exact ID', async () => {
+  for (const retirementProof of ['exact', 'missing', 'different-id']) {
+    const sim = rehearsal({
+      retiredCandidate: true, retirementProof, inspectApi: showHistory,
+      outcome: (id, commit) => id === 'api' && commit === RUST ? 'FAILED' : 'SUCCESS',
+    });
+    const proven = retirementProof === 'exact';
+    await assert.rejects(sim.result, proven ? /previous deployments verified/ : /recovery incomplete/);
+    assert.ok(sim.exactReads.includes('api-1'));
+    assert.deepEqual(sim.traces.filter(stop), [{ kind: 'stop', id: 'api-old' }]);
+    assert.deepEqual(sim.running('api'), proven ? [digest('api', PY)] : []);
+  }
+});
+
+test('transition: history can first appear while fencing a retired candidate or after its exact removal', async () => {
+  for (const afterProof of [false, true]) {
+    let retiredReads = 0;
+    const sim = rehearsal({
+      retiredCandidate: true,
+      inspectApi: (api, traces, reads) => {
+        if (api.latestDeployment === null && ++retiredReads > 1 && (!afterProof || reads.includes('api-1'))) showHistory(api);
+      },
+      outcome: (id, commit) => id === 'api' && commit === RUST ? 'FAILED' : 'SUCCESS',
+    });
+    await assert.rejects(sim.result, /previous deployments verified/);
+    assert.ok(retiredReads > 1);
+    assert.deepEqual(sim.exactReads, ['api-old', 'api-1']);
+    assert.deepEqual(sim.traces.filter(stop), [{ kind: 'stop', id: 'api-old' }]);
+    assert.deepEqual(sim.running('api'), [digest('api', PY)]);
+  }
 });
 
 test('transition: refusal to remove Python leaves its original deployment active', async () => {
@@ -414,6 +583,16 @@ for (const from of [PY, RUST]) {
   const to = from === PY ? RUST : PY;
   const direction = from === PY ? 'Python to Rust' : 'Rust to Python';
   const base = { from, to, recoverFrom: from === RUST ? RUST : '', pinnedFrom: true };
+
+  test(`transition: ${direction} proves exact removal when latest falls back to a stopped, older failure`, async () => {
+    const sim = rehearsal({ ...base, apiReplicas: null, inspectApi: showHistory, fault: (m) => stop(m) && 'lost' });
+    await sim.result;
+    assert.deepEqual(sim.exactReads, ['api-old']);
+    assert.deepEqual(sim.traces.filter(stop), [{ kind: 'stop', id: 'api-old' }]);
+    assert.deepEqual(sim.running('api'), [digest('api', to)]);
+    assert.deepEqual(sim.running('web'), [digest('web', to)]);
+    assert.equal(sim.maxWriters(), 1);
+  });
 
   test(`transition: ${direction} verifies regional replicas with null legacy count and no latest after removal`, async () => {
     const sim = rehearsal({ ...base, apiReplicas: null, clearLatestOnRemoval: true });
