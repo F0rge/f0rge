@@ -162,6 +162,115 @@ async fn fx_core_6_landing_persists_python_cost_at_a_rounding_tie() {
 }
 
 #[actix_web::test]
+async fn landing_rounds_once_on_the_way_to_storage() {
+    struct Shipment {
+        clearance: &'static str,
+        lines: &'static [(i64, &'static str, &'static str)],
+        receive: bool,
+    }
+
+    let shipments = [
+        Shipment {
+            clearance: "5.5550573082489146164978292325",
+            lines: &[(4, "0.0691", "0.0573"), (59, "0.1088", "0.0903")],
+            receive: true,
+        },
+        Shipment {
+            clearance: "5293916.468",
+            lines: &[
+                (350, "0.0001", "384.5088"),
+                (199, "0.0017", "6536.6488"),
+                (223, "0.0045", "17302.8938"),
+            ],
+            receive: false,
+        },
+        Shipment {
+            clearance: "77211.628",
+            lines: &[(72, "0.0007", "390.5213"), (176, "0.0005", "278.9438")],
+            receive: false,
+        },
+        Shipment {
+            clearance: "0.0080500000000000000000000001",
+            lines: &[(1, "1.00", "0.0101")],
+            receive: false,
+        },
+        Shipment {
+            clearance: "0.0080499999999999999999999999",
+            lines: &[(1, "1.00", "0.0100")],
+            receive: false,
+        },
+        Shipment {
+            clearance: "0.001",
+            lines: &[
+                (1, "0.0001", "0.0000"),
+                (999_999_999, "99999999999999.9999", "0.0000"),
+            ],
+            receive: false,
+        },
+    ];
+
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let supplier = create_supplier(&owner, "Precision supplier").await;
+    let location = app.location_id(&owner, "Kramerville").await;
+    for (index, shipment) in shipments.iter().enumerate() {
+        let mut lines = Vec::new();
+        let mut items = Vec::new();
+        for (line, &(qty, price, _)) in shipment.lines.iter().enumerate() {
+            let item = sku(&format!("LAND-PRECISION-{index}-{line}"))
+                .create(&owner)
+                .await;
+            lines.push(order_line(&item, qty, price));
+            items.push(item);
+        }
+        let order = raise_order(&owner, &supplier, json!(lines)).await;
+        ship_order(&owner, &order).await;
+        let form = landing_form(
+            "1",
+            ["PRECISION-FACTORY", "0.001", "USD"],
+            ["PRECISION-FREIGHT", "0.001", "ZAR"],
+            ["PRECISION-CLEARANCE", shipment.clearance, "ZAR"],
+        );
+        let landed = land_order(&owner, &order, &form).await.expect(200);
+        assert_eq!(landed["status"], "landed");
+        let landed = owner.get(&order_path(&order)).await.expect(200);
+        for (item, &(qty, _, expected)) in items.iter().zip(shipment.lines) {
+            let sku_id = text(&item["id"]);
+            let line = row(&landed["lines"], "sku_id", sku_id);
+            assert_eq!(
+                line["unit_cost_zar"], expected,
+                "shipment {index}, SKU {sku_id}, qty {qty}"
+            );
+            let land_cost = app.value(
+                "SELECT to_jsonb(new_cost_zar::text) AS value FROM unit_cost_audit
+                 WHERE po_id = $1::uuid AND po_line_id = $2::uuid AND source::text = 'land'",
+                &[text(&order["id"]), text(&line["id"])],
+            );
+            assert_eq!(
+                land_cost, expected,
+                "LAND audit, shipment {index}, SKU {sku_id}"
+            );
+        }
+        if shipment.receive {
+            receive_order(&owner, &order, &location).await.expect(200);
+            for (item, &(qty, _, expected)) in items.iter().zip(shipment.lines) {
+                let stock = inventory_row(&owner, text(&item["id"])).await;
+                let location_stock = row(&stock["locations"], "location_id", &location);
+                assert_eq!(location_stock["on_hand"].as_f64(), Some(qty as f64));
+                assert_eq!(location_stock["unit_cost_zar"], expected);
+                let line = row(&landed["lines"], "sku_id", text(&item["id"]));
+                let received_cost = app.value(
+                    "SELECT to_jsonb(new_cost_zar::text) AS value FROM unit_cost_audit
+                     WHERE po_id = $1::uuid AND po_line_id = $2::uuid AND source::text = 'receive'",
+                    &[text(&order["id"]), text(&line["id"])],
+                );
+                assert_eq!(received_cost, expected);
+            }
+        }
+    }
+}
+
+#[actix_web::test]
 async fn test_land_rejects_mixed_foreign_currencies_and_allows_corrected_retry() {
     let app = TestApp::new().await;
     let owner = app.owner().await;

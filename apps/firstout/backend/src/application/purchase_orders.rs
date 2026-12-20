@@ -13,7 +13,7 @@ use crate::{
     domain::{
         cost_audit::{CostChange, OrderLine as AuditLine, UnitCostAuditSource},
         error::{Error, Found, Result},
-        landed_cost::compute_landed_unit_costs,
+        landed_cost::{compute_landed_unit_costs, stored_unit_cost},
         numbering::DocumentType,
         page::{Page, PageParams},
         party_archive::assert_supplier_active,
@@ -362,8 +362,8 @@ pub fn land(
     let now = tx.now();
     let user_id = tx.user_id()?;
     let note = format!("Landed on {}", order.po_number);
-    for (index, (line, cost)) in lines.iter().zip(landed).enumerate() {
-        if cost <= Decimal::ZERO {
+    for (index, (line, wide_cost)) in lines.iter().zip(landed).enumerate() {
+        if wide_cost <= 0 {
             return Err(Error::validation("Computed unit cost must be positive"));
         }
         if index == 0 {
@@ -371,6 +371,7 @@ pub fn land(
             orders::land(tx, &order, fx, now)?;
         }
         let sku_id = line.row.sku_id.found("SKU not found")?;
+        let cost = stored_unit_cost(&wide_cost)?;
         orders::cost_line(tx, line.row.id, cost, now)?;
         cost_audit::record(
             tx,

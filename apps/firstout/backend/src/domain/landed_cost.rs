@@ -1,6 +1,6 @@
 //! Foreign amounts in rand, and what a purchase costs per unit once it has landed.
 
-use bigdecimal::BigDecimal;
+use bigdecimal::{BigDecimal, RoundingMode};
 use rust_decimal::Decimal;
 
 use super::{
@@ -36,16 +36,16 @@ pub fn compute_landed_unit_costs(
     factory_zar: Decimal,
     freight_zar: Decimal,
     clearance_zar: Decimal,
-) -> Result<Vec<Decimal>> {
+) -> Result<Vec<BigDecimal>> {
     let bills = [factory_zar, freight_zar, clearance_zar].map(wide_decimal);
-    let total_zar = in_context(in_context(&bills[0] + &bills[1]) + &bills[2]);
+    let total_zar = landing_context(landing_context(&bills[0] + &bills[1]) + &bills[2]);
     let weights: Vec<_> = lines
         .iter()
-        .map(|&(qty, amount)| in_context(wide_decimal(qty) * wide_decimal(amount)))
+        .map(|&(qty, amount)| landing_context(wide_decimal(qty) * wide_decimal(amount)))
         .collect();
-    let total_weight = weights
-        .iter()
-        .fold(BigDecimal::from(0), |sum, weight| in_context(sum + weight));
+    let total_weight = weights.iter().fold(BigDecimal::from(0), |sum, weight| {
+        landing_context(sum + weight)
+    });
     if total_weight <= 0 {
         // Python raises a ValueError here, which is a 500.
         return Err(Error::internal("Total line weight must be positive"));
@@ -59,22 +59,43 @@ pub fn compute_landed_unit_costs(
                     "Cannot allocate landed cost over zero units",
                 ));
             }
-            let share = in_context(weight / &total_weight);
-            let line_zar = in_context(share * &total_zar);
-            let unit_cost = in_context(line_zar / wide_decimal(qty));
-            unit_cost
-                .normalized()
-                .to_plain_string()
-                .parse()
-                .map_err(Error::internal)
+            let share = divide(weight, &total_weight);
+            let line_zar = landing_context(share * &total_zar);
+            Ok(divide(line_zar, &wide_decimal(qty)))
         })
         .collect()
+}
+
+/// Match PostgreSQL numeric(18, 4) without first rounding to rust_decimal's fractional limit.
+pub fn stored_unit_cost(amount: &BigDecimal) -> Result<Decimal> {
+    let rounded = amount
+        .with_scale_round(4, RoundingMode::HalfUp)
+        .to_plain_string();
+    Decimal::from_str_exact(&rounded).map_err(Error::internal)
+}
+
+fn landing_context(value: BigDecimal) -> BigDecimal {
+    if value.digits() > 28 {
+        in_context(value)
+    } else {
+        value
+    }
+}
+
+fn divide(left: BigDecimal, right: &BigDecimal) -> BigDecimal {
+    let preferred_scale = left.fractional_digit_count() - right.fractional_digit_count();
+    let quotient = left / right;
+    if quotient.digits() > 28 {
+        return in_context(quotient);
+    }
+    // An exact division keeps the operands' preferred scale when it can represent the result.
+    let exact = quotient.normalized();
+    landing_context(exact.with_scale(exact.fractional_digit_count().max(preferred_scale)))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::money::{HALF_UP, quantize};
 
     fn d(value: &str) -> Decimal {
         value.parse().unwrap()
@@ -96,7 +117,10 @@ mod tests {
         let costs = compute_landed_unit_costs(&lines, d("6330.25"), d("900"), d("99.99")).unwrap();
         let shown: Vec<String> = costs
             .into_iter()
-            .map(|cost| quantize(cost, 12, HALF_UP).to_string())
+            .map(|cost| {
+                cost.with_scale_round(12, RoundingMode::HalfUp)
+                    .to_plain_string()
+            })
             .collect();
         assert_eq!(shown, EXPECTED_COSTS);
         assert!(compute_landed_unit_costs(&[(d("1"), d("0"))], d("1"), d("0"), d("0")).is_err());
@@ -127,7 +151,7 @@ mod tests {
                 compute_landed_unit_costs(&lines, d(total), Decimal::ZERO, Decimal::ZERO).unwrap();
             let shown: Vec<_> = costs
                 .into_iter()
-                .map(|cost| quantize(cost, 4, HALF_UP).to_string())
+                .map(|cost| stored_unit_cost(&cost).unwrap().to_string())
                 .collect();
             assert_eq!(shown, expected);
         }
