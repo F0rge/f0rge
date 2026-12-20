@@ -1,6 +1,7 @@
 //! Streamable HTTP adapter for the official Rust MCP SDK.
 
 use std::{
+    collections::BTreeMap,
     io,
     rc::Rc,
     sync::{Arc, OnceLock},
@@ -27,7 +28,6 @@ use rmcp::{
         tower::{StreamableHttpServerConfig, StreamableHttpService},
     },
 };
-use serde::{Deserialize, Deserializer};
 use serde_json::{Map, Value, json, value::RawValue};
 use tokio::sync::{mpsc, oneshot};
 use uuid::Uuid;
@@ -135,32 +135,18 @@ fn parse_body<T: FromInput<Inner = T>>(
 /// Retain the exact, bounded JSON for a generated route's body before the SDK
 /// reads arguments as Values. A JSON null remains distinguishable from omission.
 fn raw_argument_body(payload: &[u8]) -> Option<Arc<RawValue>> {
-    fn present<'de, D: Deserializer<'de>>(
-        deserializer: D,
-    ) -> std::result::Result<Option<&'de RawValue>, D::Error> {
-        <&RawValue>::deserialize(deserializer).map(Some)
+    fn member<'a>(input: &'a [u8], key: &str) -> Option<&'a RawValue> {
+        // Decode member names and keep the last occurrence, like the SDK JSON
+        // map and Python. Borrow the selected value without decoding its tokens.
+        let mut map: BTreeMap<String, &RawValue> = serde_json::from_slice(input).ok()?;
+        map.remove(key)
     }
 
-    #[derive(Deserialize)]
-    struct Body<'a> {
-        #[serde(borrow, default, deserialize_with = "present")]
-        body: Option<&'a RawValue>,
-    }
-    #[derive(Deserialize)]
-    struct Arguments<T> {
-        arguments: T,
-    }
-    #[derive(Deserialize)]
-    struct Request<'a> {
-        #[serde(borrow)]
-        params: Arguments<Arguments<Body<'a>>>,
-    }
-    let rpc: Request<'_> = serde_json::from_slice(payload).ok()?;
-    rpc.params
-        .arguments
-        .arguments
-        .body
-        .map(|body| Arc::from(body.to_owned()))
+    let params = member(payload, "params")?;
+    let tool = member(params.get().as_bytes(), "arguments")?;
+    let action = member(tool.get().as_bytes(), "arguments")?;
+    let body = member(action.get().as_bytes(), "body")?;
+    Some(Arc::from(body.to_owned()))
 }
 
 fn registry() -> Result<&'static Registry> {
