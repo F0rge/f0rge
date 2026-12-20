@@ -13,13 +13,26 @@ use crate::support::{
         accounts::balance,
         customers::customer,
         laybys::layby_payload,
-        skus::priced_sku,
-        stock::{on_hand, put_on_hand, stocked_at_bedfordview},
+        skus::{opening_sku, priced_sku},
+        stock::{on_hand, put_on_hand},
         values::{dec, decimal},
     },
 };
 
 const LAYBYS: &str = "/api/v1/laybys";
+
+/// The layby journeys start with costed showroom stock. Purchasing and transfer paths
+/// have their own integration coverage.
+pub(crate) async fn stocked_layby_sku(
+    app: &TestApp,
+    owner: &Client,
+    reference: &str,
+    qty: i64,
+) -> (String, String) {
+    let bedford = app.location_id(owner, "Bedfordview").await;
+    let sku = opening_sku(owner, reference, &bedford, qty, "100.00", Some("1000.00")).await;
+    (sku["id"].as_str().unwrap().to_owned(), bedford)
+}
 
 async fn create_customer(owner: &Client) -> String {
     customer("Layby Customer").create_id(owner).await
@@ -37,7 +50,7 @@ fn path_of(layby: &Value, action: &str) -> String {
 async fn test_create_hold_stock_decreases_on_hand_and_posts_deposit() {
     let app = TestApp::new().await;
     let owner = app.owner().await;
-    let (sku_id, bedford_id) = stocked_at_bedfordview(&app, &owner, "LB-HOLD", 2).await;
+    let (sku_id, bedford_id) = stocked_layby_sku(&app, &owner, "LB-HOLD", 2).await;
     let customer_id = create_customer(&owner).await;
     let deposits_before = balance(&owner, "2300").await;
     assert_eq!(on_hand(&owner, &sku_id, &bedford_id).await, 2.0);
@@ -66,7 +79,7 @@ async fn test_create_hold_stock_decreases_on_hand_and_posts_deposit() {
 async fn test_payment_to_ready_then_complete() {
     let app = TestApp::new().await;
     let owner = app.owner().await;
-    let (sku_id, bedford_id) = stocked_at_bedfordview(&app, &owner, "LB-COMPLETE", 2).await;
+    let (sku_id, bedford_id) = stocked_layby_sku(&app, &owner, "LB-COMPLETE", 2).await;
     let customer_id = create_customer(&owner).await;
     let deposits_before = balance(&owner, "2300").await;
     let sales_before = balance(&owner, "4000").await;
@@ -124,7 +137,7 @@ async fn test_payment_to_ready_then_complete() {
 async fn test_no_hold_stock_decrements_on_complete() {
     let app = TestApp::new().await;
     let owner = app.owner().await;
-    let (sku_id, bedford_id) = stocked_at_bedfordview(&app, &owner, "LB-NOHOLD", 2).await;
+    let (sku_id, bedford_id) = stocked_layby_sku(&app, &owner, "LB-NOHOLD", 2).await;
     let customer_id = create_customer(&owner).await;
 
     let till = till_user(&app).await;
@@ -144,7 +157,7 @@ async fn test_no_hold_stock_decrements_on_complete() {
 async fn test_cancel_held_layby_restores_stock_and_reverses_deposits() {
     let app = TestApp::new().await;
     let owner = app.owner().await;
-    let (sku_id, bedford_id) = stocked_at_bedfordview(&app, &owner, "LB-CANCEL", 2).await;
+    let (sku_id, bedford_id) = stocked_layby_sku(&app, &owner, "LB-CANCEL", 2).await;
     let customer_id = create_customer(&owner).await;
     let deposits_before = balance(&owner, "2300").await;
 
@@ -169,7 +182,7 @@ async fn test_cancel_held_layby_restores_stock_and_reverses_deposits() {
 async fn test_hold_blocked_during_stocktake() {
     let app = TestApp::new().await;
     let owner = app.owner().await;
-    let (sku_id, bedford_id) = stocked_at_bedfordview(&app, &owner, "LB-LOCK", 2).await;
+    let (sku_id, bedford_id) = stocked_layby_sku(&app, &owner, "LB-LOCK", 2).await;
     let customer_id = create_customer(&owner).await;
     owner
         .post("/api/v1/stocktakes", json!({"location_id": bedford_id}))
@@ -191,7 +204,7 @@ async fn test_hold_blocked_during_stocktake() {
 async fn test_deposit_over_total_rejected_and_complete_while_open_conflicts() {
     let app = TestApp::new().await;
     let owner = app.owner().await;
-    let (sku_id, bedford_id) = stocked_at_bedfordview(&app, &owner, "LB-VALID", 2).await;
+    let (sku_id, bedford_id) = stocked_layby_sku(&app, &owner, "LB-VALID", 2).await;
     let customer_id = create_customer(&owner).await;
 
     let till = till_user(&app).await;

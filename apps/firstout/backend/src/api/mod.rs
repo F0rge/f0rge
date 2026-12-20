@@ -42,6 +42,7 @@ pub mod clerk_webhooks;
 pub mod cost_audit;
 pub mod credit_notes;
 pub mod curated_catalogue;
+pub mod customer_portal;
 pub mod customers;
 pub mod document_intake;
 pub mod health;
@@ -49,16 +50,19 @@ pub mod home;
 pub mod inventory;
 pub mod journal_import;
 pub mod journals;
+pub mod laybys;
 pub mod locations;
 pub mod payments;
 pub mod price_lists;
 pub mod proformas;
 pub mod purchase_orders;
+pub mod quotes;
 pub mod records;
 pub mod reorder;
 pub mod repeating_invoices;
 pub mod reports;
 pub mod roles;
+pub mod sales_orders;
 pub mod sales_staff;
 pub mod search;
 pub mod settings;
@@ -91,6 +95,7 @@ pub fn configure(cfg: &mut ServiceConfig<'_>) {
         .configure(cost_audit::configure)
         .configure(credit_notes::configure)
         .configure(curated_catalogue::configure)
+        .configure(customer_portal::configure)
         .configure(customers::configure)
         .configure(document_intake::configure)
         .configure(health::configure)
@@ -98,16 +103,19 @@ pub fn configure(cfg: &mut ServiceConfig<'_>) {
         .configure(inventory::configure)
         .configure(journal_import::configure)
         .configure(journals::configure)
+        .configure(laybys::configure)
         .configure(locations::configure)
         .configure(payments::configure)
         .configure(price_lists::configure)
         .configure(proformas::configure)
         .configure(purchase_orders::configure)
+        .configure(quotes::configure)
         .configure(records::configure)
         .configure(reorder::configure)
         .configure(repeating_invoices::configure)
         .configure(reports::configure)
         .configure(roles::configure)
+        .configure(sales_orders::configure)
         .configure(sales_staff::configure)
         .configure(search::configure)
         .configure(settings::configure)

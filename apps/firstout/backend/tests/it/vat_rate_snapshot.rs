@@ -13,9 +13,7 @@ use crate::support::{
         customers::create_customer,
         invoices::create_invoice,
         ledger::{id_of, post_empty},
-        purchasing::receive,
-        skus::set_retail_price,
-        stock::stocked_at_bedford,
+        skus::opening_sku,
         values::{dec, decimal},
         vat201::set_vat_rate,
     },
@@ -79,8 +77,16 @@ async fn test_reprint_and_credit_note_keep_the_invoice_rate() {
 async fn test_quote_to_order_to_invoice_keeps_the_quote_rate() {
     let app = TestApp::new().await;
     let owner = app.owner().await;
-    let item = receive(&app, &owner, "VAT-SNAP-QT", 1, "Kramerville").await;
-    set_retail_price(&owner, id_of(&item), "1000.00").await;
+    let location_id = app.location_id(&owner, "Kramerville").await;
+    let item = opening_sku(
+        &owner,
+        "VAT-SNAP-QT",
+        &location_id,
+        1,
+        "100.00",
+        Some("1000.00"),
+    )
+    .await;
     let customer = owner
         .post(
             "/api/v1/customers",
@@ -99,7 +105,6 @@ async fn test_quote_to_order_to_invoice_keeps_the_quote_rate() {
 
     change_rate(&owner, "0.16").await;
 
-    let location_id = app.location_id(&owner, "Kramerville").await;
     let order = owner
         .post(
             &format!("/api/v1/quotes/{}/accept", id_of(&quote)),
@@ -131,7 +136,7 @@ async fn assert_invoiced_at_15_percent(client: &Client, document: &Value) {
 async fn test_layby_completion_invoices_at_the_rate_it_was_concluded_at() {
     let app = TestApp::new().await;
     let owner = app.owner().await;
-    let (sku_id, bedford) = stocked_at_bedford(&app, &owner, "VAT-SNAP-LB", 2).await;
+    let (sku_id, bedford) = super::laybys::stocked_layby_sku(&app, &owner, "VAT-SNAP-LB", 2).await;
     let customer = create_customer(&owner, "Layby Customer").await;
     let till = app.staff("till-s6-lb@example.com", "till").await;
     let layby = till
