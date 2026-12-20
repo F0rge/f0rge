@@ -20,9 +20,10 @@ const ref = (id, commit) => `${image(id, commit)}@${digest(id, commit)}`;
 const reply = (data, status = 200) => ({ ok: status < 400, status, json: async () => ({ data }) });
 
 function rehearsal({
-  from = PY, to = RUST, recoverFrom = '', refName = 'refs/heads/main', event = 'workflow_dispatch',
+  from = PY, to = RUST, recoverFrom = '', refName = 'refs/heads/main', event = recoverFrom ? 'workflow_dispatch' : 'push',
   fault = () => undefined, outcome = () => 'SUCCESS', missing, ready = {}, activeMismatch,
-  approved = PY, apiReplicas = 1, pinnedFrom = false, priorMigrations = [], legacyPolicy = BASELINE, digestMismatch, noTransitionApproval, forbidActive,
+  approved = PY, apiReplicas = 1, pinnedFrom = false, priorMigrations = [], legacyPolicy = BASELINE, digestMismatch, noTransitionApproval, forbidActive, attempt = '1', retiredCandidate = false,
+  latestAttempt, wrongRegistryCommit, webFrom = from,
 } = {}) {
   const traces = [];
   const logs = [];
@@ -30,12 +31,14 @@ function rehearsal({
   let next = 0;
   let maxWriters = 0;
   const services = Object.fromEntries(['api', 'web'].map((id) => {
+    const commit = id === 'api' ? from : webFrom;
     const startCommand = id === 'api' ? from === PY ? pythonStart : null : webStart;
     const healthcheckPath = id === 'api' ? '/api/v1/ready' : '/healthz';
     const deploy = { startCommand, healthcheckPath, preDeployCommand: id === 'api' ? priorMigrations : [] };
-    const deployment = { id: `${id}-old`, status: 'SUCCESS', deploymentStopped: false, meta: { imageDigest: digest(id, from), serviceManifest: { deploy } } };
+    if (id === 'api' && priorMigrations === 'omit') delete deploy.preDeployCommand;
+    const deployment = { id: `${id}-old`, status: 'SUCCESS', deploymentStopped: false, meta: { imageDigest: digest(id, commit), serviceManifest: { deploy } } };
     records.set(deployment.id, deployment);
-    return [id, { numReplicas: id === 'api' ? apiReplicas : 1, source: { image: pinnedFrom ? ref(id, from) : image(id, from) }, deploy, latestDeployment: deployment, activeDeployments: [deployment] }];
+    return [id, { numReplicas: id === 'api' ? apiReplicas : 1, source: { image: pinnedFrom ? ref(id, commit) : image(id, commit) }, deploy, latestDeployment: deployment, activeDeployments: [deployment] }];
   }));
   const present = (id) => services[id].activeDeployments.filter((d) => !d.deploymentStopped && d.status !== 'REMOVED');
   const launch = (id, config, kind) => {
@@ -56,8 +59,24 @@ function rehearsal({
       maxWriters = Math.max(maxWriters, present('api').length);
     }
     if (status === 'SUCCESS') service.activeDeployments = [deployment];
+    if (retiredCandidate && id === 'api' && commit === to && status === 'FAILED') {
+      retireOnRead = () => {
+        deployment.status = 'REMOVED';
+        service.latestDeployment = null;
+      };
+    }
     return deployment;
   };
+  let retireOnRead;
+  if (latestAttempt) {
+    const deployment = {
+      id: 'api-terminal', status: latestAttempt, deploymentStopped: false,
+      meta: { imageDigest: digest('api', NEXT), serviceManifest: { deploy: services.api.deploy } },
+    };
+    services.api.source.image = ref('api', NEXT);
+    services.api.latestDeployment = deployment;
+    records.set(deployment.id, deployment);
+  }
   if (activeMismatch) services.api.activeDeployments[0] = { ...services.api.latestDeployment, id: 'foreign-active' };
   if (digestMismatch) services.api.latestDeployment.meta.imageDigest = digest('api', NEXT);
   const simulate = async (url, init) => {
@@ -72,7 +91,12 @@ function rehearsal({
     if (query.includes('project(')) return reply({ project: { services: { edges: ['api', 'web'].map((id) => ({ node: { id, name: `firstout-${id === 'web' ? 'frontend' : id}` } })) } } });
     if (query.includes('serviceInstance')) {
       if (query.includes('activeDeployments') && forbidActive) return { ok: false, status: 403, json: async () => ({}) };
-      return reply({ serviceInstance: structuredClone(services[variables.service]) });
+      const response = reply({ serviceInstance: structuredClone(services[variables.service]) });
+      if (variables.service === 'api' && retireOnRead) {
+        retireOnRead();
+        retireOnRead = undefined;
+      }
+      return response;
     }
     if (query.includes('deploymentEvents')) return reply({ deploymentEvents: { edges: [] } });
     if (query.includes('deployment(id:')) return reply({ deployment: structuredClone(records.get(variables.id)) });
@@ -125,16 +149,20 @@ function rehearsal({
   const result = deploy({
     app: 'firstout', commit: to, recoverFrom, root: new URL('../..', import.meta.url).pathname,
     env: {
-      RAILWAY_TOKEN: 'synthetic', GITHUB_REF: refName, GITHUB_EVENT_NAME: event, GITHUB_SHA: NEXT,
+      RAILWAY_TOKEN: 'synthetic', GITHUB_REF: refName, GITHUB_EVENT_NAME: event, GITHUB_SHA: to, GITHUB_RUN_ATTEMPT: attempt,
       FIRSTOUT_PYTHON_RECOVERY_COMMIT: approved, FIRSTOUT_PYTHON_API_DIGEST: digest('api', PY),
-      FIRSTOUT_PYTHON_FRONTEND_DIGEST: digest('web', PY), FIRSTOUT_TRANSITION_APPROVED: noTransitionApproval ? '' : 'true',
+      FIRSTOUT_PYTHON_FRONTEND_DIGEST: digest('web', PY),
+      FIRSTOUT_API_DIGEST: digest('api', to), FIRSTOUT_FRONTEND_DIGEST: digest('web', to),
       DEPLOY_TIMEOUT_SECONDS: '30',
     },
-    revision: (commit) => ({ runtime: commit === PY ? 'python' : 'rust', schema: legacyPolicy }),
+    revision: Object.assign((commit) => ({ runtime: commit === PY ? 'python' : 'rust', schema: legacyPolicy }),
+      { isCutover: (commit) => commit === to && !noTransitionApproval }),
     inspectImage: (reference) => {
-      if (reference === missing) throw new Error('missing image');
-      const commit = reference.match(/:([a-f0-9]{40})(?:@|$)/)[1];
-      return [digest(reference.includes('backend') ? 'api' : 'web', commit)];
+      if (reference === missing || missing?.includes('@') && reference.endsWith('@' + missing.split('@')[1])) throw new Error('missing image');
+      const id = reference.includes('backend') ? 'api' : 'web';
+      const pin = reference.split('@')[1];
+      const commit = pin?.slice(8, 48) ?? reference.match(/:([a-f0-9]{40})$/)[1];
+      return { digests: [digest(id, commit)], commit: wrongRegistryCommit ?? commit };
     },
     fetch: simulate,
     sleep: async () => deferred.splice(0).forEach((fn) => fn()),
@@ -288,13 +316,14 @@ for (const [label, args] of Object.entries({
   'ordinary dispatch of a Python commit': { recoverFrom: '' },
   'wrong expected Rust commit': { recoverFrom: NEXT },
   'unapproved Python commit': { approved: NEXT },
-  'missing Python frontend image': { missing: image('web', PY) },
+  'missing Python frontend digest': { missing: ref('web', PY) },
   'schema ahead of baseline': { ready: { schema_revision: '00000000000001' } },
   'policy ahead of baseline': { legacyPolicy: '00000000000001' },
   'multiple API replicas': { apiReplicas: 2 },
   'different active deployment': { activeMismatch: true },
   'different running image digest': { digestMismatch: true },
-  'transition capability unapproved': { noTransitionApproval: true },
+  'wrong OCI source commit': { wrongRegistryCommit: NEXT },
+  'recovery rerun': { attempt: '2' },
 })) {
   test(`transition: ${label} is rejected before any mutation`, async () => {
     const sim = rehearsal({ from: RUST, to: PY, recoverFrom: RUST, ...args });
@@ -303,13 +332,65 @@ for (const [label, args] of Object.entries({
   });
 }
 
+test('transition: exact retired candidate permits recovery with no latest deployment', async () => {
+  const sim = rehearsal({ retiredCandidate: true, outcome: (id, commit) => id === 'api' && commit === RUST ? 'FAILED' : 'SUCCESS' });
+  await assert.rejects(sim.result, /previous deployments verified/);
+  assert.deepEqual(sim.running('api'), [digest('api', PY)]);
+  assert.equal(sim.traces.filter(stop).length, 1);
+});
+
+test('transition: omitted migration setting on an already pinned snapshot uses the known-good redeploy', async () => {
+  const sim = rehearsal({ pinnedFrom: true, priorMigrations: 'omit', fault: (m) => patch('api', RUST)(m) && 'refused' });
+  await assert.rejects(sim.result, /previous deployments verified/);
+  assert.equal(sim.traces.filter((m) => m.kind === 'redeploy').length, 1);
+  assert.deepEqual(sim.running('api'), [digest('api', PY)]);
+});
+
+test('rolling: terminal failed latest does not displace the healthy Rust origin', async () => {
+  const sim = rehearsal({ from: RUST, to: 'd'.repeat(40), latestAttempt: 'FAILED' });
+  await sim.result;
+  assert.equal(sim.traces.filter(stop).length, 0);
+  assert.deepEqual(sim.running('api'), [digest('api', 'd'.repeat(40))]);
+});
+
+test('rolling: pending latest and a mixed-runtime origin pair are refused', async () => {
+  for (const options of [{ latestAttempt: 'DEPLOYING' }, { webFrom: PY }]) {
+    const sim = rehearsal({ from: RUST, to: NEXT, ...options });
+    await assert.rejects(sim.result);
+    assert.deepEqual(sim.traces, []);
+  }
+});
+
+test('transition: later pushes and reruns cannot recross after restoration; a new reviewed push can', async () => {
+  for (const options of [{ noTransitionApproval: true }, { attempt: '2' }, { event: 'workflow_dispatch' }]) {
+    const sim = rehearsal({ pinnedFrom: true, ...options });
+    await assert.rejects(sim.result, /reviewed cutover/);
+    assert.deepEqual(sim.traces, []);
+  }
+  await rehearsal({ pinnedFrom: true }).result;
+});
+
+test('transition: approved Python digests survive Python tag loss', async () => {
+  const sim = rehearsal({ from: RUST, to: PY, recoverFrom: RUST, missing: image('web', PY) });
+  await sim.result;
+  assert.deepEqual(sim.running('web'), [digest('web', PY)]);
+});
+
+test('transition: unresolved frontend start keeps the new API pending pair reconciliation', async () => {
+  const sim = rehearsal({ fault: (m) => patch('web', RUST)(m) && 'unknown' });
+  await assert.rejects(sim.result, /recovery incomplete/);
+  assert.deepEqual(sim.running('api'), [digest('api', RUST)]);
+  assert.deepEqual(sim.running('web'), [digest('web', PY)]);
+  assert.equal(sim.traces.filter(stop).length, 1);
+});
+
 test('transition: classify only reviewed first-parent commits without a historical checkout', (t) => {
   const root = mkdtempSync(join(tmpdir(), 'firstout-release-history-'));
   t.after(() => rmSync(root, { force: true, recursive: true }));
   const git = (...args) => execFileSync('git', ['-C', root, ...args], { encoding: 'utf8' }).trim();
   const backend = join(root, 'apps/firstout/backend');
-  const config = (startCommand, preDeployCommand) => JSON.stringify({
-    metadata: { deploy: { services: [{ name: 'firstout-api', startCommand, preDeployCommand, healthcheckPath: '/api/v1/ready' }] } },
+  const config = (startCommand, preDeployCommand, runtimeTransition) => JSON.stringify({
+    metadata: { deploy: { services: [{ name: 'firstout-api', startCommand, preDeployCommand, runtimeTransition, healthcheckPath: '/api/v1/ready' }] } },
   });
   git('init', '-q', '-b', 'main');
   git('config', 'user.email', 'synthetic@example.test');
@@ -327,7 +408,7 @@ test('transition: classify only reviewed first-parent commits without a historic
   const python = git('rev-parse', 'HEAD');
   const side = git('commit-tree', git('rev-parse', 'HEAD^{tree}'), '-p', python, '-m', 'Side commit');
   mkdirSync(join(backend, 'db'));
-  writeFileSync(join(backend, 'project.json'), config(undefined, '/app/release'));
+  writeFileSync(join(backend, 'project.json'), config(undefined, '/app/release', 1));
   writeFileSync(join(backend, 'db/release_policy.json'), JSON.stringify({ target_revision: BASELINE }));
   git('add', '.');
   const merged = git('commit-tree', git('write-tree'), '-p', python, '-p', side, '-m', 'Rust');
@@ -338,6 +419,15 @@ test('transition: classify only reviewed first-parent commits without a historic
   assert.deepEqual(revision(python), { runtime: 'python', schema: BASELINE });
   assert.deepEqual(revision(merged), { runtime: 'rust', schema: BASELINE });
   assert.equal(git('rev-parse', 'HEAD'), merged);
+  assert.equal(revision.isCutover(merged), true, 'the SHA is generated by the squash, after the configuration is reviewed');
+  const later = git('commit-tree', git('write-tree'), '-p', merged, '-m', 'Ordinary Rust change');
+  git('update-ref', 'HEAD', later, merged);
+  assert.equal(mainRevisions(root, { GITHUB_SHA: later }).isCutover(later), false);
+  writeFileSync(join(backend, 'project.json'), config(undefined, '/app/release', 2));
+  git('add', '.');
+  const reauthorized = git('commit-tree', git('write-tree'), '-p', later, '-m', 'Reviewed reauthorization');
+  git('update-ref', 'HEAD', reauthorized, later);
+  assert.equal(mainRevisions(root, { GITHUB_SHA: reauthorized }).isCutover(reauthorized), true);
 });
 
 test('transition: manifest proof prefers the amd64 child and tolerates build attestations', () => {
@@ -348,6 +438,13 @@ test('transition: manifest proof prefers the amd64 child and tolerates build att
     { digest: digest('web', RUST), platform: { os: 'unknown', architecture: 'unknown' } },
   ];
   assert.deepEqual(manifestDigests({ digest: index, manifests: entries }), [amd64, index]);
-  assert.deepEqual(manifestDigests({ digest: amd64 }), [amd64]);
+  assert.deepEqual(manifestDigests({ digest: amd64 }, { os: 'linux', architecture: 'amd64' }), [amd64]);
   assert.throws(() => manifestDigests({ digest: index, manifests: entries.slice(1) }), /linux\/amd64/);
+});
+
+test('transition: a single manifest requires Linux amd64 image configuration', () => {
+  const manifest = { digest: digest('api', RUST) };
+  assert.deepEqual(manifestDigests(manifest, { os: 'linux', architecture: 'amd64' }), [manifest.digest]);
+  assert.throws(() => manifestDigests(manifest), /linux\/amd64/);
+  assert.throws(() => manifestDigests(manifest, { os: 'linux', architecture: 'arm64' }), /linux\/amd64/);
 });

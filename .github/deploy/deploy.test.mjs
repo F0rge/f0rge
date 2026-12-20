@@ -164,6 +164,38 @@ for (const app of ['daskasas', 'marrow']) {
   });
 }
 
+test('Railway: an unbound DasKasas patch never claims rollback from stale service settings', async () => {
+  const root = new URL('../..', import.meta.url).pathname;
+  const old = image('daskasas-commerce', OLD);
+  const logs = [];
+  let writes = 0;
+  let latest = { id: 'old', status: 'SUCCESS' };
+  let configured = old;
+  let publishLate;
+  const fetch = async (_url, init) => {
+    const { query } = JSON.parse(init.body);
+    if (query.includes('projectToken')) return reply({ data: { projectToken: { projectId: 'p', environmentId: 'e' } } });
+    if (query.includes('project(')) return reply({ data: { project: { services: { edges: ['storefront-commerce', 'storefront'].map((name) => ({ node: { id: name, name } })) } } } });
+    if (query.includes('serviceInstance')) return reply({ data: { serviceInstance: { source: { image: configured }, latestDeployment: latest } } });
+    assert.match(query, /environmentPatchCommit/);
+    writes += 1;
+    assert.equal(init.signal, undefined, 'ordinary mutations retain their pre-change timeout behavior');
+    publishLate = () => {
+      latest = { id: 'late', status: 'SUCCESS' };
+      configured = image('daskasas-commerce', NEW);
+    };
+    throw new Error('transport failed after acceptance');
+  };
+  await assert.rejects(deploy({
+    app: 'daskasas', commit: NEW, root, env: { RAILWAY_TOKEN: 'synthetic', DEPLOY_TIMEOUT_SECONDS: '30' },
+    fetch, sleep: async () => {}, log: (line) => logs.push(line),
+  }), /recovery incomplete/);
+  assert.equal(writes, 1);
+  assert.doesNotMatch(logs.join(' '), /already running/);
+  publishLate();
+  assert.equal(configured, image('daskasas-commerce', NEW));
+});
+
 test('Railway: a service already running the commit is left alone', async () => {
   const calls = [];
   const provider = railway({}, calls);

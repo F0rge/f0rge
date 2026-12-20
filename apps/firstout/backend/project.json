@@ -81,7 +81,7 @@
           "name": "firstout-api",
           "healthcheckPath": "/api/v1/ready",
           "preDeployCommand": "/app/release",
-          "runtimeTransition": true
+          "runtimeTransition": 1
         }
       ],
       "check": {

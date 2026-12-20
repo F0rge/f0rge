@@ -29,7 +29,7 @@ const hosts = {
         method: 'POST',
         headers: { 'content-type': 'application/json', 'project-access-token': env.RAILWAY_TOKEN },
         body: JSON.stringify({ query, variables }),
-        signal,
+        signal: signal ?? undefined,
       });
       const body = await res.json().catch(() => ({}));
       if (!res.ok || body.errors || !body.data) {
@@ -40,7 +40,8 @@ const hosts = {
         // A transport error, a 5xx, or a GraphQL error with uncertain effect is never
         // permission to issue another start request. Only an explicit rejection is.
         error.retryable = res.status === 429;
-        error.retryAfter = Number(res.headers?.get('retry-after')) || 0;
+        const after = res.headers?.get('retry-after')?.trim() ?? '';
+        error.retryAfter = /^\d+$/.test(after) ? Number(after) : Math.max(0, Math.ceil((Date.parse(after) - Date.now()) / 1000)) || 0;
         error.rejected = !body.data && (unauthorised || error.retryable || [401, 403].includes(res.status) ||
           (body.errors?.length && body.errors.every(({ extensions }) =>
             ['FORBIDDEN', 'UNAUTHENTICATED', 'GRAPHQL_PARSE_FAILED', 'GRAPHQL_VALIDATION_FAILED', 'BAD_USER_INPUT'].includes(extensions?.code))));
@@ -54,12 +55,12 @@ const hosts = {
     const read = async (service, inspect = false) => {
       const fields = inspect ? 'id status deploymentStopped meta' : 'id status';
       const { serviceInstance } = await gql(
-        `query($service:String!,$env:String!){ serviceInstance(serviceId:$service,environmentId:$env){ source { image } latestDeployment { ${fields} } ${inspect ? 'numReplicas activeDeployments { id status deploymentStopped }' : ''} } }`,
+        `query($service:String!,$env:String!){ serviceInstance(serviceId:$service,environmentId:$env){ source { image } latestDeployment { ${fields} } ${inspect ? 'numReplicas activeDeployments { id status deploymentStopped meta }' : ''} } }`,
         { service, env: environmentId },
       );
       return { image: serviceInstance.source?.image ?? undefined, deployment: serviceInstance.latestDeployment, active: serviceInstance.activeDeployments, replicas: serviceInstance.numReplicas };
     };
-    const patchImage = async (id, service, image, rollback) => {
+    const patchImage = async (id, service, image, rollback, bounded = false) => {
       const patch = {
         services: {
           [id]: {
@@ -75,6 +76,7 @@ const hosts = {
       return (await gql(
         'mutation($env:String!,$patch:EnvironmentConfig!,$message:String!){ environmentPatchCommit(environmentId:$env,patch:$patch,commitMessage:$message,skipDeploys:false) }',
         { env: environmentId, patch, message: `${rollback ? 'Roll back' : 'Release'} ${service.name} ${image.split(/[:@]/).pop().slice(0, 12)}` },
+        bounded ? AbortSignal.timeout(REQUEST_SECONDS * 1000) : null,
       )).environmentPatchCommit;
     };
     const ids = new Map(project.services.edges.map(({ node }) => [node.name, node.id]));
@@ -98,15 +100,34 @@ const hosts = {
           if (now.deployment?.status === 'SUCCESS') return null;
           throw new Error(`${service.name} is already set to ${image}, but its latest deployment is ${now.deployment?.status ?? 'missing'}; redeploy it on Railway`);
         }
-        await patchImage(id, service, image, rollback);
-        return { before: now.deployment?.id };
+        const handle = { before: now.deployment?.id, image, uncertain: true };
+        try {
+          handle.acknowledged = Boolean(await patchImage(id, service, image, rollback));
+        } catch (error) {
+          if (error.rejected) throw error;
+          // A lost response can precede observable source or deployment changes.
+        }
+        return handle;
       },
       async status(id, handle) {
-        const { deployment } = await read(id);
-        if (!deployment || deployment.id === handle.before) return 'pending';
+        const { deployment, image } = await read(id);
+        if (!deployment || deployment.id === handle.before || image !== handle.image) return 'pending';
+        if (handle.conflict || (handle.seen && handle.seen.id !== deployment.id)) {
+          handle.conflict = true;
+          handle.uncertain = true;
+          return 'pending';
+        }
         handle.seen = deployment;
-        if (deployment.status === 'SUCCESS') return 'ok';
-        return ['FAILED', 'CRASHED', 'REMOVED', 'SKIPPED'].includes(deployment.status) ? 'failed' : 'pending';
+        if (handle.acknowledged) handle.uncertain = false;
+        if (deployment.status === 'SUCCESS') {
+          handle.uncertain = false;
+          return 'ok';
+        }
+        if (['FAILED', 'CRASHED', 'REMOVED', 'SKIPPED'].includes(deployment.status)) {
+          handle.uncertain = false;
+          return 'failed';
+        }
+        return 'pending';
       },
       async report(id, { seen }) {
         if (!seen) return 'Railway showed no new deployment';
@@ -230,25 +251,20 @@ export async function deploy({
     throw new Error(`${missing.map((service) => service.name).join(', ')} not found on ${entry.host} for App ${app}; nothing was released`);
 
   const timeout = Math.min(900, Math.max(10, Number(env.DEPLOY_TIMEOUT_SECONDS) || 900));
-  let rollingBackend;
   if (services.some((service) => service.runtimeTransition) || recoverFrom) {
     if (app !== 'firstout' || entry.host !== 'railway')
       throw new Error('Runtime transition is supported only for Firstout on Railway');
-    rollingBackend = await firstoutTransition({ commit, recoverFrom, root, env, host, ids, services, fetch, sleep, log, timeout, inspectImage, revision });
-    if (!rollingBackend) return;
-    rollingBackend.service.startCommand = rollingBackend.config.startCommand;
+    return firstoutTransition({ commit, recoverFrom, root, env, host, ids, services, fetch, sleep, log, timeout, inspectImage, revision });
   }
   const touched = []; // { service, previous }: what to put back, recorded before each change
   const unhealthy = []; // { service, handle }: what to ask the Host about once everything is put back
   const release = async (service, image, rollback = false) => {
     const id = ids.get(service.name);
     const now = await host.read(id);
-    if (!rollback && rollingBackend && service.name === rollingBackend.service.name &&
-        (now.image !== rollingBackend.state.image || now.deployment?.id !== rollingBackend.deployment.id ||
-          now.deployment.status !== 'SUCCESS'))
-      throw new Error('Firstout API changed after Rust release preflight');
-    if (!rollback) touched.push({ service, previous: now.image });
+    const touch = { service, previous: now.image };
+    if (!rollback) touched.push(touch);
     const handle = await host.start(id, service, image, rollback, now);
+    touch.handle = handle;
     if (!handle) return log(`${service.name}: already running ${image}`);
     log(`${service.name}: ${rollback ? 'putting back' : 'releasing'} ${image}`);
     unhealthy.push({ service, handle });
@@ -262,6 +278,7 @@ export async function deploy({
       }
       if (status === 'failed') throw new Error(`${service.name} failed to become healthy on ${image}`);
     }
+    if (handle.uncertain) throw new Error(`${service.name} has an unresolved Railway request for ${image}`);
     throw new Error(`${service.name} was not healthy within ${timeout}s on ${image}`);
   };
 
@@ -270,19 +287,28 @@ export async function deploy({
     log(`Released ${app} at ${commit}`);
   } catch (error) {
     log(`Release of ${app} failed: ${error.message}`);
-    for (const { service, previous } of touched.reverse()) {
+    let incomplete = false;
+    for (const { service, previous, handle } of touched.reverse()) {
+      if (handle?.uncertain) {
+        incomplete = true;
+        log(`${service.name}: recovery incomplete; reconcile the unresolved Railway request before another start`);
+        continue;
+      }
       if (!previous || previous === service.image) {
         log(`${service.name}: ran no other image before this Release; left as it is`);
         continue;
       }
-      await release(service, previous, true).catch((rollbackError) => log(`${service.name}: rollback failed: ${rollbackError.message}`));
+      await release(service, previous, true).catch((rollbackError) => {
+        if (rollbackError.message.includes('unresolved Railway request')) incomplete = true;
+        log(`${service.name}: rollback failed: ${rollbackError.message}`);
+      });
     }
     // Last and best-effort: nothing here can hold up a rollback or change the outcome.
     for (const { service, handle } of unhealthy) {
       const report = await host.report(ids.get(service.name), handle, service).catch((reportError) => `no report from the Host: ${reportError.message}`);
       log(`${service.name}: ${report}`);
     }
-    throw new Error(`Release of ${app} at ${commit} failed`);
+    throw new Error(`Release of ${app} at ${commit} failed${incomplete ? '; recovery incomplete' : ''}`);
   }
 }
 
