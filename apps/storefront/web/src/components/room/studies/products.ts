@@ -1,4 +1,5 @@
 import { priceLabel, productPath, type StoreProduct } from "@/lib/medusa";
+import { publishedDimensions } from "@/lib/product-dimensions";
 import { selectedImages } from "@/lib/product-variants";
 import { designFor, type Design } from "./designs";
 
@@ -8,11 +9,13 @@ function listing(products: StoreProduct[], sku: string | null) {
   const variant = product?.variants.find((candidate) => candidate.sku === sku);
   if (!product || !variant) return;
   const finish = product.variants.length > 1 ? variant.title : null;
+  const photos = selectedImages(product, variant).filter((url) => url.trim()).slice(0, 6);
   return {
     sku,
     name: finish ? product.title + " · " + finish : product.title,
     price: priceLabel(variant),
-    photo: selectedImages(product, variant)[0],
+    photos,
+    measurements: publishedDimensions(product, variant),
     href: productPath(product) + "?variant=" + encodeURIComponent(variant.id),
   };
 }

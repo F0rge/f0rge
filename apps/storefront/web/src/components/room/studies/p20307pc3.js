@@ -1,47 +1,30 @@
 import * as T from "three";
 import { ImprovedNoise } from "three/addons/math/ImprovedNoise.js";
-import { channel, flaredArm, scatter } from "./p20328.js";
+import { smoothNormals } from "./kit.js";
+import { fabric } from "./living.js";
+import { channel, tailoredArm, scatter, settle } from "./p20328.js";
 
-const { PI, sin, cos } = Math;
+const { PI } = Math;
 const bendRadius = 0.73;
 const pitch = 0.42517;
-
-// Form one curved seat between the wings. The tucks fan out across the
-// upper back only, so the small inside edge keeps a continuous waterfall.
-function cornerSeat() {
-  const span = 1.65;
-  const seat = channel(span);
-  const p = seat.attributes.position;
-  for (let i = 0; i < p.count; i++) {
-    const t = p.getX(i) / span;
-    const y = p.getY(i), z = p.getZ(i);
-    const angle = t * PI / 2;
-    const groove = Math.min(Math.abs(t), Math.abs(Math.abs(t) - 0.277));
-    const tuck = Math.exp(-1650 * groove ** 2) * T.MathUtils.smoothstep(y, 0.393, 0.55);
-    const radius = bendRadius - z + 0.019 * tuck * Math.tanh(23 * (z + 0.33));
-    p.setXYZ(i, radius * sin(angle), y - 0.02 * tuck, -radius * cos(angle));
-  }
-  seat.computeVertexNormals();
-  return seat;
-}
 
 // P20307PC3 / P20302PC3. The 4.5 m width is measured across the two outer
 // shoulders. Height and the radius of the turn are estimated from the photos.
 export function corner(k, colour) {
   const sofa = k.group();
-  const cloth = k.mat("fabric", colour);
-  const charcoal = k.mat("fabric", "#727375");
-  const cushion = scatter(k, k.group(), cloth);
+  const cloth = fabric(k, colour);
+  const charcoal = fabric(k, "#727375");
+  const scatters = [scatter(k, k.group(), cloth), scatter(k, k.group(), charcoal, 2.2)];
   function scatterAt(parent, dark) {
-    const copy = cushion.clone();
-    if (dark) copy.traverse(node => { if (node.isMesh) node.material = charcoal; });
+    const copy = scatters[Number(dark)].clone();
     parent.add(copy);
     return copy;
   }
   const foot = k.mat("wood", "#30241e");
-  const panel = channel(pitch + 0.002);
-  const arm = flaredArm();
-  k.mesh(sofa, cloth, cornerSeat(), [0, 0, 0]);
+  const panels = [channel(pitch + 0.002), channel(pitch + 0.002, 0, 2.4)];
+  const arm = tailoredArm(k, cloth);
+  const bend = k.mesh(sofa, cloth, channel(1.65, bendRadius));
+  const pair = [];
   k.cylinder(sofa, foot, 0.028, 0.026, 0.038, [0, 0.019, -1.12]);
 
   for (const sign of [-1, 1]) {
@@ -50,16 +33,15 @@ export function corner(k, colour) {
     side.position.set(sign * offset, 0, -offset);
     side.rotation.y = -sign * PI / 4;
     side.scale.x = sign;
+    const seats = [], pillows = [];
     for (let i = 0; i < 4; i++) {
       const centre = pitch * (i + 0.5);
-      k.mesh(side, cloth, panel, [centre, 0, 0]);
-      k.pipe(side, cloth, [-0.46, -0.25, 0, 0.25, 0.46].map((t) =>
-        [centre + pitch * t, 0.669 - 0.064 * t * t, -0.504 + 0.044 * t * t]), 0.0016);
+      seats.push(k.mesh(side, cloth, panels[i % 2], [centre, 0, 0]));
     }
     const edge = 4 * pitch;
-    k.mesh(side, cloth, arm, [edge, 0, 0]);
-    k.pipe(side, cloth, [-0.476, -0.3, 0, 0.3, 0.476].map((z) =>
-      [edge + 0.268 - 0.024 * z * z, 0.609 - 0.072 * z * z, z]), 0.0017);
+    const end = arm.clone();
+    end.position.x = edge;
+    side.add(end);
     for (const z of [-0.418, 0.418]) {
       for (const x of [0.061, edge - 0.051]) {
         k.cylinder(side, foot, 0.028, 0.026, 0.038, [x, 0.019, z]);
@@ -67,14 +49,18 @@ export function corner(k, colour) {
     }
 
     const inner = scatterAt(sofa, sign < 0);
-    inner.position.set(sign * 0.185, 0.568, -0.794);
-    inner.rotation.set(-0.31, -sign * 0.23, sign * 0.08, "YXZ");
+    inner.position.set(sign * 0.174, 0.542, -0.777 + sign * .023);
+    pair.push(inner);
+    inner.rotation.set(-0.31 + sign * .052, -sign * 0.23, sign * 0.11, "YXZ");
     for (let j = 0; j < 3; j++) {
       const pillow = scatterAt(side, j === 1);
-      pillow.position.set(edge - 0.12 - 0.294 * j, 0.57, 0.104 - 0.085 * j);
-      pillow.rotation.set(-0.32 - 0.04 * j, -0.86 + 0.29 * j, -0.18 + j * 0.13, "YXZ");
+      pillow.position.set(edge - 0.101 - 0.297 * j, 0.544, 0.077 - 0.083 * j + .011 * sign);
+      pillows.push(pillow);
+      pillow.rotation.set(-0.27 - 0.04 * j, -0.86 + 0.29 * j + .04 * sign, -0.18 + j * 0.13 + .09 * sign, "YXZ");
     }
+    settle(seats, pillows);
   }
+  settle([bend], pair);
   return sofa;
 }
 
@@ -88,17 +74,23 @@ function davisMarble(k) {
   const marble = k.mat("matte", "#d0ccc7").clone();
   marble.roughness = 0.19;
   const noise = new ImprovedNoise();
-  const width = 384, height = 224;
+  const width = 640, height = 768;
   const pixels = new Uint8Array(width * height * 4);
   for (let i = 0; i < width * height; i++) {
-    const x = (i % width) / 58, y = Math.floor(i / width) / 58;
-    const grit = noise.noise(x * 26, y * 26, 4);
-    const chips = noise.noise(x * 7, y * 7, 2) + 0.32 * grit;
-    const band = noise.noise(1.6 * x, y, 0.5) + 0.27 * chips;
-    const shade = T.MathUtils.smoothstep(band, 0.22, 0.31);
-    const tone = 217 - 55 * band + 32 * chips + 21 * grit - shade * (79 - 65 * chips);
-    const c = T.MathUtils.clamp(tone, 42, 255);
-    pixels[4 * i] = c - 9 * shade;
+    const u = (i % width) / 104, v = Math.floor(i / width) / 104;
+    const grit = noise.noise(u * 39, v * 39, 4);
+    const chips = noise.noise(u * 9, v * 9, 2) + 0.37 * grit;
+    const drift = noise.noise(u * 1.35, v * 1.35, 7) + 0.24 * chips;
+    const x = u + 0.32 * drift, y = v + 0.53 * u + 0.38 * drift;
+    const layer = noise.noise(1.21 * x, 1.48 * y, 0.5);
+    const band = layer + 0.29 * chips + 0.14 * drift;
+    const shade = T.MathUtils.smoothstep(band, 0.16, 0.29);
+    const fault = noise.noise(0.7 * x, 1.9 * y, 3) + 0.11 * layer;
+    const vein = 85 / (1 + 98 * Math.abs(fault)) + 48 / (1 + 125 * Math.abs(fault + 0.35 * chips));
+    const tone = 226 - 60 * layer + 33 * chips + 21 * grit - shade * (88 - 74 * chips)
+      - vein * (0.79 + 0.52 * drift);
+    const c = T.MathUtils.clamp(tone, 38, 255);
+    pixels[4 * i] = c - 5 * shade;
     pixels[4 * i + 1] = pixels[4 * i + 2] = c;
     pixels[4 * i + 3] = 255;
   }
@@ -106,6 +98,9 @@ function davisMarble(k) {
   map.minFilter = T.LinearMipmapLinearFilter;
   map.magFilter = T.LinearFilter;
   map.generateMipmaps = true;
+  map.anisotropy = 4;
+  map.repeat.set(1 / 1.36, 1 / 1.56);
+  map.offset.set(.5,.5);
   map.needsUpdate = true;
   marble.map = map;
   return marble;
@@ -117,8 +112,8 @@ export function accent(k) {
   const pair = k.group();
   const marble = davisMarble(k);
   const steel = k.mat("metal", "#353433").clone();
-  steel.metalness = 0.37;
-  steel.roughness = 0.58;
+  steel.metalness = 0.47;
+  steel.roughness = 0.42;
   const stone = new T.Shape();
   stone.moveTo(-0.502, 0.355);
   stone.bezierCurveTo(-0.15, 0.355, -0.09, 0.296, 0.502, 0.355);
@@ -134,10 +129,17 @@ export function accent(k) {
   }).rotateX(-PI / 2);
   top.computeBoundingBox();
   top.scale(0.65 / top.boundingBox.max.x, 1, 1);
-  top.computeBoundingBox();
-  const { position, uv } = top.attributes;
-  for (let i = 0; i < position.count; i++) {
-    uv.setXY(i, 0.5 + position.getX(i) / 1.32, 0.5 + position.getZ(i) / 0.75);
+  smoothNormals(top);
+  // Cut the pair from separate areas of the same slab. Continue the
+  // inclusions across the bevel and onto the narrow sawn edge.
+  function slab(sign) {
+    const cut = top.clone();
+    const { position, uv } = cut.attributes;
+    for (let i = 0; i < position.count; i++) {
+      const drop = 0.017 - position.getY(i);
+      uv.setXY(i, position.getX(i) + drop * 0.64, sign * .39 + position.getZ(i) + drop * 0.73);
+    }
+    return cut;
   }
   const arc = new T.Shape();
   arc.absarc(0, 0, 0.166, -1.37, 1.37, false);
@@ -147,10 +149,16 @@ export function accent(k) {
     const h = sign === 1 ? 0.32 : 0.4;
     const table = k.group(pair);
     table.position.set(-sign * 0.115, 0, sign * 0.335);
-    k.mesh(table, marble, top, [0, h - 0.017, 0]);
+    k.mesh(table, marble, slab(sign), [0, h - 0.017, 0]);
+    // The thin dark backing sits just inside the white eased edge.
+    const backing = new T.ExtrudeGeometry(stone, {
+      depth: .003, bevelEnabled: false, curveSegments: 12,
+    }).rotateX(-PI / 2).scale(.995, 1, .993);
+    k.mesh(table, steel, backing, [0, h - .029, 0]);
     const shell = new T.ExtrudeGeometry(arc, {
-      depth: h - 0.034, bevelThickness: 0.0015, bevelSize: 0.0015, bevelSegments: 2, curveSegments: 32,
+      depth: h - 0.037, bevelThickness: 0.0015, bevelSize: 0.0015, bevelSegments: 2, curveSegments: 32,
     }).rotateX(-PI / 2);
+    smoothNormals(shell);
     for (const side of [-1, 1]) {
       const leg = k.group(table);
       leg.position.set(side * 0.244, 0, -0.041);

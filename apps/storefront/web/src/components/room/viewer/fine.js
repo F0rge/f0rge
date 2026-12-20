@@ -1,10 +1,8 @@
 // Generated at the original resolution only when the shopper opens the room.
 // The normal maps and woven cloth retain their uncompressed source data.
 import * as T from "three";
-import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { grainLeather, satinSteel, walnutVeneer } from "./finish.js";
 import { random } from "./materials.js";
-import { placement } from "./interior.js";
 
 export function drawMaps() {
   const rand = random(32747892);
@@ -352,35 +350,6 @@ export function drawMaps() {
     bindingLight: spine("F O R M   &   F I E L D", "#cfbda6", "#35261e", 2),
     outside: texture(1024, 512, garden),
     art: texture(1024, 544, painting, 30),
-  };
-}
-
-// Render the actual room into a floating-point cube once for each
-// lighting mode. Hide the table while capturing its own environment.
-export function liveEnvironment(renderer, scene, items, own) {
-  const pmrem = own(new T.PMREMGenerator(renderer));
-  const studio = new RoomEnvironment();
-  try {
-    scene.environment = own(pmrem.fromScene(studio, 0.025)).texture;
-  } finally {
-    studio.dispose();
-  }
-  const maps = new Map();
-  const capture = own(new T.WebGLCubeRenderTarget(192, { type: T.HalfFloatType }));
-  const probe = new T.CubeCamera(0.11, 18, capture);
-  const [x, , z] = placement.kinita;
-  probe.position.set(x, 0.31, z);
-  return (evening) => {
-    if (!maps.has(evening)) {
-      items.kinita.visible = false;
-      try {
-        probe.update(renderer, scene);
-        maps.set(evening, own(pmrem.fromCubemap(capture.texture)).texture);
-      } finally {
-        items.kinita.visible = true;
-      }
-    }
-    return maps.get(evening);
   };
 }
 
