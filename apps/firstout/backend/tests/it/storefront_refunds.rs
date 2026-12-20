@@ -669,3 +669,94 @@ async fn test_parallel_refund_requests_reserve_capture_balance_once() {
     assert_eq!(status["available_refund_minor"], 50000);
     assert_eq!(list(&status["items"]).len(), 1);
 }
+
+#[actix_web::test]
+async fn verified_post_invoice_refund_requires_completed_return_evidence_and_updates_receivables() {
+    let paid = Paid::stocked().await;
+    let order = paid.sales_order();
+    let invoice_id = text(&order["invoice_id"]);
+    let credit = paid
+        .owner
+        .post(
+            "/api/v1/credit-notes",
+            json!({"invoice_id": invoice_id, "reason": "Synthetic returned item"}),
+        )
+        .await
+        .expect(201);
+    let request = || json!({"amount_minor": 50_000});
+    assert_eq!(paid.ask(&paid.owner, request()).await.status(), 409);
+
+    // Stage only till's evidence in this fixture. The inherited end-to-end case separately
+    // exercises the real create and complete return routes.
+    let evidence = insert(
+        &paid.app,
+        "stock_returns",
+        json!({
+            "return_number": "RT-FIXTURE",
+            "invoice_id": invoice_id,
+            "location_id": order["location_id"],
+            "credit_note_id": credit["id"],
+            "reason": "unwanted",
+            "disposition": "restock",
+            "status": "draft",
+            "created_by_user_id": paid.app.person(OWNER_EMAIL),
+        }),
+    );
+    assert_eq!(
+        paid.status(&paid.owner).await["invoice_refund_eligible"],
+        false
+    );
+    assert_eq!(paid.ask(&paid.owner, request()).await.status(), 409);
+    paid.app.sql(
+        "UPDATE stock_returns SET status = 'completed' WHERE id = $1::uuid",
+        &[&evidence],
+    );
+    let accepted = paid.ask(&paid.owner, request()).await.expect(200);
+    let refund_id = &accepted["id"];
+    let event = provider_event(
+        "completed-return-evidence",
+        CAPTURE,
+        50_000,
+        Some(refund_id),
+        None,
+    );
+    assert_eq!(paid.report(&event).await["status"], "succeeded");
+    assert_eq!(paid.report(&event).await["duplicate"], true);
+    assert_eq!(paid.journals_of(refund_id), 1);
+    let invoice = paid.one(
+        "SELECT amount_paid::text AS paid FROM tax_invoices WHERE id = $1::uuid",
+        invoice_id,
+    );
+    assert_eq!(invoice["paid"], "650.00");
+    assert_eq!(paid.sales_order()["amount_paid"], "650.00");
+    assert_eq!(
+        paid.status(&paid.owner).await["invoice_refund_available_minor"],
+        65_000
+    );
+    assert_eq!(paid.chairs(), 1.0);
+}
+
+/// Python walks the lines as they were asked for, so the first bad one names the refusal.
+#[actix_web::test]
+async fn selected_lines_are_checked_in_the_order_of_the_request() {
+    let paid = Paid::made_to_order().await;
+    let too_many = json!({"external_line_id": "line-1", "quantity": 2});
+    let unknown = json!({"external_line_id": "a-missing", "quantity": 1});
+    for (lines, refusal) in [
+        (
+            json!([too_many, unknown]),
+            "Selected Storefront line exceeds its remaining balance",
+        ),
+        (
+            json!([unknown, too_many]),
+            "Selected Storefront line does not belong to this order",
+        ),
+    ] {
+        let refused = paid
+            .ask(&paid.owner, json!({"selected_lines": lines}))
+            .await;
+        assert_eq!(refused.status(), 400, "{}", refused.text());
+        assert_eq!(refused.detail(), refusal);
+    }
+    assert_eq!(count_rows(&paid.app, "ops_commerce_refunds"), 0);
+}

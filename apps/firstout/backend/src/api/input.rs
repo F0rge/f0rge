@@ -55,6 +55,8 @@ impl Fault {
 pub struct Reader {
     location: Vec<Value>,
     issues: Vec<Issue>,
+    /// The time of the request, where `extract::At` gives one to a rule that needs it.
+    pub now: DateTime<Utc>,
 }
 
 impl Reader {

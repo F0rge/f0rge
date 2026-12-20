@@ -146,7 +146,7 @@ pub struct StorefrontFulfillment {
 }
 
 impl StorefrontFulfillment {
-    fn validate(&self) -> Validation {
+    pub(crate) fn validate(&self) -> Validation {
         check(
             bounded(&self.reference, 1, 255) && bounded(&self.recipient, 1, 255),
             "invalid storefront fulfillment reference or recipient",
@@ -173,7 +173,7 @@ pub struct StorefrontLinePromise {
 }
 
 impl StorefrontLinePromise {
-    fn validate(&self) -> Validation {
+    pub(crate) fn validate(&self) -> Validation {
         check(
             self.estimated_by >= self.estimated_from,
             "promise end date precedes its start date",
@@ -226,7 +226,7 @@ pub struct StorefrontOrderLine {
 }
 
 impl StorefrontOrderLine {
-    fn validate(&self) -> Validation {
+    pub(crate) fn validate(&self) -> Validation {
         check(
             bounded(&self.external_line_id, 1, 255)
                 && bounded(&self.sku, 1, 100)
