@@ -972,6 +972,82 @@ async fn test_sku_colour_clear_replays_blank_and_null_as_the_same_receipt() {
     );
 }
 
+#[actix_web::test]
+async fn test_slow_generated_route_logs_template_and_redacts_client_data() {
+    use crate::support::factories::concurrency::RowLock;
+    use std::{
+        io::Write,
+        sync::{Arc, Mutex},
+    };
+    use tracing::instrument::WithSubscriber;
+    use tracing_subscriber::{EnvFilter, Layer, filter::filter_fn, layer::SubscriberExt};
+
+    #[derive(Clone, Default)]
+    struct Log(Arc<Mutex<Vec<u8>>>);
+    impl Write for Log {
+        fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().write(data)
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    let it = connection().await;
+    let token = mcp::issue(&it.staff, "Diagnostic fixture", 30)
+        .await
+        .expect(201);
+    let secret = text(&token["secret"]);
+    let mcp = Mcp::new(it.app.anonymous(), secret);
+    for level in ["info", "trace"] {
+        let log = Log::default();
+        let writer = log.clone();
+        let subscriber = tracing_subscriber::registry()
+            .with(EnvFilter::new(level))
+            .with(
+                tracing_subscriber::fmt::layer()
+                    .json()
+                    .with_writer(move || writer.clone())
+                    .with_filter(filter_fn(|metadata| {
+                        metadata.target() != "rmcp" && !metadata.target().starts_with("rmcp::")
+                    })),
+            );
+        let mut row = RowLock::hold(
+            &it.app,
+            "SELECT id FROM skus WHERE id = $1::uuid",
+            &it.sku_id,
+        );
+        let change = write(
+            "update_sku",
+            json!({
+                "sku_id": it.sku_id, "body": {"name": format!("fixture-private-name-{level}")}
+            }),
+        );
+        let (receipt, ()) = bounded(join(
+            mcp.write(&change).with_subscriber(subscriber),
+            async {
+                row.wait_for_waiting(1).await;
+                actix_web::rt::time::sleep(Duration::from_millis(1100)).await;
+                row.release();
+            },
+        ))
+        .await;
+        assert_eq!(receipt["status"], "completed");
+        let bytes = log.0.lock().unwrap();
+        let log = std::str::from_utf8(&bytes).unwrap();
+        assert!(
+            log.contains("Slow request PATCH /api/v1/skus/{sku_id} status=200 duration="),
+            "{log}"
+        );
+        for secret_value in [secret, &it.sku_id, "fixture-private-name-"] {
+            assert!(
+                !log.contains(secret_value),
+                "request data in captured {level} logs"
+            );
+        }
+    }
+}
+
 async fn instructions_and_resource(mcp: Mcp, hello: Value, it: &Connection) {
     assert_eq!(hello["instructions"], INSTRUCTIONS);
     let listed = mcp.rpc("resources/list", json!({})).await;
