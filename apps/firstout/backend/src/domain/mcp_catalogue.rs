@@ -23,6 +23,10 @@ type Handler = (
 );
 const HANDLERS: &[Handler] = include!(concat!(env!("OUT_DIR"), "/mcp_handlers.rs"));
 
+pub type BodyParser = fn(&Value) -> Result<Value, String>;
+pub type BodyModel = (&'static str, &'static str, &'static str, BodyParser);
+pub type ParameterParser = fn(&Value, &Value) -> Option<Value>;
+
 pub struct Action {
     pub name: String,
     pub tab: String,
@@ -33,6 +37,8 @@ pub struct Action {
     related_tabs: Vec<String>,
     schema: Value,
     validator: Validator,
+    body_parser: Option<BodyParser>,
+    parameter_parser: Option<ParameterParser>,
 }
 
 impl Action {
@@ -65,6 +71,8 @@ impl Action {
             related_tabs: definition.related_tabs,
             schema: definition.schema,
             validator,
+            body_parser: None,
+            parameter_parser: None,
         })
     }
 
@@ -73,7 +81,22 @@ impl Action {
     }
 
     pub fn validate(&self, arguments: &Value) -> Result<Value, String> {
-        let mut arguments = arguments.clone();
+        let original = arguments;
+        let mut arguments = original.clone();
+        if self.route.is_some()
+            && let Some(fields) = arguments.as_object_mut()
+        {
+            if let Some(parse) = self.parameter_parser {
+                for (name, value) in fields.iter_mut().filter(|(name, _)| *name != "body") {
+                    coerce_parameter(&self.schema, &self.schema["properties"][name], value, parse);
+                }
+            }
+            if let Some(parse) = self.body_parser
+                && let Some(body) = fields.get_mut("body").filter(|body| !body.is_null())
+            {
+                *body = parse(body)?;
+            }
+        }
         if self.route.is_none()
             && self.schema["properties"].get("query").is_some()
             && let Some(query) = arguments["query"].as_str()
@@ -93,6 +116,16 @@ impl Action {
             .take(5)
             .collect();
         if faults.is_empty() {
+            if self.body_parser.is_some()
+                && let Some(body) = arguments.get_mut("body")
+            {
+                decimal_receipt_text(
+                    &self.schema,
+                    &self.schema["properties"]["body"],
+                    &original["body"],
+                    body,
+                );
+            }
             if let Some(route) = &self.route
                 && let Some(fields) = arguments.as_object_mut()
             {
@@ -137,8 +170,43 @@ pub struct Catalogue {
 
 impl Catalogue {
     /// Build from the OpenAPI collected during actual Actix route registration.
-    pub fn from_openapi(document: &Value) -> Result<Self> {
+    fn from_openapi(document: &Value) -> Result<Self> {
         Self::build(document, HANDLERS, handwritten()?)
+    }
+
+    pub fn from_openapi_with_inputs(
+        document: &Value,
+        models: &[BodyModel],
+        parameter_parser: ParameterParser,
+    ) -> Result<Self> {
+        let mut catalogue = Self::from_openapi(document)?;
+        for action in catalogue.actions.values_mut() {
+            let action = Arc::get_mut(action)
+                .ok_or_else(|| Error::internal("MCP action registered twice"))?;
+            let Some(route) = &action.route else { continue };
+            action.parameter_parser = Some(parameter_parser);
+            if action.schema["properties"].get("body").is_none() {
+                continue;
+            }
+            let method = route.method.to_ascii_lowercase();
+            let handler = handler_name(
+                &method,
+                &route.path,
+                &document["paths"][&route.path][&method],
+            )?;
+            let mut matching = models.iter().filter(|(verb, uri, name, _)| {
+                *verb == method && *uri == route.path && *name == handler
+            });
+            let Some((_, _, _, parser)) = matching.next().filter(|_| matching.next().is_none())
+            else {
+                return Err(Error::internal(format!(
+                    "MCP cannot find a typed body for {} {}",
+                    route.method, route.path
+                )));
+            };
+            action.body_parser = Some(*parser);
+        }
+        Ok(catalogue)
     }
 
     fn build(document: &Value, handlers: &[Handler], handwritten: Vec<Definition>) -> Result<Self> {
@@ -768,6 +836,94 @@ fn format_issue(error: jsonschema::ValidationError<'_>) -> Vec<String> {
             vec![format!("{place} ({code})")]
         }
     }
+}
+
+fn coerce_parameter(root: &Value, schema: &Value, value: &mut Value, parse: ParameterParser) {
+    if let Some(target) = schema["$ref"]
+        .as_str()
+        .and_then(|target| target.strip_prefix('#'))
+        .and_then(|target| root.pointer(target))
+    {
+        coerce_parameter(root, target, value, parse);
+    } else if let Some(items) = value.as_array_mut() {
+        for item in items {
+            coerce_parameter(root, &schema["items"], item, parse);
+        }
+    } else if let Some(variants) = schema["anyOf"].as_array() {
+        let mut non_null = variants.iter().filter(|item| item["type"] != "null");
+        if !value.is_null()
+            && let Some(variant) = non_null.next()
+            && non_null.next().is_none()
+        {
+            coerce_parameter(root, variant, value, parse);
+        }
+    } else if let Some(parsed) = parse(schema, value) {
+        *value = parsed;
+    }
+}
+
+// Decimal inputs validate against the plain-number schema. The receipt uses Python's
+// Decimal JSON text, including scientific notation when its exponent requires it.
+// Quantity serializes to a JSON number and passes through this walk unchanged.
+fn decimal_receipt_text(root: &Value, schema: &Value, original: &Value, parsed: &mut Value) {
+    if let Some(target) = schema["$ref"]
+        .as_str()
+        .and_then(|target| target.strip_prefix('#'))
+        .and_then(|target| root.pointer(target))
+    {
+        decimal_receipt_text(root, target, original, parsed);
+    } else if let Some(variants) = schema["anyOf"].as_array() {
+        if parsed.is_string()
+            && variants
+                .iter()
+                .any(|variant| variant["format"] == "decimal")
+            && let Some(text) = scientific_decimal_text(original)
+        {
+            *parsed = Value::String(text);
+        } else {
+            for variant in variants {
+                decimal_receipt_text(root, variant, original, parsed);
+            }
+        }
+    } else if let (Some(properties), Some(fields)) =
+        (schema["properties"].as_object(), parsed.as_object_mut())
+    {
+        for (name, value) in fields {
+            if let Some(property) = properties.get(name) {
+                decimal_receipt_text(root, property, &original[name], value);
+            }
+        }
+    } else if let (Some(values), Some(inputs)) = (parsed.as_array_mut(), original.as_array()) {
+        for (value, input) in values.iter_mut().zip(inputs) {
+            decimal_receipt_text(root, &schema["items"], input, value);
+        }
+    }
+}
+
+fn scientific_decimal_text(original: &Value) -> Option<String> {
+    let number = original.as_number().map(ToString::to_string);
+    let text = original.as_str().or(number.as_deref())?.trim();
+    let sign = if text.starts_with('-') { "-" } else { "" };
+    let unsigned = text.trim_start_matches(['+', '-']);
+    let (mantissa, exponent) = if let Some((mantissa, exponent)) = unsigned.split_once(['e', 'E']) {
+        (mantissa, exponent.parse::<i32>().ok()?)
+    } else {
+        (unsigned, 0)
+    };
+    let places = mantissa.split_once('.').map_or(0, |(_, fraction)| {
+        fraction.bytes().filter(u8::is_ascii_digit).count()
+    });
+    let exponent = exponent.checked_sub(i32::try_from(places).ok()?)?;
+    let digits: String = mantissa.chars().filter(char::is_ascii_digit).collect();
+    let digits = digits.trim_start_matches('0');
+    let digits = if digits.is_empty() { "0" } else { digits };
+    let adjusted = exponent.checked_add(i32::try_from(digits.len() - 1).ok()?)?;
+    if exponent <= 0 && adjusted >= -6 {
+        return None;
+    }
+    let (first, rest) = digits.split_at(1);
+    let point = if rest.is_empty() { "" } else { "." };
+    Some(format!("{sign}{first}{point}{rest}E{adjusted:+}"))
 }
 
 fn normalize(root: &Value, schema: &Value, value: &mut Value, defaults: bool) {

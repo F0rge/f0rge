@@ -55,9 +55,40 @@ impl Fault {
 pub struct Reader {
     location: Vec<Value>,
     issues: Vec<Issue>,
+    serialized: Option<Value>,
 }
 
 impl Reader {
+    /// MCP records only present fields, using the same typed decoder as the API.
+    pub(super) fn capturing(input: Value) -> Self {
+        Self {
+            serialized: Some(input),
+            ..Self::default()
+        }
+    }
+
+    pub(super) fn serialized<T>(mut self, model: Option<T>) -> Result<Value> {
+        let serialized = self.serialized.take();
+        self.finish(model.zip(serialized).map(|(_, value)| value))
+    }
+
+    fn capture<T: McpScalar>(&mut self, value: &T) {
+        if let Some(mut slot) = self.serialized.as_mut() {
+            for key in &self.location {
+                let child = match key {
+                    Value::String(key) => slot.get_mut(key),
+                    Value::Number(index) => index
+                        .as_u64()
+                        .and_then(|index| slot.get_mut(index as usize)),
+                    _ => None,
+                };
+                let Some(child) = child else { return };
+                slot = child;
+            }
+            *slot = value.mcp_json();
+        }
+    }
+
     pub fn refuse(&mut self, input: &Value, fault: Fault) {
         self.issues.push(Issue {
             kind: fault.kind.to_owned(),
@@ -315,10 +346,59 @@ macro_rules! leaf {
             ) -> Option<Self> {
                 let parse: fn(&Value) -> Result<Self, Fault> = $parse;
                 let parsed = parse(value).and_then(rule);
-                reader.take(value, parsed)
+                let parsed = reader.take(value, parsed)?;
+                reader.capture(&parsed);
+                Some(parsed)
             }
         }
     )+};
+}
+
+// Most leaves already serialize in the form Pydantic uses in JSON mode.
+trait McpScalar {
+    fn mcp_json(&self) -> Value;
+}
+
+macro_rules! serialized_leaf {
+    ($($kind:ty),+ $(,)?) => {$(
+        impl McpScalar for $kind {
+            fn mcp_json(&self) -> Value { json!(self) }
+        }
+    )+};
+}
+
+serialized_leaf!(
+    String, bool, i32, i64, f64, Decimal, Quantity, Uuid, NaiveDate,
+    Map<String, Value>, Value,
+);
+
+impl McpScalar for StrictInt {
+    fn mcp_json(&self) -> Value {
+        json!(self.0)
+    }
+}
+
+impl McpScalar for Email {
+    fn mcp_json(&self) -> Value {
+        json!(self.0)
+    }
+}
+
+impl McpScalar for DateInput {
+    fn mcp_json(&self) -> Value {
+        use crate::domain::time::Timestamp;
+        match self {
+            Self::Naive(date) => json!(Timestamp::from(*date)),
+            Self::Aware(date) if date.offset().local_minus_utc() == 0 => {
+                json!(format!("{}Z", Timestamp::from(date.naive_local())))
+            }
+            Self::Aware(date) => json!(format!(
+                "{}{}",
+                Timestamp::from(date.naive_local()),
+                date.offset()
+            )),
+        }
+    }
 }
 
 fn simple(kind: Type, format: Option<&str>) -> SchemaRef {

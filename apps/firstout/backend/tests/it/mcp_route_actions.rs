@@ -15,6 +15,7 @@ use crate::support::{
             self, ACTIONS_URI, Mcp, TwoBusinesses, on_write, pause_inserts, remove_trigger, write,
         },
         photos::sha256,
+        price_lists::price_list,
         rows::insert,
         skus::insert_sku,
         stock::add_receipt,
@@ -707,6 +708,145 @@ async fn test_route_writes_keep_a_digest_and_identifiers_only() {
         it.sku_id
     );
     assert_eq!(kept["sha256"], sha256(canonical.as_bytes()));
+}
+
+#[actix_web::test]
+async fn test_generated_transfer_receipt_uses_legacy_quantity_and_unset_fields() {
+    let it = connection().await;
+    let from = it.app.location_id(&it.staff, "Kramerville").await;
+    let to = it.app.location_id(&it.staff, "Bedfordview").await;
+    let mut change = write(
+        "create_transfer",
+        json!({"body": {
+            "from_location_id": from, "to_location_id": to,
+            "lines": [{"sku_id": it.sku_id, "qty": 1}],
+            "notes": null,
+        }}),
+    );
+    let mut saved = it.mcp.write(&change).await;
+    assert_eq!(saved["status"], "completed");
+    response(&mut saved);
+    // Pydantic's Quantity serializer uses float even for whole values.
+    let canonical = format!(
+        r#"{{"body":{{"from_location_id":"{from}","lines":[{{"qty":1.0,"sku_id":"{}"}}],"notes":null,"to_location_id":"{to}"}}}}"#,
+        it.sku_id
+    );
+    assert_eq!(
+        it.operation(&change)["arguments"],
+        json!({"sha256": sha256(canonical.as_bytes()), "path": {}})
+    );
+    it.app.take_statements();
+    for equivalent in [json!("1"), json!("1.0000"), json!(1.0)] {
+        change["arguments"]["body"]["lines"][0]["qty"] = equivalent;
+        assert_eq!(it.mcp.write(&change).await, saved);
+    }
+    change["arguments"]["body"]["lines"][0]["qty"] = json!(2);
+    it.mcp
+        .write_refused(&change, "already used for a different change")
+        .await;
+    change["arguments"]["body"]["lines"][0]["qty"] = json!(1);
+    change["arguments"]["body"]
+        .as_object_mut()
+        .unwrap()
+        .remove("notes");
+    it.mcp
+        .write_refused(&change, "already used for a different change")
+        .await;
+    assert!(
+        !it.app
+            .take_statements()
+            .iter()
+            .any(|sql| sql.replace('"', "").contains("INSERT INTO transfers"))
+    );
+    assert_eq!(
+        it.app
+            .value("SELECT to_jsonb(count(*)) AS value FROM transfers", &[]),
+        1
+    );
+}
+
+#[actix_web::test]
+async fn test_generated_price_receipt_uses_legacy_decimal_text() {
+    let it = connection().await;
+    let list = price_list(&it.staff, "MCP compatibility list", &[]).await;
+    let mut change = write(
+        "upsert_price_list_item",
+        json!({
+            "price_list_id": list, "body": {"sku_id": it.sku_id, "unit_ex_vat": 10.5},
+        }),
+    );
+    let mut saved = it.mcp.write(&change).await;
+    assert_eq!(saved["status"], "completed");
+    response(&mut saved);
+    let canonical = format!(
+        r#"{{"body":{{"sku_id":"{}","unit_ex_vat":"10.5"}},"price_list_id":"{list}"}}"#,
+        it.sku_id
+    );
+    assert_eq!(
+        it.operation(&change)["arguments"],
+        json!({"sha256": sha256(canonical.as_bytes()), "path": {"price_list_id": list}})
+    );
+    it.app.take_statements();
+    change["arguments"]["body"]["unit_ex_vat"] = json!("10.5");
+    assert_eq!(it.mcp.write(&change).await, saved);
+    change["arguments"]["body"]["unit_ex_vat"] = json!("10.6");
+    it.mcp
+        .write_refused(&change, "already used for a different change")
+        .await;
+    assert!(
+        !it.app
+            .take_statements()
+            .iter()
+            .any(|sql| sql.replace('"', "").contains("price_list_items"))
+    );
+    assert_eq!(
+        it.app.value("SELECT to_jsonb(unit_ex_vat::text) AS value FROM price_list_items WHERE price_list_id = $1::uuid", &[&list]),
+        "10.50",
+    );
+}
+
+#[actix_web::test]
+async fn test_generated_validation_accepts_typed_query_and_refuses_zero_before_receipt() {
+    let it = connection().await;
+    let expected = it.mcp.read("list_journals", json!({"limit": 10})).await;
+    assert_eq!(
+        it.mcp.read("list_journals", json!({"limit": "10"})).await,
+        expected
+    );
+    let from = it.app.location_id(&it.staff, "Kramerville").await;
+    let to = it.app.location_id(&it.staff, "Bedfordview").await;
+    let mut change = write(
+        "create_transfer",
+        json!({"body": {
+            "from_location_id": from, "to_location_id": to,
+            "lines": [{"sku_id": it.sku_id, "qty": "0"}],
+        }}),
+    );
+    it.app.take_statements();
+    let error = it
+        .mcp
+        .write_refused(&change, "body.lines.0.qty (greater_than)")
+        .await;
+    assert!(
+        error.ends_with("Invalid arguments: body.lines.0.qty (greater_than)"),
+        "{error}"
+    );
+    assert_eq!(it.operation(&change), Value::Null);
+    assert!(
+        !it.app
+            .take_statements()
+            .iter()
+            .any(|sql| sql.replace('"', "").contains("INSERT INTO mcp_operations"))
+    );
+    it.mcp
+        .read_refused(
+            "operations_lookup",
+            json!({"request_id": change["request_id"]}),
+            "No operation found",
+        )
+        .await;
+    change["arguments"]["body"]["lines"][0]["qty"] = json!("1");
+    assert_eq!(it.mcp.write(&change).await["status"], "completed");
 }
 
 async fn instructions_and_resource(mcp: Mcp, hello: Value, it: &Connection) {

@@ -43,7 +43,7 @@ use crate::{
     },
     domain::{
         error::{Error, Result},
-        mcp_catalogue::Catalogue,
+        mcp_catalogue::{BodyModel, Catalogue},
         mcp_route::{Route, RouteOutcome},
     },
     input,
@@ -73,13 +73,60 @@ struct Registry {
     tools: Vec<Tool>,
 }
 
+const BODY_MODELS: &[BodyModel] = include!(concat!(env!("OUT_DIR"), "/mcp_body_models.rs"));
+
+fn parse_parameter(schema: &Value, input: &Value) -> Option<Value> {
+    fn scalar<T: FromInput<Inner = T>>(input: &Value) -> Option<Value> {
+        let mut reader = Reader::capturing(input.clone());
+        let value = T::read(input, &mut reader, &Ok);
+        reader.serialized(value).ok()
+    }
+    match (schema["type"].as_str(), schema["format"].as_str()) {
+        (Some("integer"), _) => scalar::<i64>(input),
+        (Some("boolean"), _) => scalar::<bool>(input),
+        (Some("string"), Some("date")) => scalar::<chrono::NaiveDate>(input),
+        (Some("string"), Some("uuid")) => scalar::<Uuid>(input),
+        _ => None,
+    }
+}
+
+fn parse_body<T: FromInput<Inner = T>>(body: &Value) -> Result<Value, String> {
+    let mut reader = Reader::capturing(json!({"body": body}));
+    let model = reader.within("body", |reader| T::read(body, reader, &Ok));
+    match reader.serialized(model) {
+        Ok(mut parsed) => Ok(parsed["body"].take()),
+        Err(Error::Invalid(issues)) => {
+            let faults = issues
+                .iter()
+                .take(5)
+                .map(|issue| {
+                    let path = issue
+                        .loc
+                        .iter()
+                        .map(|part| {
+                            part.as_str()
+                                .map_or_else(|| part.to_string(), str::to_owned)
+                        })
+                        .collect::<Vec<_>>()
+                        .join(".");
+                    format!("{path} ({})", issue.kind)
+                })
+                .collect::<Vec<_>>();
+            Err(format!("Invalid arguments: {}", faults.join(", ")))
+        }
+        Err(_) => Err("Invalid arguments: body (model_type)".into()),
+    }
+}
+
 fn registry() -> Result<&'static Registry> {
     static REGISTRY: OnceLock<Result<Registry, String>> = OnceLock::new();
     REGISTRY
         .get_or_init(|| {
             let document =
                 serde_json::to_value(app::openapi()).map_err(|error| error.to_string())?;
-            let actions = Catalogue::from_openapi(&document).map_err(|error| error.to_string())?;
+            let actions =
+                Catalogue::from_openapi_with_inputs(&document, BODY_MODELS, parse_parameter)
+                    .map_err(|error| error.to_string())?;
             let tools = serde_json::from_str(include_str!("mcp_tools.json"))
                 .map_err(|error| error.to_string())?;
             Ok(Registry { actions, tools })
@@ -795,6 +842,75 @@ impl Firstout {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn body_decoder_must_match_the_registered_method_path_and_handler() {
+        let document = serde_json::to_value(app::openapi()).unwrap();
+        let mut models = BODY_MODELS.to_vec();
+        let transfer = models
+            .iter_mut()
+            .find(|(method, path, handler, _)| {
+                (*method, *path, *handler) == ("post", "/api/v1/transfers", "create_transfer")
+            })
+            .unwrap();
+        transfer.2 = "another_transfer_handler";
+        let error = Catalogue::from_openapi_with_inputs(&document, &models, parse_parameter)
+            .err()
+            .expect("stale body decoder must fail startup");
+        assert!(
+            error
+                .to_string()
+                .contains("MCP cannot find a typed body for POST /api/v1/transfers")
+        );
+    }
+
+    #[test]
+    fn typed_body_distinguishes_fields_with_identical_openapi_shapes() {
+        use crate::api::{input::StrictInt, skus::SkuBomLineWrite, transfers::TransferLineCreate};
+        use utoipa::PartialSchema;
+
+        let strict = serde_json::to_value(StrictInt::schema_ref()).unwrap();
+        let lax = serde_json::to_value(i64::schema_ref()).unwrap();
+        assert_eq!(strict, lax);
+        assert_eq!(parse_body::<i64>(&json!("10")).unwrap(), json!(10));
+        assert_eq!(
+            parse_body::<StrictInt>(&json!("10")),
+            Err("Invalid arguments: body (int_type)".into()),
+        );
+
+        let quantity = serde_json::to_value(TransferLineCreate::schema()).unwrap();
+        let decimal = serde_json::to_value(SkuBomLineWrite::schema()).unwrap();
+        assert_eq!(quantity["properties"]["qty"], decimal["properties"]["qty"]);
+        let id = Uuid::nil();
+        let quantity =
+            parse_body::<TransferLineCreate>(&json!({"sku_id": id, "qty": "1"})).unwrap();
+        let decimal =
+            parse_body::<SkuBomLineWrite>(&json!({"component_sku_id": id, "qty": 1})).unwrap();
+        assert_eq!(quantity["qty"].to_string(), "1.0");
+        assert_eq!(decimal["qty"], "1");
+    }
+
+    #[test]
+    fn price_receipts_keep_python_decimal_scientific_text_and_scale() {
+        let action = registry()
+            .unwrap()
+            .actions
+            .get("upsert_price_list_item")
+            .unwrap();
+        let id = Uuid::nil();
+        for (price, expected) in [
+            (json!("1e2"), "1E+2"),
+            (json!("100.00"), "100.00"),
+            (json!("10.50"), "10.50"),
+            (json!(0.0000001), "1E-7"),
+            (json!("0.00000010"), "1.0E-7"),
+        ] {
+            let arguments =
+                json!({"price_list_id": id, "body": {"sku_id": id, "unit_ex_vat": price}});
+            let parsed = action.validate(&arguments).unwrap();
+            assert_eq!(parsed["body"]["unit_ex_vat"], expected, "{price}");
+        }
+    }
 
     #[actix_web::test]
     async fn test_a_parameter_value_cannot_change_which_route_is_called() {
