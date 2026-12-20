@@ -324,7 +324,7 @@ export async function firstoutTransition({
       // Patching identical settings does not start a deployment. Retry only a
       // proven failed rolling target, or the exact original with migrations off.
       const retryFailed = !restore && !crossing && now.image === image && SETTLED.includes(now.deployment?.status);
-      if (retryFailed && !digests.includes(now.deployment.meta?.imageDigest))
+      if (retryFailed && (!digests.includes(now.deployment.meta?.imageDigest) || !originalActive(record, now)))
         throw new Error(`${record.service.name}: cannot prove the failed target ${beforeId}`);
       const redeploy = now.image === image && (retryFailed
         ? sameConfig(deploymentConfig(now.deployment), expected)
@@ -359,9 +359,8 @@ export async function firstoutTransition({
         if (!record.pending) return { failed: true };
         if (!healthy(state, deployment)) return;
         record.pending = false;
-        const deployed = deploymentConfig(deployment);
         record.foreign = !digests.includes(deployment.meta?.imageDigest) || !digests.includes(active(state)[0].meta?.imageDigest);
-        if (record.foreign || !sameConfig(deployed, expected))
+        if (record.foreign || !sameConfig(deploymentConfig(deployment), expected))
           return { failed: true };
         return { deployment };
       });
