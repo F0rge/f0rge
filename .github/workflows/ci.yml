@@ -114,7 +114,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - uses: ./.github/actions/setup-node-workspace
-      - uses: ./.github/actions/setup-python-uv # marrow- and firstout-frontend:codegen:check export their backend's OpenAPI
+      - uses: ./.github/actions/setup-python-uv # marrow-frontend:codegen:check exports its backend's OpenAPI
       - run: npx nx affected -t lint,typecheck,test,build,codegen:check,storybook-build,container-test --exclude='*,!tag:platform:ts'
         env: # production-shaped Next builds
           API_URL: http://backend:8000
@@ -123,8 +123,8 @@ jobs:
   rust:
     needs: plan
     if: needs.plan.outputs.rust == 'true' && needs.plan.outputs.tested != 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
+    runs-on: ubuntu-26.04 # pinned: 24.04's libheif is too old for firstout-backend
+    timeout-minutes: 60
     env:
       NX_BASE: ${{ needs.plan.outputs.base }}
       NX_HEAD: ${{ needs.plan.outputs.head }}
@@ -137,7 +137,25 @@ jobs:
       - name: Install the toolchain pinned in rust-toolchain.toml
         run: rustup toolchain install
       - run: node .github/rust/guard.mjs # every Cargo project is registered before Nx selects any
+      # What firstout-backend links: libpq, and libheif with its HEIC and AVIF decoders. Its Dockerfile lists the same.
+      - name: Install system libraries
+        id: libraries
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libheif-dev libheif-plugin-dav1d libheif-plugin-libde265 libpq-dev pkg-config
+          echo "versions=$(dpkg-query --show --showformat='${Version}_' libheif-dev libpq-dev)" >> "$GITHUB_OUTPUT"
+      # Compiled third-party crates only, and only for the same lockfiles, toolchain and libraries.
+      # Cargo still checks each one, and this repository's crates are always built from source.
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            target/nx
+          key: rust-${{ runner.os }}-${{ runner.arch }}-${{ steps.libraries.outputs.versions }}-${{ hashFiles('rust-toolchain.toml', '**/Cargo.toml', '**/Cargo.lock') }}
+      # firstout-backend's tests start their own PostgreSQL 18 container.
       - run: npx nx affected -t lint,format-check,test,build --exclude='*,!tag:platform:rust'
+      - name: Keep this repository's crates out of the cache
+        run: find target/nx \( -name '*firstout*' -o -name '*f0rge*' \) -path '*/debug/*' -prune -exec rm -rf {} +
 
   # Apple-platform apps (P-065): built and tested here, never released, so no App lists them.
   swift:
