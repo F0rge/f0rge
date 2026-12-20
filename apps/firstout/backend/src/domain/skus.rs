@@ -241,7 +241,8 @@ pub struct SkuResponse {
     pub retail_ex_vat: Option<Decimal>,
     pub retail_inc_vat: Option<Decimal>,
     /// On-hand weighted average. Null without stock.cost.view, or when nothing is on hand.
-    pub average_unit_cost_zar: Option<Decimal>,
+    #[schema(value_type = Option<Decimal>)]
+    pub average_unit_cost_zar: Option<String>,
     /// True when that tier's ex-VAT price is strictly under the average cost. Every role sees
     /// these four; the rand amount only with stock.cost.view.
     pub stockist_below_cost: bool,
@@ -261,6 +262,7 @@ pub struct SkuSurroundings {
     pub shows_cost: bool,
     pub landed_costs: HashMap<Uuid, Decimal>,
     pub average_costs: HashMap<Uuid, Decimal>,
+    pub average_cost_texts: HashMap<Uuid, String>,
     pub supplier_names: HashMap<Uuid, String>,
     pub kits: HashSet<Uuid>,
     pub categories: HashMap<Uuid, SkuCategory>,
@@ -343,7 +345,16 @@ impl SkuResponse {
             decorator_inc_vat: including(sku.decorator_ex_vat),
             retail_ex_vat: sku.retail_ex_vat.map(cents),
             retail_inc_vat: including(sku.retail_ex_vat),
-            average_unit_cost_zar: average_cost.filter(|_| around.shows_cost),
+            average_unit_cost_zar: around
+                .shows_cost
+                .then(|| {
+                    around
+                        .average_cost_texts
+                        .get(&sku.id)
+                        .cloned()
+                        .or_else(|| average_cost.map(|cost| cost.to_string()))
+                })
+                .flatten(),
             stockist_below_cost: below_cost(sku.stockist_ex_vat),
             wholesale_below_cost: below_cost(sku.wholesale_ex_vat),
             decorator_below_cost: below_cost(sku.decorator_ex_vat),

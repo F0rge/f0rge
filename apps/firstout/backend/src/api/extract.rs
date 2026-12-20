@@ -18,7 +18,7 @@ use actix_web::{
     FromRequest, HttpMessage, HttpRequest,
     dev::Payload,
     error::PayloadError,
-    http::header::{CONTENT_TYPE, HeaderMap},
+    http::header::{CONTENT_LENGTH, CONTENT_TYPE, HeaderMap},
     mime,
     web::Bytes,
 };
@@ -29,14 +29,20 @@ use super::input::{Fault, FromInput, Reader, ge, le};
 use crate::domain::{
     error::{Error, Issue, Result},
     page::PageParams,
+    stored_files::MAX_PHOTO_INPUT_BYTES,
     text::strip,
 };
 
 /// The largest request body. Each upload route has its own, smaller limit.
 const MAX_BODY: usize = 64 * 1024 * 1024;
+
 // Starlette's multipart defaults. Smaller file size limits belong to the upload use case.
 const MAX_FORM_PARTS_OF_EACH_KIND: usize = 1000;
 const MAX_FORM_TEXT: usize = 1024 * 1024;
+
+const PHOTO_FORM_PARTS: usize = 16;
+const PHOTO_FORM_TEXT: usize = 8 * 1024;
+const PHOTO_MULTIPART_WIRE: usize = MAX_PHOTO_INPUT_BYTES + 64 * 1024;
 
 /// Raw request values that can be validated later.
 pub trait Input: Send + 'static {
@@ -441,25 +447,62 @@ impl<T: 'static> FromRequest for Form<T> {
     type Future = LocalBoxFuture<'static, Result<Self>>;
 
     fn from_request(req: &HttpRequest, payload: &mut Payload) -> Self::Future {
+        Self::collect(req, payload.take(), FormProfile::Ordinary)
+    }
+}
+
+#[derive(Clone, Copy)]
+enum FormProfile {
+    Ordinary,
+    Photo,
+}
+
+impl<T: 'static> Form<T> {
+    /// The common collector with tighter wire and multipart limits for a single photo.
+    pub(super) fn collect_photo(
+        req: &HttpRequest,
+        payload: Payload,
+    ) -> LocalBoxFuture<'static, Result<Self>> {
+        Self::collect(req, payload, FormProfile::Photo)
+    }
+
+    fn collect(
+        req: &HttpRequest,
+        payload: Payload,
+        profile: FormProfile,
+    ) -> LocalBoxFuture<'static, Result<Self>> {
         let headers = req.headers().clone();
-        let payload = payload.take();
         Box::pin(async move {
             let kind = headers
                 .get(CONTENT_TYPE)
                 .and_then(|value| value.to_str().ok())
                 .unwrap_or_default();
             let media_type = kind.split(';').next().unwrap_or_default().trim();
-            let uploads = if media_type.eq_ignore_ascii_case("multipart/form-data") {
+            let multipart = media_type.eq_ignore_ascii_case("multipart/form-data");
+            let wire_limit = match (profile, multipart) {
+                (FormProfile::Ordinary, _) => MAX_BODY,
+                (FormProfile::Photo, true) => PHOTO_MULTIPART_WIRE,
+                (FormProfile::Photo, false) => PHOTO_FORM_TEXT,
+            };
+            if matches!(profile, FormProfile::Photo)
+                && headers
+                    .get(CONTENT_LENGTH)
+                    .and_then(|value| value.to_str().ok()?.parse::<u64>().ok())
+                    .is_some_and(|length| length > wire_limit as u64)
+            {
+                return Err(form_payload_error(PayloadError::Overflow));
+            }
+            let uploads = if multipart {
                 let content_type = kind.parse::<mime::Mime>().map_err(|_| broken_body())?;
                 let boundary = content_type
                     .get_param(mime::BOUNDARY)
                     .filter(|value| !value.as_str().is_empty())
                     .ok_or_else(|| Error::validation("Missing boundary in multipart."))?;
-                read_multipart(&headers, boundary.as_str(), payload, MAX_BODY).await?
+                read_multipart(&headers, boundary.as_str(), payload, wire_limit, profile).await?
             } else if media_type.eq_ignore_ascii_case("application/x-www-form-urlencoded") {
-                read_urlencoded(FormBody::new(payload, MAX_BODY)).await?
+                read_urlencoded(FormBody::new(payload, wire_limit)).await?
             } else {
-                FormBody::new(payload, MAX_BODY).discard().await?;
+                FormBody::new(payload, wire_limit).discard().await?;
                 Uploads::default()
             };
             Ok(Self {
@@ -615,6 +658,7 @@ async fn read_multipart(
     boundary: &str,
     payload: Payload,
     limit: usize,
+    profile: FormProfile,
 ) -> Result<Uploads> {
     // Limit the stream before the parser buffers headers, preamble, or part contents.
     let mut body = FormBody::new(payload, limit);
@@ -649,8 +693,13 @@ async fn read_multipart(
     );
     let mut parts = Vec::new();
     let (mut files, mut fields) = (0, 0);
+    let mut photo_remaining = MAX_PHOTO_INPUT_BYTES;
+    let photo = matches!(profile, FormProfile::Photo);
     while let Some(field) = form.next().await {
         let mut field = field.map_err(multipart_error)?;
+        if photo && parts.len() == PHOTO_FORM_PARTS {
+            return Err(Error::validation("The photo form has too many fields"));
+        }
         let filename = field
             .content_disposition()
             .and_then(|value| value.get_filename())
@@ -669,7 +718,20 @@ async fn read_multipart(
         let mut data = Vec::new();
         while let Some(chunk) = field.next().await {
             let chunk = chunk.map_err(multipart_error)?;
-            if filename.is_none() && data.len() + chunk.len() > MAX_FORM_TEXT {
+            let needed = data.len() + chunk.len();
+            if photo {
+                photo_remaining = photo_remaining
+                    .checked_sub(chunk.len())
+                    .ok_or_else(|| form_payload_error(PayloadError::Overflow))?;
+                if filename.is_none() && needed > PHOTO_FORM_TEXT {
+                    return Err(Error::validation("A photo form text field is too large"));
+                }
+                if needed > data.capacity() {
+                    let reserved = needed.next_power_of_two().min(needed + photo_remaining);
+                    data.try_reserve_exact(reserved - data.len())
+                        .map_err(Error::internal)?;
+                }
+            } else if filename.is_none() && needed > MAX_FORM_TEXT {
                 return Err(Error::validation(format!(
                     "Part exceeded maximum size of {}KB.",
                     MAX_FORM_TEXT / 1024
@@ -1032,14 +1094,14 @@ mod tests {
             chunks.into()
         };
         assert!(
-            read_multipart(request.headers(), "b", payload(), 7)
+            read_multipart(request.headers(), "b", payload(), 7, FormProfile::Ordinary)
                 .await
                 .unwrap()
                 .0
                 .is_empty()
         );
         assert_eq!(
-            read_multipart(request.headers(), "b", payload(), 6)
+            read_multipart(request.headers(), "b", payload(), 6, FormProfile::Ordinary)
                 .await
                 .unwrap_err()
                 .to_string(),
@@ -1068,13 +1130,20 @@ mod tests {
             "b",
             payload(),
             form.len() + epilogue.len(),
+            FormProfile::Ordinary,
         )
         .await
         .unwrap();
         assert_eq!(accepted.take("scan").unwrap().data, b"%PDF");
-        let refused = read_multipart(request.headers(), "b", payload(), form.len())
-            .await
-            .unwrap_err();
+        let refused = read_multipart(
+            request.headers(),
+            "b",
+            payload(),
+            form.len(),
+            FormProfile::Ordinary,
+        )
+        .await
+        .unwrap_err();
         assert_eq!(refused.to_string(), "The request body is too large");
     }
 
@@ -1106,5 +1175,63 @@ mod tests {
             .await
             .unwrap_err();
         assert_eq!(over.to_string(), "The request body is too large");
+    }
+
+    #[actix_web::test]
+    async fn photo_profile_keeps_shared_selection_and_tight_limits() {
+        let photo = |form: String| async move {
+            let (request, payload) = TestRequest::post()
+                .insert_header((CONTENT_TYPE, "Multipart/Form-Data; boundary=b"))
+                .set_payload(form.replace('|', "\r\n"))
+                .to_http_parts();
+            validate(Form::<Landing>::collect_photo(&request, payload).await?)
+        };
+        let invoice = "--b|Content-Disposition: form-data; name=invoice||INV-1|";
+        let first = "--b|Content-Disposition: form-data; name=scan; filename=first.jpg||first|";
+        let last = "--b|Content-Disposition: form-data; name=scan; filename=last.jpg||last|";
+        let text = "--b|Content-Disposition: form-data; name=scan||text|";
+        let flag = "--b|Content-Disposition: form-data; name=ignored||1|";
+        let ordinary = format!("{invoice}{first}{last}");
+        let mut files = photo(format!("{ordinary}{}--b--|", flag.repeat(13)))
+            .await
+            .unwrap()
+            .1;
+        assert_eq!(files.take("scan").unwrap().filename, "last.jpg");
+        assert!(files.take("scan").is_none());
+        let excess = photo(format!("{ordinary}{}--b--|", flag.repeat(14)))
+            .await
+            .err()
+            .unwrap();
+        assert_eq!(excess.to_string(), "The photo form has too many fields");
+        let fault = issues(photo(format!("{ordinary}{text}--b--|")).await);
+        assert_eq!(fault[0]["input"], "text");
+        assert_eq!(fault[0]["type"], "value_error");
+        let note = "--b|Content-Disposition: form-data; name=ignored||";
+        let fits = "x".repeat(PHOTO_FORM_TEXT);
+        assert!(
+            photo(format!("{ordinary}{note}{fits}|--b--|"))
+                .await
+                .is_ok()
+        );
+        let excess = photo(format!("{ordinary}{note}{fits}x|--b--|"))
+            .await
+            .err()
+            .unwrap();
+        assert_eq!(excess.to_string(), "A photo form text field is too large");
+
+        for (kind, limit) in [
+            ("Multipart/Form-Data", PHOTO_MULTIPART_WIRE),
+            ("application/x-www-form-urlencoded", PHOTO_FORM_TEXT),
+        ] {
+            let (request, payload) = TestRequest::post()
+                .insert_header((CONTENT_TYPE, format!("{kind}; boundary=b")))
+                .insert_header((CONTENT_LENGTH, (limit + 1).to_string()))
+                .to_http_parts();
+            let excess = Form::<Landing>::collect_photo(&request, payload)
+                .await
+                .err()
+                .unwrap();
+            assert_eq!(excess.to_string(), "The request body is too large");
+        }
     }
 }

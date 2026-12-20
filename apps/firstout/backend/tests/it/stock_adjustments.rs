@@ -6,7 +6,7 @@ use crate::support::{
     Client, TestApp,
     factories::{
         accounts::{balance, balances},
-        rows::create,
+        rows::{create, insert},
         skus::sku,
         stock::on_hand_at,
     },
@@ -109,6 +109,44 @@ async fn test_damage_decrease_posts_cogs_and_inventory() {
     );
     assert!(balance(&owner, "5000").await > cost);
     assert!(balance(&owner, "1300").await < stock);
+}
+
+#[actix_web::test]
+async fn test_mixed_legacy_draft_keeps_relationship_effect_order() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let location = app.location_id(&owner, "Kramerville").await;
+    let product = sku_with_opening(&owner, "MIXED", &location, 1).await;
+    let sku = product["id"].as_str().unwrap();
+    let draft = create(
+        &owner,
+        "adjustments",
+        json!({"location_id": location, "reason": "count_fix"}),
+    )
+    .await;
+    // The relationship reads these in insertion order on the isolated legacy database.
+    // The imported timestamps differ. Sorting by them overdraws the one unit on hand.
+    for (delta, cost, created_at) in [(3, "40.00", "2026-01-02"), (-2, "100.00", "2026-01-01")] {
+        insert(
+            &app,
+            "stock_adjustment_lines",
+            json!({
+                "adjustment_id": draft, "sku_id": sku, "qty_delta": delta,
+                "unit_cost_zar": cost, "created_at": created_at,
+            }),
+        );
+    }
+    let completed = owner
+        .post(
+            &format!("/api/v1/adjustments/{draft}/complete"),
+            Value::Null,
+        )
+        .await
+        .expect(200);
+    assert_eq!(completed["status"], "completed");
+    assert_eq!(on_hand_at(&owner, sku, &location).await, Some(2.0));
+    let remaining_cost = app.value("SELECT to_jsonb(unit_cost_zar::text) AS value FROM location_stock WHERE sku_id = $1::uuid AND location_id = $2::uuid", &[sku, &location]);
+    assert_eq!(remaining_cost, "55.0000");
 }
 
 #[actix_web::test]

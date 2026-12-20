@@ -10,6 +10,10 @@ text_enum! {
     pub enum ImageSize: Literal { Thumb = "thumb", Card = "card" }
 }
 
+pub const UPLOAD_LONGEST_EDGE: u32 = 2048;
+pub const MAX_PHOTO_INPUT_BYTES: usize = 64 * 1024 * 1024;
+pub const MAX_PHOTO_JPEG_BYTES: usize = 16 * 1024 * 1024;
+
 impl ImageSize {
     /// In pixels.
     pub fn longest_edge(self) -> u32 {

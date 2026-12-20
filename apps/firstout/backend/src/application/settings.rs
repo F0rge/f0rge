@@ -1,12 +1,13 @@
 //! Company settings, the logo and the document template, and printing with them.
 
+use rust_decimal::Decimal;
 use uuid::Uuid;
 
 use super::{credit_notes, numbering, payments, ports::Storage, tax_invoices, team_settings};
 use crate::{
     domain::{
         document_template::{DocumentKind, DocumentTemplate},
-        error::{Error, Result},
+        error::{Error, Found, Result},
         locations::LocationType,
         numbering::{DocumentSequence, DocumentType, normalize_prefix},
         printed_document::DocumentData,
@@ -16,7 +17,7 @@ use crate::{
         text_enum::TextEnum,
     },
     infrastructure::db::{
-        Tx, document_sequences, draft_documents, locations, team_settings as rows,
+        Tx, directory, document_sequences, draft_documents, locations, team_settings as rows,
     },
 };
 
@@ -106,14 +107,9 @@ fn change_sequences(tx: &mut Tx<'_>, team_id: Uuid, changes: &[SequenceChange]) 
 
 const LOGO_TYPES: [&str; 2] = ["image/jpeg", "image/png"];
 
-/// Makes a JPEG of the picture and stores it under a new name: a storage key stands for its
-/// bytes. Returns the key of the logo it replaces, for `delete_logo` after the commit.
-pub fn replace_logo(
-    tx: &mut Tx<'_>,
-    content_type: &str,
-    data: &[u8],
-) -> Result<(Company, Option<String>)> {
-    let before = team_settings::get_or_create(tx)?;
+/// Python creates default settings before validating the file, with its own commit.
+pub fn check_logo_upload(tx: &mut Tx<'_>, content_type: &str, data: &[u8]) -> Result<Decimal> {
+    let before = team_settings::get_or_create_defaults(tx)?;
     let content_type = strip(content_type.split(';').next().unwrap_or_default());
     if !content_type.is_empty() && !LOGO_TYPES.contains(&content_type.to_lowercase().as_str()) {
         return Err(Error::validation("Logo must be JPEG or PNG"));
@@ -121,10 +117,32 @@ pub fn replace_logo(
     if data.is_empty() {
         return Err(Error::validation("Logo file is required"));
     }
-    let image = tx.ports().images.prepare_upload(data)?;
+    Ok(before.vat_rate)
+}
+
+/// Orders concurrent replacements and fresh authorization with changes to the team.
+pub fn lock_logo_write(tx: &mut Tx<'_>) -> Result<()> {
+    let team_id = tx.team_id()?;
+    Ok(directory::lock_team(tx, team_id)?)
+}
+
+/// Stores the prepared JPEG under a new reference. Delete the old logo after commit.
+pub fn replace_logo(
+    tx: &mut Tx<'_>,
+    image: &[u8],
+    original_rate: Decimal,
+) -> Result<(Company, Option<String>)> {
+    let before = team_settings::find(tx)?.found("Settings not found")?;
+    numbering::ensure_sequences(tx)?;
     let path = format!("company/logo-{}.jpg", Uuid::new_v4());
-    let key = tx.ports().storage.save(before.team_id, &path, &image)?;
+    let key = tx.ports().storage.save(before.team_id, &path, image)?;
     let settings = TeamSettings {
+        // Preserve the fresh default's Python spelling without overwriting a concurrent change.
+        vat_rate: if before.vat_rate == original_rate {
+            original_rate
+        } else {
+            before.vat_rate
+        },
         logo_storage_key: Some(key),
         ..before.clone()
     };

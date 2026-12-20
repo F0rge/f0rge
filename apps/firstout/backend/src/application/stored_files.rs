@@ -1,21 +1,13 @@
 //! Small copies of stored photos. Runs after the database work is done, so a slow bucket never
 //! holds a connection.
 
-use std::sync::{Mutex, PoisonError};
-
 use uuid::Uuid;
 
-use super::ports::Storage;
-use crate::{
-    domain::{
-        error::Result,
-        stored_files::{ImageSize, copy_path},
-    },
-    infrastructure::images,
+use super::ports::{BoundedFile, ImageJob, Storage};
+use crate::domain::{
+    error::Result,
+    stored_files::{ImageSize, MAX_PHOTO_INPUT_BYTES, MAX_PHOTO_JPEG_BYTES, copy_path},
 };
-
-/// One photo unpacks at a time: each can take a hundred megabytes.
-static RESIZE: Mutex<()> = Mutex::new(());
 
 pub enum Copy {
     Made(Vec<u8>),
@@ -33,24 +25,29 @@ pub fn existing_copy(
     size: ImageSize,
 ) -> Result<Option<Vec<u8>>> {
     let reference = storage.reference(tenant, &copy_path(storage_key, size))?;
-    let copy = storage.read(tenant, &reference)?;
-    Ok(copy.filter(|data| data.ends_with(b"\xff\xd9")))
+    match storage.read_bounded(tenant, &reference, MAX_PHOTO_JPEG_BYTES)? {
+        BoundedFile::Bytes(bytes) if bytes.ends_with(b"\xff\xd9") => Ok(Some(bytes)),
+        _ => Ok(None),
+    }
 }
 
 /// Makes the copy and stores it for the next request. Failing to store it is only logged.
 pub fn make_copy(
     storage: &dyn Storage,
+    decoder: Box<dyn ImageJob>,
     tenant: Uuid,
     storage_key: &str,
     size: ImageSize,
 ) -> Result<Copy> {
-    let Some(original) = storage.read(tenant, storage_key)? else {
-        return Ok(Copy::Missing);
+    let original = match storage.read_bounded(tenant, storage_key, MAX_PHOTO_INPUT_BYTES)? {
+        BoundedFile::Missing => return Ok(Copy::Missing),
+        BoundedFile::TooLarge => return Ok(Copy::Unreadable),
+        BoundedFile::Bytes(bytes) => bytes,
     };
-    let resized = {
-        let _one_at_a_time = RESIZE.lock().unwrap_or_else(PoisonError::into_inner);
-        images::resize_image(&original, size.longest_edge())
-    };
+    let resized = decoder.resize(&original, size.longest_edge());
+    drop(original);
+    // A slow cache write must not hold the decoder while another cold copy can be made.
+    drop(decoder);
     let small = match resized {
         Ok(small) => small,
         Err(cause) => {

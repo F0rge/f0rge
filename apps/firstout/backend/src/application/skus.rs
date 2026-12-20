@@ -3,15 +3,14 @@
 use rust_decimal::Decimal;
 use uuid::Uuid;
 
-use super::{
-    inventory, sku_classification, stock_movements, suspect_price, team_settings::current_vat_rate,
-};
+use super::{inventory, sku_classification, stock_movements, team_settings::current_vat_rate};
 use crate::{
     domain::{
         cost_audit::UnitCostAuditSource,
         customers::PriceClassification,
         error::{Error, Found, Result},
-        money::cents,
+        location_stock::{priced_stock_total, sku_average_cost_text},
+        money::{cents, divide},
         party_archive::assert_supplier_active,
         permissions::STOCK_COST_VIEW,
         pricing::resolve_classification_price,
@@ -31,9 +30,9 @@ use crate::{
     },
     infrastructure::{
         db::{
-            IntegrityViolation, OnIntegrity, Tx, cost_audit, locations, sku_bom, skus, suppliers,
+            IntegrityViolation, OnIntegrity, Tx, cost_audit, location_stock, locations, sku_bom,
+            skus, suppliers,
         },
-        images::{DEFAULT_LONGEST_EDGE, resize_image},
         storage::already_exists,
     },
 };
@@ -91,11 +90,24 @@ pub fn responses(tx: &mut Tx<'_>, found: Vec<Sku>) -> Result<Vec<SkuResponse>> {
         .filter_map(|sku| sku.preferred_supplier_id)
         .collect();
     let other_materials = skus::other_materials(tx, team_id, &ids)?;
+    let shows_cost = tx.may(STOCK_COST_VIEW);
+    let mut average_costs = std::collections::HashMap::new();
+    let mut average_cost_texts = std::collections::HashMap::new();
+    for (sku_id, rows) in location_stock::on_hand_cost_pairs(tx, &ids)? {
+        let (quantity, value) = priced_stock_total(rows);
+        if let Some(cost) = divide(value, quantity) {
+            average_costs.insert(sku_id, cost);
+        }
+        if shows_cost && let Some(text) = sku_average_cost_text(value, quantity) {
+            average_cost_texts.insert(sku_id, text);
+        }
+    }
     let around = SkuSurroundings {
         vat_rate: current_vat_rate(tx)?,
-        shows_cost: tx.may(STOCK_COST_VIEW),
+        shows_cost,
         landed_costs: cost_audit::latest_landed_costs(tx, &ids)?,
-        average_costs: suspect_price::average_costs(tx, &ids)?,
+        average_costs,
+        average_cost_texts,
         supplier_names: suppliers::names_by_ids(tx, &supplier_ids)?,
         kits: sku_bom::kits(tx, team_id, Some(&ids))?,
         categories: sku_classification::categories_by_id(
@@ -568,26 +580,34 @@ pub fn delete(tx: &mut Tx<'_>, id: Uuid) -> Result<()> {
         })
 }
 
-/// Stores the first photo of a SKU. The SKU stays locked while the photo is resized and
-/// stored, so it cannot be archived in between.
-pub fn upload_photo(tx: &mut Tx<'_>, id: Uuid, photo: &[u8]) -> Result<SkuResponse> {
-    let before = lock_one(tx, id)?;
-    if before.is_archived {
+fn check_photo_target(sku: &Sku) -> Result<()> {
+    if sku.is_archived {
         return Err(Error::conflict("Restore the SKU before editing its photo"));
     }
-    if before.gallery_photo_keys.is_some() {
+    if sku.gallery_photo_keys.is_some() {
         return Err(Error::conflict(
             "Replace the gallery through the curated catalogue import",
         ));
     }
-    if photo.is_empty() {
-        return Err(Error::validation("Photo file is required"));
-    }
-    let jpeg = resize_image(photo, DEFAULT_LONGEST_EDGE).map_err(|_| {
-        Error::validation("That file isn't a readable image. Use a JPEG, PNG, or WebP.")
-    })?;
+    Ok(())
+}
+
+/// Rejects archived and curated-gallery targets before decoding, without keeping any locks.
+pub fn check_photo_upload(tx: &mut Tx<'_>, id: Uuid) -> Result<()> {
+    check_photo_target(&find(tx, id)?)
+}
+
+/// The target held across the final authorization and write.
+pub fn lock_photo_upload(tx: &mut Tx<'_>, id: Uuid) -> Result<Sku> {
+    lock_one(tx, id)
+}
+
+/// Rechecks the locked target before writing the prepared photo.
+pub fn save_photo(tx: &mut Tx<'_>, before: Sku, jpeg: &[u8]) -> Result<SkuResponse> {
+    check_photo_target(&before)?;
+    let id = before.id;
     // The curated import names these files after their content.
-    let digest = content_digest(&jpeg);
+    let digest = content_digest(jpeg);
     let is_digest = |key: &String| {
         let name = key.rsplit('/').next().unwrap_or(key);
         name.rsplit_once('.').map_or(name, |(stem, _)| stem) == digest
@@ -601,7 +621,7 @@ pub fn upload_photo(tx: &mut Tx<'_>, id: Uuid, photo: &[u8]) -> Result<SkuRespon
     let key = tx
         .ports()
         .storage
-        .save(team_id, &format!("skus/{id}.jpg"), &jpeg)
+        .save(team_id, &format!("skus/{id}.jpg"), jpeg)
         .map_err(|error| {
             if already_exists(&error) {
                 Error::conflict("SKU photo already exists")

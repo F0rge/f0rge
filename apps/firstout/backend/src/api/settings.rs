@@ -1,6 +1,6 @@
 //! Company settings, the logo, and how customer documents print.
 
-use actix_web::{HttpRequest, get, patch, post, put};
+use actix_web::{FromRequest, HttpRequest, get, patch, post, put};
 use rust_decimal::Decimal;
 use serde::Serialize;
 use utoipa::ToSchema;
@@ -8,11 +8,11 @@ use utoipa_actix_web::service_config::ServiceConfig;
 use uuid::Uuid;
 
 use super::{
-    extract::{Form, FormFields, Json},
+    extract::{FormFields, Json},
     input::{Fault, Patch, StrictInt, ge, le, matches_pattern, max_length, min_length},
     reply::{Reply, ok, pdf},
-    session::Staff,
-    stored_files::{StoredImage, stored_image},
+    session::{Staff, app_state, blocking},
+    stored_files::{StoredImage, admit_photo_read, photo_form, stored_image_admitted},
 };
 use crate::{
     application::settings::{self, Company},
@@ -25,6 +25,7 @@ use crate::{
         },
         error::Error,
         permissions::Require,
+        stored_files::UPLOAD_LONGEST_EDGE,
         team_settings::{SequenceChange, SettingsChange},
         vat::vat_percent,
     },
@@ -267,31 +268,58 @@ struct LogoBody {
     responses((status = 200, body = SettingsResponse))
 )]
 #[post("/api/v1/settings/logo")]
-async fn upload_logo(staff: Staff, form: Form<LogoForm>) -> Reply {
-    let company = staff
-        .run_steps(Require::SETTINGS, form, |steps, (_, mut files)| {
-            let logo = files.take("logo");
-            let (content_type, data) = logo.map_or_else(Default::default, |logo| {
-                (logo.content_type.unwrap_or_default(), logo.data)
+async fn upload_logo(
+    staff: Staff,
+    request: HttpRequest,
+    payload: actix_web::web::Payload,
+) -> Reply {
+    let (decoder, form) = photo_form::<LogoForm>(&request, payload, Require::SETTINGS).await?;
+    let (data, decoder, original_rate) = staff
+        .run(Require::SETTINGS, form, move |tx, (_, mut files)| {
+            let (content_type, data) = files.take("logo").map_or_else(Default::default, |file| {
+                (file.content_type.unwrap_or_default(), file.data)
             });
-            let (company, replaced) =
-                steps.tx(|tx| settings::replace_logo(tx, &content_type, &data))?;
-            if let Some(key) = replaced {
-                let storage = &*steps.state().ports().storage;
-                settings::delete_logo(storage, company.0.team_id, &key);
-            }
-            Ok(company)
+            let original_rate = settings::check_logo_upload(tx, &content_type, &data)?;
+            Ok((data, decoder, original_rate))
         })
         .await?;
+    let (jpeg, decoder) = blocking(move || {
+        let jpeg = decoder
+            .resize(&data, UPLOAD_LONGEST_EDGE)
+            .map_err(Error::internal)?;
+        Ok((jpeg, decoder))
+    })
+    .await?;
+    let staff = Staff::extract(&request).await?;
+    let (company, replaced) = staff
+        .run_photo_write(
+            Require::SETTINGS,
+            settings::lock_logo_write,
+            move |tx, ()| {
+                let _admitted = decoder;
+                settings::replace_logo(tx, &jpeg, original_rate)
+            },
+        )
+        .await?;
+    if let Some(key) = replaced {
+        let storage = app_state(&request)?.ports().storage.clone();
+        let tenant = company.0.team_id;
+        blocking(move || {
+            settings::delete_logo(&*storage, tenant, &key);
+            Ok(())
+        })
+        .await?;
+    }
     ok(SettingsResponse::try_from(company)?)
 }
 
 #[utoipa::path(tag = "settings", responses((status = 200, body = Vec<u8>, content_type = "image/jpeg")))]
 #[get("/api/v1/settings/logo")]
 async fn get_logo(staff: Staff, req: HttpRequest) -> Reply {
-    let (tenant, storage_key) = staff
-        .run(Require::STAFF, (), |tx, ()| {
-            Ok((tx.team_id()?, settings::logo_key(tx)?))
+    let admitted = admit_photo_read(&req)?;
+    let (tenant, storage_key, admitted) = staff
+        .run(Require::STAFF, (), move |tx, ()| {
+            Ok((tx.team_id()?, settings::logo_key(tx)?, admitted))
         })
         .await?;
     let logo = StoredImage {
@@ -301,7 +329,7 @@ async fn get_logo(staff: Staff, req: HttpRequest) -> Reply {
         size: None,
         immutable: false,
     };
-    stored_image(&req, logo).await
+    stored_image_admitted(&req, logo, admitted).await
 }
 
 // The document template.

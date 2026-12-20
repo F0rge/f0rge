@@ -9,7 +9,7 @@ use diesel::{
 };
 use firstout_backend::{
     app::InProcess,
-    application::ports::Storage,
+    application::ports::{BoundedFile, Storage},
     domain::error::{Error, Result},
     infrastructure::db::Db,
     state::AppState,
@@ -340,6 +340,10 @@ impl Storage for DeleteBoundary {
 
     fn read(&self, tenant: Uuid, reference: &str) -> Result<Option<Vec<u8>>> {
         self.original.read(tenant, reference)
+    }
+
+    fn read_bounded(&self, tenant: Uuid, reference: &str, limit: usize) -> Result<BoundedFile> {
+        self.original.read_bounded(tenant, reference, limit)
     }
 
     fn overwrite(&self, tenant: Uuid, reference: &str, data: &[u8]) -> Result<()> {

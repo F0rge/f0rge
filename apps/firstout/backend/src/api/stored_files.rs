@@ -1,12 +1,15 @@
 //! Answers with stored photos and documents. Call these after `run` has returned: the database
 //! connection is back in the pool while storage answers.
 
+use std::time::Duration;
+
 use actix_web::{
-    HttpRequest, HttpResponse,
+    FromRequest, HttpRequest, HttpResponse,
     http::header::{CACHE_CONTROL, CONTENT_DISPOSITION, ETAG, IF_NONE_MATCH, VARY},
+    web,
 };
 use serde_json::json;
-use tokio::sync::{Semaphore, SemaphorePermit};
+use tokio::sync::OwnedSemaphorePermit;
 use utoipa::{
     PartialSchema, ToSchema,
     openapi::{
@@ -17,22 +20,56 @@ use utoipa::{
 use uuid::Uuid;
 
 use super::{
+    extract::Form,
     reply::Reply,
-    session::{app_state, blocking, header},
+    session::{Staff, app_state, blocking, header},
 };
 use crate::{
-    application::stored_files::{Copy, existing_copy, make_copy},
+    application::{
+        ports::ImageJob,
+        stored_files::{Copy, existing_copy, make_copy},
+    },
     domain::{
         error::{Error, Found, Result},
+        permissions::Require,
         stored_files::{ImageSize, keys_digest, media_type_for_storage_key},
         text::strip,
     },
 };
 
-/// A slow bucket must not take every blocking thread: signing in needs them too.
-static READS: Semaphore = Semaphore::const_new(12);
-/// A page of new photos holds at most 4 originals in memory.
-static NEW_COPIES: Semaphore = Semaphore::const_new(4);
+const UPLOAD_TIME: Duration = Duration::from_secs(30);
+const COLD_COPY_WAIT: Duration = Duration::from_secs(10);
+
+fn photos_busy() -> Error {
+    Error::unavailable("Photo processing is busy. Try again.")
+        .with_header("cache-control", "no-store")
+        .with_header("retry-after", "1")
+}
+
+pub(super) fn admit_photo_read(req: &HttpRequest) -> Result<OwnedSemaphorePermit> {
+    app_state(req)?.try_photo_request().ok_or_else(photos_busy)
+}
+
+/// Authorize in a short transaction, then reserve capacity before polling the upload stream.
+pub(super) async fn photo_form<T: 'static>(
+    req: &HttpRequest,
+    payload: web::Payload,
+    require: Require,
+) -> Result<(Box<dyn ImageJob>, Form<T>)> {
+    Staff::extract(req)
+        .await?
+        .run(require, (), |_, ()| Ok(()))
+        .await?;
+    let decoder = app_state(req)?
+        .ports()
+        .images
+        .try_start()
+        .ok_or_else(photos_busy)?;
+    let form = tokio::time::timeout(UPLOAD_TIME, Form::collect_photo(req, payload.into_inner()))
+        .await
+        .map_err(|_| Error::validation("Photo upload timed out"))??;
+    Ok((decoder, form))
+}
 
 /// Bytes streamed as a file in the OpenAPI response.
 pub(super) struct BinaryDownload;
@@ -61,6 +98,15 @@ pub struct StoredImage {
 
 /// The stored JPEG or a small copy of it, cached by the browser.
 pub async fn stored_image(req: &HttpRequest, image: StoredImage) -> Reply {
+    let admitted = admit_photo_read(req)?;
+    stored_image_admitted(req, image, admitted).await
+}
+
+pub(super) async fn stored_image_admitted(
+    req: &HttpRequest,
+    image: StoredImage,
+    admitted: OwnedSemaphorePermit,
+) -> Reply {
     let key = image.storage_key.filter(|key| !key.is_empty());
     let key = key.found(image.not_found)?;
     let digest = keys_digest(&[&key]);
@@ -87,10 +133,17 @@ pub async fn stored_image(req: &HttpRequest, image: StoredImage) -> Reply {
         return Ok(answer(HttpResponse::NotModified()).finish());
     }
     let loaded = match image.size {
-        None => read(req, image.tenant, key)
+        None => {
+            let state = app_state(req)?;
+            let reading = state.photo_read().await.ok_or_else(photos_busy)?;
+            blocking(move || {
+                let (_request, _reading) = (admitted, reading);
+                state.ports().storage.read(image.tenant, &key)
+            })
             .await?
-            .map_or(Copy::Missing, Copy::Made),
-        Some(size) => small_copy(req, image.tenant, key, size).await?,
+            .map_or(Copy::Missing, Copy::Made)
+        }
+        Some(size) => small_copy(req, image.tenant, key, size, admitted).await?,
     };
     match loaded {
         Copy::Made(data) => Ok(answer(HttpResponse::Ok())
@@ -103,28 +156,36 @@ pub async fn stored_image(req: &HttpRequest, image: StoredImage) -> Reply {
     }
 }
 
-async fn small_copy(req: &HttpRequest, tenant: Uuid, key: String, size: ImageSize) -> Result<Copy> {
+async fn small_copy(
+    req: &HttpRequest,
+    tenant: Uuid,
+    key: String,
+    size: ImageSize,
+    admitted: OwnedSemaphorePermit,
+) -> Result<Copy> {
     let state = app_state(req)?;
-    let reading = turn(&READS).await?;
+    let reading = state.photo_read().await.ok_or_else(photos_busy)?;
     let (storage, name) = (state.ports().storage.clone(), key.clone());
-    let existing = blocking(move || existing_copy(&*storage, tenant, &name, size)).await?;
-    drop(reading);
+    let (existing, admitted) = blocking(move || {
+        let _reading = reading;
+        Ok((existing_copy(&*storage, tenant, &name, size)?, admitted))
+    })
+    .await?;
     if let Some(copy) = existing {
         return Ok(Copy::Made(copy));
     }
-    let _making = turn(&NEW_COPIES).await?;
+    let cold = state.try_cold_photo().ok_or_else(photos_busy)?;
+    let decoder = tokio::time::timeout(COLD_COPY_WAIT, state.ports().images.start())
+        .await
+        .ok()
+        .flatten()
+        .ok_or_else(photos_busy)?;
     let storage = state.ports().storage.clone();
-    blocking(move || make_copy(&*storage, tenant, &key, size)).await
-}
-
-async fn read(req: &HttpRequest, tenant: Uuid, key: String) -> Result<Option<Vec<u8>>> {
-    let storage = app_state(req)?.ports().storage.clone();
-    let _reading = turn(&READS).await?;
-    blocking(move || storage.read(tenant, &key)).await
-}
-
-async fn turn(queue: &'static Semaphore) -> Result<SemaphorePermit<'static>> {
-    queue.acquire().await.map_err(Error::internal)
+    blocking(move || {
+        let (_request, _cold) = (admitted, cold);
+        make_copy(&*storage, decoder, tenant, &key, size)
+    })
+    .await
 }
 
 /// A stored document as a download called `filename`.

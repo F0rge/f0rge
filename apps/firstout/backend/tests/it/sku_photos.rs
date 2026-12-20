@@ -497,3 +497,623 @@ async fn test_monochrome_and_legacy_photos_are_stored_as_jpegs() {
         );
     }
 }
+
+#[actix_web::test]
+async fn test_palette_tiff_and_ppm_upload_as_rgb_jpeg() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let images: [(&str, &[u8]); 3] = [
+        (
+            "palette.tiff",
+            include_bytes!("fixtures/legacy_photos/palette.tiff"),
+        ),
+        (
+            "palette-4bit.tiff",
+            include_bytes!("fixtures/legacy_photos/palette-4bit.tiff"),
+        ),
+        (
+            "palette.ppm",
+            include_bytes!("fixtures/legacy_photos/palette.ppm"),
+        ),
+    ];
+    for (name, bytes) in images {
+        let item = sku(name).create(&owner).await;
+        let path = sku_path(&item);
+        upload(&owner, &path, bytes).await;
+        let served = owner.get(&format!("{path}/photo")).await;
+        assert_eq!(served.status(), 200, "{name}");
+        assert!(served.bytes().starts_with(b"\xff\xd8"), "{name}");
+        assert_eq!(dimensions(served.bytes()), (32, 24), "{name}");
+        let rgb = image::load_from_memory(served.bytes()).unwrap().into_rgb8();
+        // The reference pixels are from the same uploads to Python. JPEG encoders
+        // can differ slightly when converting to and back from YCbCr.
+        for (x, expected) in [(8, [210, 35, 18]), (24, [7, 25, 211])] {
+            let actual = rgb.get_pixel(x, 8).0;
+            assert!(
+                actual
+                    .into_iter()
+                    .zip(expected)
+                    .all(|(a, b)| a.abs_diff(b) <= 5),
+                "{name} at x={x}: {actual:?} vs {expected:?}"
+            );
+        }
+    }
+}
+
+const LEGACY_24MP: &[u8] = include_bytes!("fixtures/legacy_photos/legacy-24mp.jpg");
+
+#[actix_web::test]
+async fn test_upload_keeps_supported_24mp_jpeg() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let path = create_sku(&owner).await;
+    upload(&owner, &path, LEGACY_24MP).await;
+    let stored = owner.get(&format!("{path}/photo")).await;
+    assert_eq!(stored.status(), 200);
+    assert_eq!(dimensions(stored.bytes()), (2048, 1365));
+}
+
+#[actix_web::test]
+async fn test_cold_derivative_keeps_supported_24mp_jpeg() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let bucket = Bucket::new(&app);
+    let path = create_sku(&owner).await;
+    let original = bucket.put("legacy-24mp.jpg", LEGACY_24MP);
+    set_key(&app, &owner, &path, "photo_storage_key", &original).await;
+    let address = format!("{path}/photo?size=thumb");
+    let cold = owner.get(&address).await;
+    assert_eq!(cold.status(), 200, "{}", cold.text());
+    assert_eq!(dimensions(cold.bytes()), (160, 107));
+    assert_eq!(bucket.taken(), (2, 1));
+    let warm = owner.get(&address).await;
+    assert_eq!(cold.bytes(), warm.bytes());
+    assert_eq!(bucket.taken(), (1, 0));
+    assert_eq!(fs::read(original).unwrap(), LEGACY_24MP);
+}
+
+#[actix_web::test]
+async fn test_reversed_palette_and_plain_pnm_comments_match_pillow() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    type PhotoVector = (&'static str, &'static [u8], [[u8; 3]; 2]);
+    let samples: [PhotoVector; 5] = [
+        (
+            "raw-fill-order",
+            include_bytes!("fixtures/legacy_photos/palette-reversed.tiff"),
+            [[210, 35, 18], [7, 25, 211]],
+        ),
+        (
+            "lzw-fill-order",
+            include_bytes!("fixtures/legacy_photos/palette-reversed-lzw.tiff"),
+            [[210, 35, 18], [7, 25, 211]],
+        ),
+        (
+            "plain-ppm",
+            include_bytes!("fixtures/legacy_photos/plain-comment.ppm"),
+            [[210, 35, 18], [7, 25, 211]],
+        ),
+        (
+            "plain-pgm",
+            include_bytes!("fixtures/legacy_photos/plain-comment.pgm"),
+            [[0, 0, 0], [255, 255, 255]],
+        ),
+        (
+            "plain-pbm",
+            include_bytes!("fixtures/legacy_photos/plain-comment.pbm"),
+            [[255, 255, 255], [0, 0, 0]],
+        ),
+    ];
+    for (name, bytes, expected) in samples {
+        let path = sku_path(&sku(name).create(&owner).await);
+        upload(&owner, &path, bytes).await;
+        let served = owner.get(&format!("{path}/photo")).await;
+        assert_eq!(served.status(), 200, "{name}");
+        let rgb = image::load_from_memory(served.bytes()).unwrap().into_rgb8();
+        assert_eq!(rgb.dimensions(), (32, 24), "{name}");
+        for (x, expected) in [8, 24].into_iter().zip(expected) {
+            let actual = rgb.get_pixel(x, 8).0;
+            assert!(
+                actual
+                    .into_iter()
+                    .zip(expected)
+                    .all(|(a, b)| a.abs_diff(b) <= 5),
+                "{name} at x={x}: {actual:?} vs {expected:?}"
+            );
+        }
+    }
+}
+
+#[actix_web::test]
+async fn test_cold_copy_rejects_an_upload_before_collecting_its_form() {
+    use std::time::Duration;
+
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let bucket = Bucket::new(&app);
+    let path = create_sku(&owner).await;
+    let second = sku_path(&sku("PH-2").create(&owner).await);
+    let original = bucket.put("paused.jpg", &jpeg(320, 160, GREY));
+    set_key(&app, &owner, &path, "photo_storage_key", &original).await;
+    let (observed, release) = app.fakes().storage.pause_read(&original);
+    let cold_url = format!("{path}/photo?size=thumb");
+    let uploading = format!("{second}/photo");
+    let cold = owner.get(&cold_url);
+    let contenders = async {
+        tokio::time::timeout(Duration::from_secs(3), observed)
+            .await
+            .unwrap()
+            .unwrap();
+        app.take_statements();
+        let busy = owner
+            .request(Method::POST, &uploading)
+            .bytes(
+                "multipart/form-data",
+                b"there is no multipart boundary".to_vec(),
+            )
+            .send()
+            .await;
+        let queued = app.take_statements();
+        let ordinary = owner.get(&second).await;
+        let _ = release.send(());
+        (busy, queued, ordinary)
+    };
+    let (cold, (busy, queued, ordinary)) = futures_util::future::join(cold, contenders).await;
+    assert_eq!(cold.status(), 200, "{}", cold.text());
+    assert_eq!(busy.status(), 503, "{}", busy.text());
+    assert_eq!(busy.header("cache-control"), Some("no-store"));
+    assert!(
+        queued.iter().any(|sql| sql.contains("memberships")),
+        "{queued:#?}"
+    );
+    assert!(
+        queued.iter().all(|sql| {
+            ["FOR UPDATE", "FOR NO KEY UPDATE", "INSERT", "UPDATE"]
+                .iter()
+                .all(|word| !sql.contains(word))
+        }),
+        "{queued:#?}"
+    );
+    assert_eq!(ordinary.status(), 200);
+    upload(&owner, &second, &jpeg(20, 20, GREY)).await;
+}
+
+#[actix_web::test]
+async fn test_upload_releases_database_and_rechecks_gallery_after_decode() {
+    use firstout_backend::{
+        app::InProcess,
+        application::ports::{ImageFailure, ImageJob, ImageProcessor, Ports},
+        infrastructure::images::JpegImageProcessor,
+        state::AppState,
+    };
+    use std::{
+        sync::{Arc, Mutex, mpsc},
+        time::Duration,
+    };
+
+    struct Gate {
+        entered: tokio::sync::oneshot::Sender<()>,
+        resume: mpsc::Receiver<()>,
+    }
+
+    struct PausedProcessor {
+        real: JpegImageProcessor,
+        gate: Mutex<Option<Gate>>,
+    }
+
+    struct PausedJob {
+        real: Box<dyn ImageJob>,
+        gate: Mutex<Option<Gate>>,
+    }
+
+    impl ImageProcessor for PausedProcessor {
+        fn try_start(&self) -> Option<Box<dyn ImageJob>> {
+            Some(Box::new(PausedJob {
+                real: self.real.try_start()?,
+                gate: Mutex::new(self.gate.lock().unwrap().take()),
+            }))
+        }
+
+        fn start(&self) -> futures_util::future::BoxFuture<'_, Option<Box<dyn ImageJob>>> {
+            self.real.start()
+        }
+    }
+
+    impl ImageJob for PausedJob {
+        fn resize(&self, image: &[u8], edge: u32) -> Result<Vec<u8>, ImageFailure> {
+            if let Some(gate) = self.gate.lock().unwrap().take() {
+                let _ = gate.entered.send(());
+                let _ = gate.resume.recv_timeout(Duration::from_secs(8));
+            }
+            self.real.resize(image, edge)
+        }
+    }
+
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let path = create_sku(&owner).await;
+    let (entered, observed) = tokio::sync::oneshot::channel();
+    let (release, resume) = mpsc::channel();
+    let small_pool = app.state_with_pool(1);
+    let ports = Ports {
+        images: Arc::new(PausedProcessor {
+            real: JpegImageProcessor::default(),
+            gate: Mutex::new(Some(Gate { entered, resume })),
+        }),
+        ..small_pool.ports().clone()
+    };
+    let state = AppState::new(small_pool.config().clone(), ports, small_pool.db().clone());
+    let client = Client::new(InProcess::new(state).await)
+        .with_bearer(&app.token_for("owner@example.com").sign());
+    let mut admin = app.admin();
+    let data = jpeg(320, 160, GREY);
+    let pending = client
+        .request(Method::POST, &format!("{path}/photo"))
+        .multipart(&[], &[("photo", "front.jpg", "image/jpeg", &data)])
+        .send();
+    let change = async {
+        use diesel::{RunQueryDsl, connection::SimpleConnection, sql_types::Text};
+        tokio::time::timeout(Duration::from_secs(3), observed)
+            .await
+            .unwrap()
+            .unwrap();
+        let other =
+            tokio::time::timeout(Duration::from_secs(2), client.get("/api/v1/auth/me")).await;
+        admin.batch_execute("SET lock_timeout = '1s'").unwrap();
+        let updated = diesel::sql_query(
+            "UPDATE skus SET gallery_photo_keys = ARRAY['curated-front.jpg', 'curated-room.jpg', 'curated-detail.jpg'] WHERE id = $1::uuid",
+        )
+        .bind::<Text, _>(sku_id(&path))
+        .execute(&mut admin);
+        let _ = release.send(());
+        (other, updated)
+    };
+    let (response, (other, updated)) = futures_util::future::join(pending, change).await;
+    assert_eq!(other.unwrap().status(), 200);
+    assert_eq!(updated.unwrap(), 1);
+    assert_eq!(response.status(), 409, "{}", response.text());
+    assert_eq!(
+        response.json()["detail"],
+        "Replace the gallery through the curated catalogue import"
+    );
+    assert_eq!(Bucket::new(&app).taken(), (0, 0));
+}
+
+#[actix_web::test]
+async fn test_logo_decode_error_logs_only_the_codec_category() {
+    use std::{
+        io,
+        sync::{Arc, Mutex},
+    };
+    use tracing::instrument::WithSubscriber;
+
+    #[derive(Clone)]
+    struct Capture(Arc<Mutex<Vec<u8>>>);
+    impl io::Write for Capture {
+        fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(data);
+            Ok(data.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+    // With one subscriber in the process, `tracing` asks the thread that reaches a log line first
+    // whether anyone listens, and keeps the answer. Another test's thread would say no.
+    let _ = tracing::subscriber::set_global_default(tracing_subscriber::registry());
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let trace = Capture(Arc::default());
+    let writer = trace.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .with_writer(move || writer.clone())
+        .without_time()
+        .with_ansi(false)
+        .finish();
+
+    let marker = "SYNTHETIC_PHOTO_FIELD_".repeat(12);
+    let input =
+        format!("P7\nWIDTH 32\nHEIGHT 24\nDEPTH 3\nMAXVAL 255\nTUPLTYPE RGB\n{marker} 1\nENDHDR\n");
+    let refusal = owner
+        .request(Method::POST, "/api/v1/settings/logo")
+        .multipart(&[], &[("logo", "bad.jpg", "image/jpeg", input.as_bytes())])
+        .send()
+        .with_subscriber(subscriber)
+        .await;
+    assert_eq!(refusal.status(), 500, "{}", refusal.text());
+    assert!(!refusal.text().contains("SYNTHETIC_PHOTO_FIELD_"));
+    let log = trace.0.lock().unwrap();
+    let log = String::from_utf8_lossy(&log);
+    assert!(log.contains("image format=pnm category=decode"), "{log}");
+    assert!(!log.contains("SYNTHETIC_PHOTO_FIELD_"), "{log}");
+    assert!(log.len() < 512);
+}
+
+#[actix_web::test]
+async fn test_cold_derivative_refuses_an_oversized_storage_object() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let bucket = Bucket::new(&app);
+    let path = create_sku(&owner).await;
+    let reference = bucket.put("oversized.jpg", b"");
+    // Make a sparse file. No large image or large allocation is needed in this test.
+    fs::OpenOptions::new()
+        .write(true)
+        .open(&reference)
+        .unwrap()
+        .set_len(64 * 1024 * 1024 + 1)
+        .unwrap();
+    set_key(&app, &owner, &path, "photo_storage_key", &reference).await;
+    let refused = owner.get(&format!("{path}/photo?size=thumb")).await;
+    assert_eq!(refused.status(), 500, "{}", refused.text());
+    assert_eq!(refused.header("cache-control"), Some("no-store"));
+    assert_eq!(bucket.taken(), (2, 0));
+    assert!(bucket.copies().is_empty());
+}
+
+#[actix_web::test]
+async fn test_photo_authorization_precedes_admission_and_multipart_parsing() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let till = app.staff("denied-photo@example.com", "till").await;
+    let path = format!("{}/photo", create_sku(&owner).await);
+    for busy in [false, true] {
+        let permit = busy.then(|| app.state().ports().images.try_start().unwrap());
+        for url in [&path, "/api/v1/settings/logo"] {
+            for (client, expected) in [(app.anonymous(), 401), (till.clone(), 403)] {
+                let refused = client
+                    .request(Method::POST, url)
+                    .bytes("multipart/form-data", b"no multipart boundary".to_vec())
+                    .send()
+                    .await;
+                assert_eq!(
+                    refused.status(),
+                    expected,
+                    "{url}, busy={busy}: {}",
+                    refused.text()
+                );
+            }
+        }
+        drop(permit);
+    }
+    assert!(app.fakes().storage.calls().is_empty());
+}
+
+#[actix_web::test]
+async fn test_first_logo_decode_failure_keeps_defaults_only() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    app.sql(
+        "DELETE FROM document_sequences WHERE team_id = $1::uuid",
+        &[&app.team_id().to_string()],
+    );
+    app.sql(
+        "DELETE FROM team_settings WHERE team_id = $1::uuid",
+        &[&app.team_id().to_string()],
+    );
+    for (mime, expected) in [("text/plain", 400), ("image/png", 500)] {
+        let refused = owner
+            .request(Method::POST, "/api/v1/settings/logo")
+            .multipart(&[], &[("logo", "image.png", mime, b"unreadable image")])
+            .send()
+            .await;
+        assert_eq!(refused.status(), expected, "{}", refused.text());
+        let tenant = app.team_id().to_string();
+        assert_eq!(app.value("SELECT to_jsonb(count(*)) AS value FROM team_settings WHERE team_id = $1::uuid AND logo_storage_key IS NULL", &[&tenant]), 1);
+        assert_eq!(app.value("SELECT to_jsonb(count(*)) AS value FROM document_sequences WHERE team_id = $1::uuid", &[&tenant]), 0);
+    }
+    assert!(app.fakes().storage.calls().is_empty());
+}
+
+#[actix_web::test]
+async fn test_storefront_legacy_png_becomes_a_black_jpeg() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let path = create_sku(&owner).await;
+    let url = format!("{path}/photo");
+    let result = owner
+        .request(Method::POST, &url)
+        .multipart(
+            &[],
+            &[(
+                "photo",
+                "sku.png",
+                "image/png",
+                crate::ops_commerce_catalogue::TINY_PNG,
+            )],
+        )
+        .send()
+        .await;
+    result.expect(200);
+    let response = owner.get(&url).await;
+    assert_eq!(response.status(), 200);
+    assert_eq!(response.header("content-type"), Some("image/jpeg"));
+    let jpeg = image::load_from_memory(response.bytes())
+        .unwrap()
+        .into_rgb8();
+    assert_eq!(jpeg.dimensions(), (1, 1));
+    assert_eq!(jpeg.get_pixel(0, 0).0, [0, 0, 0]);
+}
+
+/// Pillow skips the CRC of the image data and relies on the checksum inside it. A photo whose
+/// pixels are intact is stored; one that fails both is refused.
+#[actix_web::test]
+async fn a_png_with_a_wrong_data_crc_is_stored_and_a_corrupt_one_refused() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let files: [(&str, &[u8], u16); 3] = [
+        ("PNG-1", include_bytes!("fixtures/png/valid.png"), 200),
+        (
+            "PNG-2",
+            include_bytes!("fixtures/png/wrong_data_crc.png"),
+            200,
+        ),
+        (
+            "PNG-3",
+            include_bytes!("fixtures/png/corrupt_data.png"),
+            400,
+        ),
+    ];
+    for (name, file, status) in files {
+        let path = sku_path(&sku(name).create(&owner).await);
+        let request = owner.request(Method::POST, &format!("{path}/photo"));
+        let photo = ("photo", "photo.png", "image/png", file);
+        let answer = request.multipart(&[], &[photo]).send().await;
+        assert_eq!(answer.status(), status, "{name}: {}", answer.text());
+        let stored = owner.get(&format!("{path}/photo")).await;
+        if status == 200 {
+            let pixels = image::load_from_memory(stored.bytes()).unwrap().into_rgb8();
+            assert_eq!(pixels.dimensions(), (4, 4), "{name}");
+            assert_eq!(pixels.get_pixel(0, 0).0, [200, 30, 30], "{name}");
+        } else {
+            assert_eq!(stored.status(), 404, "{name}");
+        }
+    }
+}
+
+#[actix_web::test]
+async fn test_photo_writes_recheck_authority_after_the_team_lock() {
+    use std::time::Duration;
+
+    use crate::support::factories::{concurrency::RowLock, roles::create_role};
+
+    // What a colleague can lose while their photo is being decoded.
+    const DISABLE: &str = "UPDATE memberships SET is_disabled = true WHERE team_id = $1::uuid
+         AND user_id = (SELECT id FROM users WHERE email = 'photographer@example.com')";
+    // A membership from before organisations takes its role from the person.
+    const DEMOTE: &str = "UPDATE users SET role = 'till'
+         WHERE email = 'photographer@example.com' AND team_id = $1::uuid";
+    let other_tab = "UPDATE users SET staff_tab_session_id = 'other', staff_tab_digest = 'other'
+                     WHERE email = 'photographer@example.com' AND $1::uuid IS NOT NULL";
+    const REVOKE: &str = "DELETE FROM role_permissions WHERE key = '{key}'
+         AND role_id = (SELECT id FROM roles WHERE slug = 'photographer' AND team_id = $1::uuid)";
+    let image = jpeg(20, 20, GREY);
+    for logo in [false, true] {
+        let key = if logo {
+            "settings.mutate"
+        } else {
+            "catalogue.mutate"
+        };
+        let revoke = REVOKE.replace("{key}", key);
+        for (change, status) in [
+            (DISABLE, 401),
+            (DEMOTE, 403),
+            (&revoke, 403),
+            (other_tab, 428),
+        ] {
+            let app = TestApp::new().await;
+            let owner = app.owner().await;
+            let sku = create_sku(&owner).await;
+            let (url, field) = if logo {
+                ("/api/v1/settings/logo".to_owned(), "logo")
+            } else {
+                (format!("{sku}/photo"), "photo")
+            };
+            let send = async |client: &Client| {
+                let request = client.request(Method::POST, &url);
+                let file = (field, "new.jpg", "image/jpeg", &image[..]);
+                request.multipart(&[], &[file]).send().await
+            };
+            // Not an owner: they hold every permission whatever the role's grants say.
+            let keys = ["catalogue.mutate", "settings.mutate"];
+            create_role(&owner, "Photographer", &keys).await;
+            let photographer = app.staff("photographer@example.com", "photographer").await;
+            let bucket = Bucket::new(&app);
+            let before = if logo {
+                send(&owner).await.expect(200);
+                {
+                    let stored = owner.get(&url).await;
+                    assert_eq!(stored.status(), 200);
+                    stored.bytes().to_vec()
+                }
+            } else {
+                Vec::new()
+            };
+            bucket.taken();
+            let team_id = app.team_id().to_string();
+            let team = "SELECT id FROM teams WHERE id = $1::uuid";
+            let mut team = RowLock::hold(&app, team, &team_id);
+            let lose = async {
+                let wait = tokio::time::timeout(Duration::from_secs(3), team.wait_for_waiting(1));
+                let waited = wait.await.is_ok();
+                team.change(change, &team_id);
+                team.release();
+                waited
+            };
+            let (response, waited) = futures_util::future::join(send(&photographer), lose).await;
+            assert_eq!(
+                response.status(),
+                status,
+                "{url} {change}: {}",
+                response.text()
+            );
+            assert!(waited, "write never waited for the team lock at {url}");
+            assert_eq!(bucket.taken(), (0, 0), "{url} {change}");
+            let after = owner.get(&url).await;
+            if logo {
+                assert_eq!(after.status(), 200);
+                assert_eq!(after.bytes(), before);
+            } else {
+                assert_eq!(after.status(), 404);
+            }
+        }
+    }
+}
+
+#[actix_web::test]
+async fn test_slow_photo_body_leaves_the_only_database_connection_free() {
+    use std::time::Duration;
+
+    use actix_web::{test::TestRequest, web::Bytes};
+    use firstout_backend::app::InProcess;
+    use futures_util::stream;
+    use tokio::sync::oneshot;
+
+    let app = TestApp::new().await;
+    let state = app.state_with_pool(1);
+    let server = InProcess::new(state.clone()).await;
+    let token = app.token_for("owner@example.com").sign();
+    let client = Client::new(server.clone()).with_bearer(&token);
+    let url = format!("{}/photo", create_sku(&client).await);
+    let request = || {
+        TestRequest::post()
+            .uri(&url)
+            .insert_header(("host", "test"))
+            .insert_header(("content-type", "multipart/form-data; boundary=b"))
+    };
+
+    let denied_body: actix_http::BoxedPayloadStream = Box::pin(stream::poll_fn(|_| {
+        panic!("the anonymous request's body was polled")
+    }));
+    let (denied, _) = request().to_request().replace_payload(denied_body.into());
+    assert_eq!(server.call(denied).await.unwrap().status(), 401);
+
+    let (entered, observed) = oneshot::channel();
+    let (release, resume) = oneshot::channel();
+    let slow_body: actix_http::BoxedPayloadStream = Box::pin(stream::once(async move {
+        entered.send(()).unwrap();
+        resume.await.unwrap();
+        Ok(Bytes::from_static(b"--b--\r\n"))
+    }));
+    let (pending, _) = request()
+        .insert_header(("authorization", format!("Bearer {token}")))
+        .to_request()
+        .replace_payload(slow_body.into());
+    let other_request = async {
+        tokio::time::timeout(Duration::from_secs(3), observed)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(state.ports().images.try_start().is_none());
+        let ordinary =
+            tokio::time::timeout(Duration::from_secs(2), client.get("/api/v1/auth/me")).await;
+        release.send(()).unwrap();
+        ordinary
+    };
+    let (uploaded, ordinary) =
+        futures_util::future::join(server.call(pending), other_request).await;
+    assert_eq!(ordinary.unwrap().status(), 200);
+    assert_eq!(uploaded.unwrap().status(), 422);
+    assert!(state.ports().images.try_start().is_some());
+}

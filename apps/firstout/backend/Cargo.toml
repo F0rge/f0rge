@@ -23,18 +23,19 @@ firstout-schema = { path = "schema" }
 flate2 = "1"
 futures-util = { version = "0.3", default-features = false }
 hmac = "0.12"
-image = { version = "0.25", default-features = false, features = ["bmp", "gif", "jpeg", "png", "tiff", "webp"] }
+image = { version = "0.25", default-features = false, features = ["bmp", "gif", "jpeg", "png", "pnm", "tiff", "webp"] }
 jsonwebtoken = { version = "10.4.0", features = ["rust_crypto"] }
-libheif-rs = { version = "3.1", default-features = false, features = ["v1_17"] }
+libheif-rs = { version = "3.1", default-features = false, features = ["v1_19"] }
 lopdf = { version = "0.47", default-features = false }
 printpdf = { version = "0.13.4", default-features = false, features = ["jpeg", "png"] }
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
 rust_decimal = { version = "1", features = ["db-diesel2-postgres"] }
 serde = { version = "1", features = ["derive"] }
-serde_json = { version = "1", features = ["preserve_order"] }
+serde_json = { version = "1", features = ["preserve_order", "raw_value"] }
 sha2 = "0.10"
 subtle = "2"
 thiserror = "2"
+tiff = { version = "0.11", default-features = false }
 tokio = { version = "1", features = ["sync"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["json", "env-filter"] }

@@ -100,7 +100,8 @@ pub struct SkuOverviewStock {
     pub on_order: Quantity,
     pub next_arrival: Option<SkuNextArrival>,
     /// Weighted average over locations; null without stock.cost.view.
-    pub unit_cost_zar: Option<Decimal>,
+    #[schema(value_type = Option<Decimal>)]
+    pub unit_cost_zar: Option<String>,
     pub locations: Vec<LocationStockResponse>,
 }
 
