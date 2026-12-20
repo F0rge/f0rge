@@ -78,7 +78,7 @@ pub fn enter(tx: &mut Tx<'_>, credential: &Credential) -> Result<StaffIdentity> 
 /// Called with the team locked. Keep the person's active tab and membership stable
 /// until the freshly authorized photo write commits.
 pub fn lock_photo_writer(tx: &mut Tx<'_>, staff: &StaffIdentity) -> Result<()> {
-    directory::lock_staff_tab(tx, staff.user_id)?.ok_or_else(invalid_session)?;
+    directory::lock_active_staff_for_photo(tx, staff.user_id)?.ok_or_else(invalid_session)?;
     directory::lock_staff_membership(tx, staff.team_id, staff.user_id)?
         .ok_or_else(|| Error::unauthorized("Invalid membership"))?;
     Ok(())
