@@ -11,9 +11,9 @@ use serde_json::{Map, Value, json};
 /// Schemas FastAPI generates itself, and names that only differ between the generators.
 const NOT_OURS: [&str; 2] = ["HTTPValidationError", "ValidationError"];
 
+/// The last document the Python API exported. Frozen: never regenerate it.
 fn legacy() -> Value {
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/openapi.json");
-    serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+    serde_json::from_str(include_str!("fixtures/legacy_openapi.json")).unwrap()
 }
 
 fn rust() -> Value {
@@ -58,6 +58,19 @@ fn operations(document: &Value) -> BTreeSet<String> {
             known.map(move |method| format!("{} {path}", method.to_uppercase()))
         })
         .collect()
+}
+
+/// The frontend's types are generated from these files, so they must be this API's contract.
+#[test]
+fn the_checked_in_contract_is_the_export() {
+    let export = app::openapi().to_pretty_json().unwrap() + "\n";
+    for file in ["openapi.json", "../frontend/openapi.json"] {
+        let path = format!("{}/{file}", env!("CARGO_MANIFEST_DIR"));
+        assert!(
+            std::fs::read_to_string(&path).unwrap() == export,
+            "{file} is out of date: run `npx nx run firstout-backend:openapi`, then `npm run codegen:api` in apps/firstout/frontend"
+        );
+    }
 }
 
 #[test]
