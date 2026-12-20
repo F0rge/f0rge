@@ -4,6 +4,7 @@
 //! (`input/shared.rs`), speedate 0.17.0 and uuid 1.23.0. The order of the checks decides which
 //! reason a caller sees, so keep it. `tests/it/fixtures/pydantic_golden.json` holds the proof.
 
+use bigdecimal::BigDecimal;
 use chrono::{DateTime, Datelike, FixedOffset, NaiveDate, NaiveDateTime, NaiveTime, TimeZone, Utc};
 use rust_decimal::Decimal;
 use serde_json::{Value, json};
@@ -185,12 +186,38 @@ pub(super) struct ExactDecimal {
 }
 
 impl ExactDecimal {
-    pub(super) fn exponent(&self) -> i64 {
-        self.exponent
-    }
-
     pub(super) fn spelling(&self) -> String {
         crate::domain::money::python_decimal_text(&self.digits, self.exponent, self.negative)
+    }
+
+    /// The landing form binds a PostgreSQL numeric directly. Bound intermediate
+    /// coefficient and exponent work without rounding before the Python context
+    /// or the database's declared scale comes into play.
+    pub(super) fn wide_landing_value(&self) -> Result<BigDecimal, Fault> {
+        const MAX_SCALE: i64 = 84;
+        const MAX_WHOLE_DIGITS: u64 = 29;
+        let (whole, places) = self.normalized_shape();
+        if whole > MAX_WHOLE_DIGITS || places > MAX_SCALE as u64 {
+            return Err(decimal_parsing());
+        }
+
+        let original_scale = -self.exponent;
+        let scale = original_scale.clamp(-MAX_SCALE, MAX_SCALE);
+        if self.digits.is_empty() {
+            return Ok(BigDecimal::from(0).with_scale(scale));
+        }
+        // The shape check ensures any removed padding consists of zeroes.
+        let padding = (original_scale - scale).max(0) as usize;
+        let digits = self
+            .digits
+            .len()
+            .checked_sub(padding)
+            .and_then(|end| self.digits.get(..end))
+            .ok_or_else(decimal_parsing)?;
+        let sign = if self.negative { "-" } else { "" };
+        format!("{sign}{digits}e{}", -scale)
+            .parse()
+            .map_err(|_| decimal_parsing())
     }
 
     pub(super) fn narrow(&self) -> Result<Decimal, Fault> {
@@ -712,6 +739,24 @@ mod tests {
     }
 
     /// Too long for the golden file. Recorded from Pydantic as the cases there.
+    #[test]
+    fn wide_landing_forms_bound_meaningful_scale_and_keep_exact_padding() {
+        let padded = json!(format!("1{}e-200", "0".repeat(200)));
+        let wide = decimal(&padded).unwrap().wide_landing_value().unwrap();
+        assert_eq!(wide, BigDecimal::from(1));
+
+        let tiny = decimal(&json!("1e-29"))
+            .unwrap()
+            .wide_landing_value()
+            .unwrap();
+        assert_eq!(tiny.to_string(), "1E-29");
+        let extreme = decimal(&json!("1e-999999999999999999")).unwrap();
+        assert_eq!(
+            extreme.wide_landing_value().unwrap_err().kind,
+            "decimal_parsing"
+        );
+    }
+
     #[test]
     fn integers_as_text_stop_at_4300_characters() {
         let kind = |text: String| integer(&json!(text)).map_err(|fault| fault.kind);

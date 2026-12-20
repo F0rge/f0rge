@@ -2,6 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use bigdecimal::BigDecimal;
 use diesel::{
     pg::Pg,
     prelude::*,
@@ -364,7 +365,7 @@ pub fn set_status(
 pub fn land(
     conn: &mut PgConnection,
     order: &PurchaseOrder,
-    fx: Decimal,
+    fx: &BigDecimal,
     now: Timestamp,
 ) -> QueryResult<()> {
     diesel::update(p::table.find(order.id))
@@ -427,7 +428,7 @@ pub fn insert_bill(
             b::po_id.eq(order),
             b::kind.eq(bill.kind),
             b::invoice_number.eq(&bill.invoice_number),
-            b::amount.eq(bill.amount.stored),
+            b::amount.eq(&bill.amount),
             b::currency.eq(currency),
             b::pdf_storage_key.eq(key),
             b::created_at.eq(now),

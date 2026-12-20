@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+use bigdecimal::BigDecimal;
 use rust_decimal::Decimal;
 use uuid::Uuid;
 
@@ -14,8 +15,8 @@ use crate::{
         cost_audit::{CostChange, OrderLine as AuditLine, UnitCostAuditSource},
         error::{Error, Found, Result},
         landed_cost::{
-            LandingAmount, compute_landed_unit_costs, convert_landing_amount_to_zar,
-            landed_cost_spelling, landing_factory_total, stored_unit_cost,
+            compute_landed_unit_costs, convert_landing_amount_to_zar, landed_cost_spelling,
+            landing_factory_total, stored_unit_cost,
         },
         money::wide_decimal,
         numbering::DocumentType,
@@ -319,11 +320,11 @@ pub fn mark_on_water(tx: &mut Tx<'_>, id: Uuid) -> Result<PurchaseOrderResponse>
 pub fn land(
     tx: &mut Tx<'_>,
     id: Uuid,
-    fx: LandingAmount,
+    fx: &BigDecimal,
     fx_spelling: String,
     uploads: &[LandingUpload; 3],
 ) -> Result<PurchaseOrderResponse> {
-    if fx.stored <= Decimal::ZERO {
+    if *fx <= 0 {
         return Err(Error::validation("fx_to_zar must be positive"));
     }
     let order = find(tx, id, false)?;
@@ -356,9 +357,8 @@ pub fn land(
             "One exchange rate can only convert one foreign currency.",
         ));
     }
-    let wide_fx = fx.wide();
     let bills_zar = std::array::from_fn(|i| {
-        convert_landing_amount_to_zar(uploads[i].amount.wide(), &currencies[i], &wide_fx)
+        convert_landing_amount_to_zar(uploads[i].amount.clone(), &currencies[i], fx)
     });
     let line_amounts: Vec<_> = lines
         .iter()
@@ -370,7 +370,7 @@ pub fn land(
         })
         .collect::<Result<_>>()?;
     let line_factory = landing_factory_total(&line_amounts);
-    let line_zar = convert_landing_amount_to_zar(line_factory.clone(), &currencies[0], &wide_fx);
+    let line_zar = convert_landing_amount_to_zar(line_factory.clone(), &currencies[0], fx);
     let zar = std::cmp::max(&line_zar, &bills_zar[0]);
     let cap = team_settings::get_or_create(tx)?.po_approval_threshold_zar;
     if let Some(cap) = cap.filter(|cap| !tx.may(USERS_MANAGE) && *zar > wide_decimal(*cap)) {
@@ -391,7 +391,7 @@ pub fn land(
         }
         if index == 0 {
             // The first audit insert flushes the header after this line's validation.
-            orders::land(tx, &order, fx.stored, now)?;
+            orders::land(tx, &order, fx, now)?;
         }
         let sku_id = line.row.sku_id.found("SKU not found")?;
         let cost = stored_unit_cost(wide_cost)?;

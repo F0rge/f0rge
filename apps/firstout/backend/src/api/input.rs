@@ -4,6 +4,7 @@
 //! The `input!` macro writes the implementation for a request struct. It is optional: see
 //! `Plain` for an ordinary serde struct with a `validate` function.
 
+use bigdecimal::BigDecimal;
 use chrono::{DateTime, FixedOffset, NaiveDate, NaiveDateTime, Utc};
 use rust_decimal::Decimal;
 use serde::{Serialize, de::DeserializeOwned};
@@ -640,7 +641,6 @@ decimal_input!(
 pub struct SpelledDecimal {
     pub value: Decimal,
     pub text: String,
-    pub(crate) exponent: i64,
 }
 
 impl FromInput for SpelledDecimal {
@@ -669,7 +669,35 @@ impl FromInput for SpelledDecimal {
             Ok(Self {
                 value,
                 text: exact.spelling(),
-                exponent: exact.exponent(),
+            })
+        });
+        reader.take(value, parsed)
+    }
+}
+
+/// A landing form amount for wide FX and allocation calculations.
+#[derive(Debug)]
+pub struct LandingFormDecimal {
+    pub value: BigDecimal,
+    pub text: String,
+}
+
+impl FromInput for LandingFormDecimal {
+    type Inner = Self;
+
+    fn schema_ref() -> SchemaRef {
+        decimal_schema()
+    }
+
+    fn read(
+        value: &Value,
+        reader: &mut Reader,
+        rule: &dyn Fn(Self) -> Result<Self, Fault>,
+    ) -> Option<Self> {
+        let parsed = reader.decimal(value).and_then(|exact| {
+            rule(Self {
+                value: exact.wide_landing_value()?,
+                text: exact.spelling(),
             })
         });
         reader.take(value, parsed)

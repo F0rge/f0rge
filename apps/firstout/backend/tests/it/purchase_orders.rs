@@ -1446,3 +1446,93 @@ async fn landing_stores_the_same_cost_when_line_order_is_reversed() {
         }
     }
 }
+
+struct WideLandingFormCase {
+    fx: &'static str,
+    bills: [[&'static str; 2]; 3],
+    reply_cost: &'static str,
+    stored_cost: &'static str,
+    stored_fx: &'static str,
+    stored_factory: &'static str,
+}
+
+async fn check_wide_landing_form(case: WideLandingFormCase) {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let supplier = create_supplier(&owner, "Wide multipart supplier").await;
+    let item = sku("LAND-FORM-WIDE").create(&owner).await;
+    let order = raise_order(&owner, &supplier, json!([order_line(&item, 1, "1.0000")])).await;
+    ship_order(&owner, &order).await;
+    let [
+        [factory, factory_currency],
+        [freight, freight_currency],
+        [clearance, clearance_currency],
+    ] = case.bills;
+    let form = landing_form(
+        case.fx,
+        ["WIDTH-FORM-FACTORY", factory, factory_currency],
+        ["WIDTH-FORM-FREIGHT", freight, freight_currency],
+        ["WIDTH-FORM-CLEARANCE", clearance, clearance_currency],
+    );
+    let reply = land_order(&owner, &order, &form).await.expect(200);
+    assert_eq!(reply["fx_to_zar"], case.fx.replace('e', "E"));
+    assert_eq!(reply["lines"][0]["unit_cost_zar"], case.reply_cost);
+    let read = owner.get(&order_path(&order)).await.expect(200);
+    assert_eq!(read["fx_to_zar"], case.stored_fx);
+    assert_eq!(read["lines"][0]["unit_cost_zar"], case.stored_cost);
+    assert_eq!(
+        row(&read["bills"], "invoice_number", "WIDTH-FORM-FACTORY")["amount"],
+        case.stored_factory,
+    );
+    assert_linked_cost_audit(&app, &order, &read["lines"][0], "land", case.stored_cost);
+    let location = app.location_id(&owner, "Kramerville").await;
+    receive_order(&owner, &order, &location).await.expect(200);
+    let stock = inventory_row(&owner, text(&item["id"])).await;
+    let location_stock = row(&stock["locations"], "location_id", &location);
+    assert_eq!(location_stock["on_hand"].as_f64(), Some(1.0));
+    assert_eq!(location_stock["unit_cost_zar"], case.stored_cost);
+    assert_linked_cost_audit(&app, &order, &read["lines"][0], "receive", case.stored_cost);
+}
+
+#[actix_web::test]
+async fn landing_accepts_positive_multipart_fx_below_the_fixed_decimal_scale() {
+    check_wide_landing_form(WideLandingFormCase {
+        fx: "1e-29",
+        bills: [["0.01", "USD"]; 3],
+        reply_cost: "3E-31",
+        stored_cost: "0.0000",
+        stored_fx: "0.000000",
+        stored_factory: "0.0100",
+    })
+    .await;
+}
+
+#[actix_web::test]
+async fn landing_accepts_a_wide_factory_bill_coefficient() {
+    check_wide_landing_form(WideLandingFormCase {
+        fx: "1",
+        bills: [
+            ["1.00049999999999999999999999901", "USD"],
+            ["0.01", "ZAR"],
+            ["0.01", "ZAR"],
+        ],
+        reply_cost: "1.020499999999999999999999999",
+        stored_cost: "1.0205",
+        stored_fx: "1.000000",
+        stored_factory: "1.0005",
+    })
+    .await;
+}
+
+#[actix_web::test]
+async fn landing_rounds_a_wide_multipart_fx_at_the_context_and_storage_boundaries() {
+    check_wide_landing_form(WideLandingFormCase {
+        fx: "1.00004999999999999999999999999",
+        bills: [["1", "USD"], ["0.01", "ZAR"], ["0.01", "ZAR"]],
+        reply_cost: "1.02005000000000000000000",
+        stored_cost: "1.0201",
+        stored_fx: "1.000050",
+        stored_factory: "1.0000",
+    })
+    .await;
+}

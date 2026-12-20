@@ -1,5 +1,6 @@
 //! Purchase orders, supplier costs and receipt read models.
 
+use bigdecimal::BigDecimal;
 use chrono::NaiveDate;
 use rust_decimal::{Decimal, prelude::ToPrimitive};
 use serde::Serialize;
@@ -10,7 +11,6 @@ use uuid::Uuid;
 use super::{
     bills::PurchaseOrderBillLink,
     error::{Error, Result},
-    landed_cost::LandingAmount,
     quantity::Quantity,
     text::strip,
     text_enum::TextEnum,
@@ -417,7 +417,7 @@ pub fn convert_to_zar(amount: Decimal, currency: &str, fx: Decimal) -> Decimal {
 pub struct LandingUpload {
     pub kind: LandingBillKind,
     pub invoice_number: String,
-    pub amount: LandingAmount,
+    pub amount: BigDecimal,
     pub currency: Option<String>,
     pub pdf: Vec<u8>,
 }

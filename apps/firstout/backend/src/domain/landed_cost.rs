@@ -29,24 +29,6 @@ pub fn convert_bill_to_zar(amount: Decimal, currency: &str, fx_to_zar: Decimal) 
     }
 }
 
-/// The exact value that fits the request's Decimal type and the exponent it was
-/// supplied with. The database rounds the value to its column scale independently.
-#[derive(Clone, Copy)]
-pub struct LandingAmount {
-    pub stored: Decimal,
-    pub exponent: i64,
-}
-
-impl LandingAmount {
-    pub(crate) fn wide(self) -> BigDecimal {
-        // Each stored operand has at most 28 fractional places, so a product
-        // has at most 56. Allow another 28 for preferred scale in the context
-        // while bounding the padding needed for extreme exponents on zeroes.
-        const MAX_SCALE: i64 = 3 * 28;
-        wide_decimal(self.stored).with_scale((-self.exponent).clamp(-MAX_SCALE, MAX_SCALE))
-    }
-}
-
 /// Apply the Python Decimal context to each foreign multiplication. Rand amounts
 /// retain their supplied precision until the next calculation.
 pub(crate) fn convert_landing_amount_to_zar(
