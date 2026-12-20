@@ -195,10 +195,12 @@ export async function firstoutTransition({
   if (crossing && !recoverFrom && (env.GITHUB_EVENT_NAME !== 'push' || env.GITHUB_RUN_ATTEMPT !== '1' ||
       env.GITHUB_SHA !== commit || !revision.isCutover?.(commit)))
     throw new Error('Crossing from Python requires the first automatic run of a reviewed cutover commit');
-  if (crossing && (origin.schema !== BASELINE || destination.schema !== BASELINE || backend.state.replicas !== 1 ||
+  if (crossing && (origin.schema !== BASELINE || destination.schema !== BASELINE ||
       backend.state.deployment.id !== backend.deployment.id ||
       (recoverFrom ? backend.current !== recoverFrom : backend.current !== env.FIRSTOUT_PYTHON_RECOVERY_COMMIT)))
     throw new Error('Firstout transition is outside the approved cutover/recovery window');
+  if (crossing && !(await read(backend, { checkReplicas: true })).singleReplica)
+    throw new Error('Firstout transition requires exactly one configured API replica');
   const expectedStarts = origin.runtime === 'python' ? [PYTHON_START] : [null, RUST_START];
   if (!expectedStarts.includes(backend.config.startCommand) || backend.config.healthcheckPath !== api.healthcheckPath)
     throw new Error('Firstout active API commands do not match the reviewed runtime');
@@ -246,9 +248,9 @@ export async function firstoutTransition({
     return true;
   }
 
-  async function read(record) {
+  async function read(record, options) {
     for (let attempt = 1; attempt <= ATTEMPTS; attempt += 1) {
-      try { return await host.inspect(record.id); }
+      try { return await host.inspect(record.id, options); }
       catch (error) {
         if ((error.rejected && !error.retryable) || !(await backOff(error, attempt))) throw error;
       }
@@ -257,9 +259,9 @@ export async function firstoutTransition({
 
   async function fence(record, deployment) {
     for (let attempt = 1; attempt <= ATTEMPTS; attempt += 1) {
-      const before = await read(record);
+      const before = await read(record, { checkReplicas: true });
       const live = active(before);
-      if (before.replicas !== 1 || (before.deployment ? before.deployment.id !== deployment.id : live.length > 0) ||
+      if (!before.singleReplica || (before.deployment ? before.deployment.id !== deployment.id : live.length > 0) ||
           live.some((item) => item.id !== deployment.id))
         throw new Error(`${record.service.name}: deployment identity changed before fencing ${deployment.id}`);
       // A retired candidate can disappear from latest before recovery. Never
@@ -300,10 +302,10 @@ export async function firstoutTransition({
     };
     for (let attempt = 1; attempt <= ATTEMPTS; attempt += 1) {
       // Re-read before each possible mutation, including after a definite rate-limit rejection.
-      const now = await read(record);
+      const now = await read(record, { checkReplicas: fenced });
       const live = active(now);
       const unexpected = fenced
-        ? now.replicas !== 1 || live.length > 0 || record.fencedId !== beforeId
+        ? !now.singleReplica || live.length > 0 || record.fencedId !== beforeId
         : live.some(({ id }) => id !== beforeId && id !== record.deployment.id);
       if (now.image !== beforeImage || unexpected || (now.deployment && now.deployment.id !== beforeId))
         throw new Error(`${record.service.name}: deployment changed or writer fence is no longer clear`);

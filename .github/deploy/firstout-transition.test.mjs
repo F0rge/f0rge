@@ -25,6 +25,7 @@ function rehearsal({
   from = PY, to = RUST, recoverFrom = '', refName = 'refs/heads/main', event = recoverFrom ? 'workflow_dispatch' : 'push',
   fault = () => undefined, outcome = () => 'SUCCESS', missing, ready = {}, activeMismatch,
   approved = PY, apiReplicas = 1, pinnedFrom = false, priorMigrations = [], legacyPolicy = BASELINE,
+  apiRegions = () => ({ west: { numReplicas: 1 } }), clearLatestOnRemoval = false,
   digestMismatch, noTransitionApproval, forbidActive, attempt = '1', retiredCandidate = false,
   latestAttempt, latestService = 'api', wrongRegistryCommit, webFrom = from, noOpPatch = false, head = to,
   retirementProof = 'exact', reportDigest = digest, indexed = [], tagsUnavailable = false,
@@ -108,7 +109,14 @@ function rehearsal({
     if (query.includes('project(')) return reply({ project: { services: { edges: ['api', 'web'].map((id) => ({ node: { id, name: `firstout-${id === 'web' ? 'frontend' : id}` } })) } } });
     if (query.includes('serviceInstance')) {
       if (query.includes('activeDeployments') && forbidActive) return { ok: false, status: 403, json: async () => ({}) };
-      const response = reply({ serviceInstance: structuredClone(services[variables.service]) });
+      const data = { serviceInstance: structuredClone(services[variables.service]) };
+      if (query.includes('environment(')) {
+        assert.match(query, /environment\(id:\$env\)\s*\{\s*config\(decryptVariables:false\)/);
+        assert.equal(variables.env, 'env');
+        assert.equal(variables.service, 'api');
+        data.environment = { config: { services: { api: { deploy: { multiRegionConfig: apiRegions(traces) } } } } };
+      }
+      const response = reply(data);
       const latest = services.web.latestDeployment;
       if (variables.service === 'web' && frontendAfterFailure && latest?.status === 'FAILED' && latest.id !== 'web-terminal')
         latest.status = frontendAfterFailure;
@@ -133,7 +141,10 @@ function rehearsal({
       mutation = { kind: 'stop', id: variables.id };
       apply = (delay) => {
         const d = records.get(variables.id);
-        const finish = () => { d.status = 'REMOVED'; };
+        const finish = () => {
+          d.status = 'REMOVED';
+          if (clearLatestOnRemoval) services.api.latestDeployment = null;
+        };
         d.deploymentStopped = true;
         if (field === 'deploymentRemove') {
           if (delay === 'later') deferred.push(finish);
@@ -335,10 +346,39 @@ test('transition: a failed manual recovery restores Rust and its frontend on one
 });
 
 test('transition: identifiable Rust to Rust remains a rolling release without stop calls', async () => {
-  const sim = rehearsal({ from: RUST, to: NEXT });
+  const sim = rehearsal({ from: RUST, to: NEXT, apiReplicas: null, apiRegions: () => assert.fail('unexpected environment read') });
   await sim.result;
   assert.equal(sim.traces.filter(stop).length, 0);
   assert.deepEqual(sim.running('api'), [digest('api', NEXT)]);
+});
+
+test('transition: unknown, invalid or multiple regional replicas block removal even with a legacy count of one', async () => {
+  for (const regions of [undefined, null, {}, [{ numReplicas: 1 }], { '': { numReplicas: 1 } },
+    { west: {} }, { west: { numReplicas: '1' } }, { west: { numReplicas: 0 } },
+    { west: { numReplicas: 2 } }, { west: { numReplicas: 1 }, east: { numReplicas: 1 } }]) {
+    const sim = rehearsal({ apiRegions: () => regions });
+    await assert.rejects(sim.result, /exactly one configured API replica/);
+    assert.deepEqual(sim.traces, []);
+  }
+});
+
+test('transition: a rejected removal is not retried after the replica count changes', async () => {
+  const sim = rehearsal({
+    apiRegions: (traces) => ({ west: { numReplicas: traces.some(stop) ? 2 : 1 } }),
+    fault: (m) => stop(m) && 'retry',
+  });
+  await assert.rejects(sim.result);
+  assert.deepEqual(sim.traces, [{ kind: 'stop', id: 'api-old' }]);
+  assert.deepEqual(sim.running('api'), [digest('api', PY)]);
+});
+
+test('transition: changed regional placement after API removal blocks both activation and restoration', async () => {
+  const sim = rehearsal({
+    apiReplicas: null, clearLatestOnRemoval: true,
+    apiRegions: (traces) => ({ west: { numReplicas: traces.some(stop) ? 2 : 1 } }),
+  });
+  await assert.rejects(sim.result, /recovery incomplete/);
+  assert.deepEqual(sim.traces, [{ kind: 'stop', id: 'api-old' }]);
 });
 
 for (const [label, args] of Object.entries({
@@ -374,6 +414,13 @@ for (const from of [PY, RUST]) {
   const to = from === PY ? RUST : PY;
   const direction = from === PY ? 'Python to Rust' : 'Rust to Python';
   const base = { from, to, recoverFrom: from === RUST ? RUST : '', pinnedFrom: true };
+
+  test(`transition: ${direction} verifies regional replicas with null legacy count and no latest after removal`, async () => {
+    const sim = rehearsal({ ...base, apiReplicas: null, clearLatestOnRemoval: true });
+    await sim.result;
+    assert.deepEqual(sim.running('api'), [digest('api', to)]);
+    assert.equal(sim.maxWriters(), 1);
+  });
 
   test(`transition: ${direction} restores the pair after exact frontend retirement`, async () => {
     const sim = rehearsal({
@@ -580,6 +627,16 @@ test('transition: unresolved frontend start keeps the new API pending pair recon
   assert.deepEqual(sim.running('api'), [digest('api', RUST)]);
   assert.deepEqual(sim.running('web'), [digest('web', PY)]);
   assert.equal(sim.traces.filter(stop).length, 1);
+});
+
+test('transition: missing Firstout token names the GitHub environment secret before any request', async () => {
+  let requests = 0;
+  await assert.rejects(deploy({
+    app: 'firstout', commit: RUST, root: new URL('../..', import.meta.url).pathname,
+    env: { RAILWAY_TOKEN: '' },
+    fetch: async () => { requests++; throw new Error('unexpected provider call'); },
+  }), /firstout GitHub environment requires the FIRSTOUT_RAILWAY_TOKEN secret/);
+  assert.equal(requests, 0);
 });
 
 test('transition: Firstout cannot fall back to rolling deployment with a missing or invalid generation', async (t) => {
