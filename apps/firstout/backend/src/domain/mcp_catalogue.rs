@@ -99,9 +99,17 @@ impl Action {
         if self.route.is_some()
             && let Some(fields) = arguments.as_object_mut()
         {
+            let mut parameter_faults = BTreeMap::new();
             if let Some(parse) = self.parameter_parser {
                 for (name, value) in fields.iter_mut().filter(|(name, _)| *name != "body") {
-                    coerce_parameter(&self.schema, &self.schema["properties"][name], value, parse);
+                    if let Some(kind) = coerce_parameter(
+                        &self.schema,
+                        &self.schema["properties"][name],
+                        value,
+                        parse,
+                    ) {
+                        parameter_faults.insert(name.clone(), kind);
+                    }
                 }
             }
             if let Some(parse) = self.body_parser
@@ -109,10 +117,23 @@ impl Action {
             {
                 let parsed = match parse(body, raw_body) {
                     Ok(parsed) => parsed,
-                    Err(issues) => return Err(self.invalid_body(std::mem::take(fields), issues)),
+                    Err(issues) => {
+                        return Err(self.invalid_arguments(
+                            std::mem::take(fields),
+                            &parameter_faults,
+                            Some(issues),
+                        ));
+                    }
                 };
                 *body = parsed.schema;
                 receipt_body = Some(parsed.receipt);
+            }
+            if !parameter_faults.is_empty() {
+                return Err(self.invalid_arguments(
+                    std::mem::take(fields),
+                    &parameter_faults,
+                    None,
+                ));
             }
         }
         if self.route.is_none()
@@ -157,10 +178,17 @@ impl Action {
         }
     }
 
-    /// A failed typed body still leaves independent path and query faults.
+    /// Keep the original decoder errors before normalization can change the input.
     /// Report parameters in declaration order, then body errors and extra keys.
-    fn invalid_body(&self, mut fields: Map<String, Value>, body_faults: Vec<String>) -> String {
-        fields.shift_remove("body");
+    fn invalid_arguments(
+        &self,
+        mut fields: Map<String, Value>,
+        parameter_faults: &BTreeMap<String, String>,
+        body_faults: Option<Vec<String>>,
+    ) -> String {
+        if body_faults.is_some() {
+            fields.shift_remove("body");
+        }
         let properties = &self.schema["properties"];
         let mut extras = Vec::new();
         fields.retain(|name, _| {
@@ -182,8 +210,7 @@ impl Action {
                 }
                 _ => error.instance_path().as_str().split('/').nth(1),
             };
-            // The body has already been checked by the original request decoder.
-            if let Some(name) = key.filter(|name| *name != "body") {
+            if let Some(name) = key {
                 faults
                     .entry(name.to_owned())
                     .or_default()
@@ -197,16 +224,16 @@ impl Action {
                 .iter()
                 .chain(route.query_fields.iter().map(|(_, alias)| alias))
             {
-                if let Some(parse) = self.parameter_parser
-                    && let Some(input) = parameters.get(name)
-                    && let Some(Err(kind)) = parse(&properties[name], input)
-                {
+                if let Some(kind) = parameter_faults.get(name) {
                     ordered.push(format!("{name} ({kind})"));
                 } else if let Some(issues) = faults.remove(name) {
                     ordered.extend(issues);
                 }
             }
         }
+        let body_faults = body_faults
+            .or_else(|| faults.remove("body"))
+            .unwrap_or_default();
         let faults = ordered
             .into_iter()
             .chain(body_faults)
@@ -911,28 +938,41 @@ fn format_issue(error: jsonschema::ValidationError<'_>) -> Vec<String> {
     }
 }
 
-fn coerce_parameter(root: &Value, schema: &Value, value: &mut Value, parse: ParameterParser) {
+fn coerce_parameter(
+    root: &Value,
+    schema: &Value,
+    value: &mut Value,
+    parse: ParameterParser,
+) -> Option<String> {
     if let Some(target) = schema["$ref"]
         .as_str()
         .and_then(|target| target.strip_prefix('#'))
         .and_then(|target| root.pointer(target))
     {
-        coerce_parameter(root, target, value, parse);
-    } else if let Some(items) = value.as_array_mut() {
-        for item in items {
-            coerce_parameter(root, &schema["items"], item, parse);
-        }
-    } else if let Some(variants) = schema["anyOf"].as_array() {
+        return coerce_parameter(root, target, value, parse);
+    }
+    if let Some(variants) = schema["anyOf"].as_array() {
         let mut non_null = variants.iter().filter(|item| item["type"] != "null");
         if !value.is_null()
             && let Some(variant) = non_null.next()
             && non_null.next().is_none()
         {
-            coerce_parameter(root, variant, value, parse);
+            return coerce_parameter(root, variant, value, parse);
         }
-    } else if let Some(Ok(parsed)) = parse(schema, value) {
-        *value = parsed;
+    } else if schema["type"] == "array"
+        && let Some(items) = value.as_array_mut()
+    {
+        // Keep indexed validation errors for list elements in the schema validator.
+        for item in items {
+            let _ = coerce_parameter(root, &schema["items"], item, parse);
+        }
+    } else if let Some(result) = parse(schema, value) {
+        match result {
+            Ok(parsed) => *value = parsed,
+            Err(kind) => return Some(kind),
+        }
     }
+    None
 }
 
 fn normalize(root: &Value, schema: &Value, value: &mut Value, defaults: bool) {
