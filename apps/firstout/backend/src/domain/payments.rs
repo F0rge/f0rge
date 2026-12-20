@@ -276,8 +276,11 @@ pub struct PaymentOpenDocument {
     pub party_id: Option<Uuid>,
     pub issue_date: NaiveDate,
     pub currency: String,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub fx_to_zar: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub outstanding_foreign: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub outstanding_zar: Decimal,
 }
 
@@ -287,11 +290,14 @@ text_enum! {
 
 #[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
 pub struct PaymentSummary {
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub received_this_month_zar: Decimal,
     pub received_this_month_count: i64,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub paid_this_month_zar: Decimal,
     pub paid_this_month_count: i64,
     pub unreconciled_count: i64,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub unreconciled_net_zar: Decimal,
 }
 
@@ -301,8 +307,11 @@ pub struct PaymentAllocationResponse {
     pub invoice_id: Option<Uuid>,
     pub bill_id: Option<Uuid>,
     pub document_number: String,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub amount: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub amount_zar: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub fx_gain_loss_zar: Decimal,
     pub applied_on: Option<NaiveDate>,
     pub reversed_at: Option<UtcTimestamp>,
@@ -315,10 +324,14 @@ pub struct PaymentResponse {
     pub direction: PaymentDirection,
     pub invoice_id: Option<Uuid>,
     pub bill_id: Option<Uuid>,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub amount: Decimal,
     pub currency: String,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub fx_to_zar: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub amount_zar: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub fx_gain_loss_zar: Decimal,
     pub paid_on: NaiveDate,
     pub tender: Option<PaymentTender>,
@@ -326,6 +339,7 @@ pub struct PaymentResponse {
     pub bank_account_code: Option<String>,
     pub party_id: Option<Uuid>,
     pub allocations: Vec<PaymentAllocationResponse>,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub amount_on_account: Decimal,
     pub party_name: Option<String>,
     pub document_number: Option<String>,

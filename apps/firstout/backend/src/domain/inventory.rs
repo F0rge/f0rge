@@ -20,6 +20,7 @@ pub struct LocationStockResponse {
     pub location_id: Uuid,
     pub location_name: String,
     pub on_hand: Quantity,
+    #[schema(value_type = Option<crate::domain::money::DecimalText>, inline)]
     pub unit_cost_zar: Option<Decimal>,
     pub bins: Vec<BinOnHandResponse>,
 }
@@ -33,6 +34,7 @@ pub struct InventorySkuResponse {
     pub on_order: Quantity,
     pub on_hand: Quantity,
     pub sellable: bool,
+    #[schema(value_type = Option<crate::domain::money::DecimalText>, inline)]
     pub unit_cost_zar: Option<Decimal>,
     pub locations: Vec<LocationStockResponse>,
 }
@@ -42,6 +44,7 @@ pub struct InventoryLevelLocation {
     pub location_id: Uuid,
     pub location_name: String,
     pub on_hand: Quantity,
+    #[schema(value_type = Option<crate::domain::money::DecimalText>, inline)]
     pub unit_cost_zar: Option<Decimal>,
 }
 
@@ -50,6 +53,7 @@ pub struct InventoryLevelLocation {
 pub struct InventoryLevel {
     pub sku_id: Uuid,
     pub on_hand: Quantity,
+    #[schema(value_type = Option<crate::domain::money::DecimalText>, inline)]
     pub unit_cost_zar: Option<Decimal>,
     pub locations: Vec<InventoryLevelLocation>,
 }

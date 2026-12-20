@@ -63,13 +63,17 @@ pub struct HomeRecentMovement {
 pub struct HomeSummaryResponse {
     #[schema(inline)]
     pub on_order_qty: Quantity,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub on_order_value_zar: Decimal,
     #[schema(inline)]
     pub on_hand_qty: Quantity,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub on_hand_value_zar: Decimal,
     pub home_currency: &'static str,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub aged_stock_value_zar: Decimal,
     pub open_laybys_count: i64,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub open_laybys_balance_zar: Decimal,
     pub low_stock_count: i64,
     pub open_returns_count: i64,
@@ -79,17 +83,23 @@ pub struct HomeSummaryResponse {
 
 #[derive(Debug, Serialize, ToSchema)]
 pub struct HomePerformanceMetrics {
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub net_sales_zar: Decimal,
     pub orders: i64,
+    #[schema(value_type = Option<crate::domain::money::DecimalText>, inline)]
     pub average_order_zar: Option<Decimal>,
+    #[schema(value_type = Option<crate::domain::money::DecimalText>, inline)]
     pub gross_margin_percent: Option<Decimal>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
 pub struct HomePerformanceDay {
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub net_sales_zar: Decimal,
     pub orders: i64,
+    #[schema(value_type = Option<crate::domain::money::DecimalText>, inline)]
     pub average_order_zar: Option<Decimal>,
+    #[schema(value_type = Option<crate::domain::money::DecimalText>, inline)]
     pub gross_margin_percent: Option<Decimal>,
     pub date: NaiveDate,
 }
@@ -104,7 +114,9 @@ pub struct HomePerformancePeriod {
 pub struct HomePerformanceLocation {
     pub location_id: Option<Uuid>,
     pub name: String,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub net_sales_zar: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub previous_net_sales_zar: Decimal,
     pub orders: i64,
 }
@@ -112,12 +124,14 @@ pub struct HomePerformanceLocation {
 #[derive(Debug, Serialize, ToSchema)]
 pub struct HomePerformanceCategoryLocation {
     pub location_id: Option<Uuid>,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub sales_zar: Decimal,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
 pub struct HomePerformanceCategory {
     pub name: String,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub sales_zar: Decimal,
     pub locations: Vec<HomePerformanceCategoryLocation>,
 }
@@ -395,7 +409,9 @@ pub struct HomeNeedsOrderingDocument {
     pub customer_name: String,
     #[schema(inline)]
     pub qty: Quantity,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub amount_paid: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub total_inc_vat: Decimal,
     pub days_waiting: i64,
 }
@@ -417,6 +433,7 @@ pub struct HomeNeedsOrderingItem {
     pub covered_qty: Quantity,
     #[schema(inline)]
     pub to_order_qty: Quantity,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub deposits_zar: Decimal,
     pub shoppers_waiting: i64,
     pub oldest_wait_days: i64,
@@ -461,7 +478,9 @@ pub struct HomeBestSeller {
     pub photo_version: Option<String>,
     #[schema(inline)]
     pub qty: Quantity,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub net_zar: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub previous_net_zar: Decimal,
 }
 
@@ -481,6 +500,7 @@ pub struct HomeOrderStage {
     #[schema(inline)]
     pub stage: HomeOrderStageKey,
     pub count: i64,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub value_zar: Decimal,
     pub oldest_days: Option<i64>,
 }
@@ -492,6 +512,7 @@ pub struct HomeOrderInProgress {
     pub customer_name: String,
     #[schema(inline)]
     pub stage: HomeOrderStageKey,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub value_zar: Decimal,
     pub days: i64,
 }
@@ -538,7 +559,7 @@ pub struct HomeStockAgeCategory {
     pub category: String,
     #[schema(inline, min_items = 4, max_items = 4)]
     pub units: Vec<Quantity>,
-    #[schema(min_items = 4, max_items = 4)]
+    #[schema(min_items = 4, max_items = 4, value_type = Option<Vec<crate::domain::money::DecimalText>>, inline)]
     pub cost_zar: Option<Vec<Decimal>>,
 }
 
@@ -557,6 +578,7 @@ text_enum! {
 pub struct HomeOwedBucket {
     #[schema(inline)]
     pub key: HomeOwedBucketKey,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub zar: Decimal,
     pub count: i64,
 }
@@ -565,7 +587,9 @@ pub struct HomeOwedBucket {
 pub struct HomeOwedCustomer {
     pub id: Uuid,
     pub customer_name: String,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub owed_zar: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub overdue_zar: Decimal,
     pub oldest_days: i64,
 }
@@ -579,6 +603,7 @@ pub struct HomeOwedResponse {
 #[derive(Debug, Serialize, ToSchema)]
 pub struct HomeBillsWeek {
     pub week_start: NaiveDate,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub zar: Decimal,
     pub count: i64,
 }
@@ -589,15 +614,18 @@ pub struct HomeBillToPay {
     pub bill_number: String,
     pub supplier_name: String,
     pub due_date: NaiveDate,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub balance_zar: Decimal,
     pub overdue_days: i64,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
 pub struct HomeBillsResponse {
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub overdue_zar: Decimal,
     pub overdue_count: i64,
     pub weeks: Vec<HomeBillsWeek>,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub later_zar: Decimal,
     pub items: Vec<HomeBillToPay>,
 }
@@ -605,7 +633,9 @@ pub struct HomeBillsResponse {
 #[derive(Debug, Serialize, ToSchema)]
 pub struct HomeCashWeek {
     pub week_start: NaiveDate,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub in_zar: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub out_zar: Decimal,
 }
 

@@ -108,12 +108,15 @@ pub struct BankDocumentSuggestion {
     pub document_id: Uuid,
     pub document_number: String,
     pub contact_name: String,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub outstanding_zar: Decimal,
     pub confidence: i32,
     pub reason: String,
     pub auto_match: bool,
     pub currency: String,
+    #[schema(value_type = Option<crate::domain::money::DecimalText>, inline)]
     pub outstanding_foreign: Option<Decimal>,
+    #[schema(value_type = Option<crate::domain::money::DecimalText>, inline)]
     pub fx_to_zar: Option<Decimal>,
 }
 
@@ -140,6 +143,7 @@ impl BankDocumentSuggestion {
 pub struct BankLineAllocationResponse {
     pub payment_id: Uuid,
     pub payment_number: Option<String>,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub amount_zar: Decimal,
     pub document_number: Option<String>,
 }
@@ -151,6 +155,7 @@ pub struct BankImportLineResponse {
     pub transaction_date: NaiveDate,
     pub description: String,
     pub reference: Option<String>,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub amount_zar: Decimal,
     pub matched_payment_id: Option<Uuid>,
     pub excluded_at: Option<UtcTimestamp>,
@@ -213,6 +218,7 @@ pub struct BankImportResponse {
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
     pub skipped_duplicate_count: usize,
+    #[schema(value_type = Option<crate::domain::money::DecimalText>, inline)]
     pub closing_balance_zar: Option<Decimal>,
     pub closing_date: Option<NaiveDate>,
 }
@@ -242,8 +248,11 @@ pub struct BankUnmatchedCount {
 #[derive(Debug, Serialize, ToSchema)]
 pub struct BankStatementBalance {
     pub closing_date: NaiveDate,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub closing_balance_zar: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub books_balance_zar: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub difference_zar: Decimal,
 }
 
@@ -253,6 +262,7 @@ pub struct BankMatchCandidate {
     pub number: Option<String>,
     pub description: Option<String>,
     pub posted_on: NaiveDate,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub amount_zar: Decimal,
 }
 
@@ -315,6 +325,7 @@ pub struct AutoMatchPreviewItem {
     pub line_id: Uuid,
     pub transaction_date: NaiveDate,
     pub description: String,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub amount_zar: Decimal,
     #[schema(inline)]
     pub kind: AutoMatchKind,

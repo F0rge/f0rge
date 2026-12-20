@@ -55,7 +55,9 @@ pub struct UnitCostAuditResponse {
     pub location_id: Option<Uuid>,
     pub location_name: Option<String>,
     pub po_id: Option<Uuid>,
+    #[schema(value_type = Option<crate::domain::money::DecimalText>, inline)]
     pub old_cost_zar: Option<Decimal>,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub new_cost_zar: Decimal,
     pub changed_by_user_id: Uuid,
     pub changed_by_email: String,

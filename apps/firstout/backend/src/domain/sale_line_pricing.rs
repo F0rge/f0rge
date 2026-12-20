@@ -173,16 +173,24 @@ pub struct SaleLinePrice {
     /// `None` for a free-text line.
     pub sku_id: Option<Uuid>,
     pub qty: i64,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub discount_percent: Decimal,
     /// What the line charges before its discount: the resolved price, a kept saved price or
     /// an override.
+    #[schema(value_type = String, pattern = r"^(?!^[-+.]*$)[+-]?0*\d*\.?\d*$")]
     pub unit_ex_vat: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub unit_inc_vat: Decimal,
     /// The SKU's price today; `None` for a free-text line.
+    #[schema(value_type = Option<crate::domain::money::DecimalText>, inline)]
     pub resolved_unit_ex_vat: Option<Decimal>,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub before_discount_ex_vat: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub ex_vat: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub vat_amount: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub inc_vat: Decimal,
     /// `price_list`, `stockist`, `wholesale`, `decorator`, `retail`, `retail_fallback`,
     /// `saved`, `override` or `manual` (free text).
@@ -205,11 +213,17 @@ pub struct SalePricePreview {
     pub price_list_name: Option<String>,
     pub prices_include_vat: bool,
     /// The document stores it: 0.15 is 15%.
+    #[schema(value_type = String, pattern = r"^(?!^[-+.]*$)[+-]?0*\d*\.?\d*$")]
     pub vat_rate: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub before_discount_ex_vat: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub before_discount_inc_vat: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub subtotal_ex_vat: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub vat_amount: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub total_inc_vat: Decimal,
     /// One per request line, in the same order.
     pub lines: Vec<SaleLinePrice>,

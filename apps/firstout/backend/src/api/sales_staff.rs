@@ -78,6 +78,7 @@ pub struct SalesStaffResponse {
     pub id: Uuid,
     pub name: String,
     pub short_name: Option<String>,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub commission_rate: Decimal,
     pub is_active: bool,
     pub created_at: Timestamp,

@@ -34,7 +34,9 @@ pub struct VatDocument {
     pub credit: bool,
     pub party: String,
     pub date: NaiveDate,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub amount_ex: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub vat: Decimal,
     #[serde(default)]
     pub supply_field: Option<String>,
@@ -57,7 +59,9 @@ pub struct LateVatDocument {
     pub credit: bool,
     pub party: String,
     pub date: NaiveDate,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub amount_ex: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub vat: Decimal,
     #[serde(default)]
     pub supply_field: Option<String>,
@@ -75,6 +79,7 @@ pub struct VatControlEntry {
     pub number: Option<String>,
     pub memo: Option<String>,
     pub date: NaiveDate,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub amount: Decimal,
 }
 
@@ -84,6 +89,7 @@ pub struct LateVatPurchase {
     pub number: Option<String>,
     pub memo: Option<String>,
     pub date: NaiveDate,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub amount: Decimal,
     pub source_id: Uuid,
     pub source_from: NaiveDate,
@@ -93,12 +99,18 @@ pub struct LateVatPurchase {
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct VatControl {
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub opening: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub closing: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub difference: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub settlements: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub sales_difference: Decimal,
     #[serde(default = "zero_vat")]
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub timing: Decimal,
     pub purchases: Vec<VatControlEntry>,
     #[serde(default)]
@@ -107,6 +119,7 @@ pub struct VatControl {
     #[schema(ignore)]
     pub purchase_ids: Vec<Uuid>,
     pub other: Vec<VatControlEntry>,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub other_total: Decimal,
     #[serde(default)]
     pub restricted: bool,
@@ -117,6 +130,7 @@ pub struct Vat201Field {
     #[serde(default)]
     pub number: Option<String>,
     pub label: String,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub amount: Decimal,
     #[serde(default)]
     pub note: Option<String>,
@@ -130,9 +144,13 @@ pub struct Vat201Draft {
     pub vendor_name: String,
     #[serde(default = "default_vat_number")]
     pub vendor_vat_number: String,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub standard_rated_supplies_ex_vat: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub output_tax: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub input_tax: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub net_vat_payable: Decimal,
     pub invoice_count: i64,
     pub credit_note_count: i64,

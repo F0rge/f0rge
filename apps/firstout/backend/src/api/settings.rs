@@ -139,7 +139,9 @@ pub struct DocumentSequenceResponse {
 #[derive(Debug, Serialize, ToSchema)]
 pub struct SettingsResponse {
     pub financial_year_start_month: i32,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub vat_rate: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub vat_percent: Decimal,
     pub home_currency: String,
     pub defaults_locked: bool,
@@ -157,7 +159,9 @@ pub struct SettingsResponse {
     pub payment_terms_days: i32,
     pub default_receive_location_id: Option<Uuid>,
     pub default_till_location_id: Option<Uuid>,
+    #[schema(value_type = Option<crate::domain::money::DecimalText>, inline)]
     pub max_till_discount_percent: Option<Decimal>,
+    #[schema(value_type = Option<crate::domain::money::DecimalText>, inline)]
     pub po_approval_threshold_zar: Option<Decimal>,
     pub session_ttl_hours: i32,
     pub till_hold_hours: i32,

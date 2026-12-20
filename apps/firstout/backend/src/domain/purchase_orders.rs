@@ -178,7 +178,9 @@ pub struct PoLineResponse {
     pub needs_sku: bool,
     pub carton_count: Option<i32>,
     pub qty: Quantity,
+    #[schema(value_type = Option<crate::domain::money::DecimalText>, inline)]
     pub factory_unit_amount: Option<String>,
+    #[schema(value_type = Option<crate::domain::money::DecimalText>, inline)]
     pub unit_cost_zar: Option<String>,
     pub source_cost: Option<String>,
     pub source_total: Option<String>,
@@ -188,23 +190,24 @@ pub struct PoLineResponse {
 pub struct LandingBillResponse {
     pub kind: String,
     pub invoice_number: String,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub amount: Decimal,
     pub currency: String,
     pub bill_id: Option<Uuid>,
 }
 
 macro_rules! order_views {
-    ($($field:ident: $type:ty),+ $(,)?) => {
+    ($($(#[$attr:meta])* $field:ident: $type:ty),+ $(,)?) => {
         #[derive(Debug, Serialize, ToSchema)]
         pub struct PurchaseOrderListItem {
-            $(pub $field: $type,)+
+            $($(#[$attr])* pub $field: $type,)+
             pub line_count: usize,
             pub needs_sku_count: usize,
         }
 
         #[derive(Debug, Serialize, ToSchema)]
         pub struct PurchaseOrderResponse {
-            $(pub $field: $type,)+
+            $($(#[$attr])* pub $field: $type,)+
             pub needs_sku_count: usize,
             pub lines: Vec<PoLineResponse>,
             pub bills: Vec<LandingBillResponse>,
@@ -240,6 +243,7 @@ order_views! {
     proforma_id: Option<Uuid>,
     supplier_ref: Option<String>,
     notes: Option<String>,
+    #[schema(value_type = Option<crate::domain::money::DecimalText>, inline)]
     fx_to_zar: Option<String>,
     received_location_id: Option<Uuid>,
     ordered_at: Option<UtcTimestamp>,

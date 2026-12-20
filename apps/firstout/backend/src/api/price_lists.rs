@@ -72,6 +72,7 @@ input! {
 pub struct PriceListItemResponse {
     pub sku_id: Uuid,
     pub our_ref: String,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub unit_ex_vat: Decimal,
     /// Strictly under the average cost of what is on hand.
     pub below_average_cost: bool,

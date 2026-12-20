@@ -86,6 +86,7 @@ pub struct ReorderItemResponse {
     pub preferred_supplier_id: Option<Uuid>,
     pub preferred_supplier_name: Option<String>,
     pub requires_factory_unit_amount: bool,
+    #[schema(value_type = Option<crate::domain::money::DecimalText>, inline)]
     pub last_landed_cost_zar: Option<Decimal>,
     pub suggestion_note: Option<String>,
 }

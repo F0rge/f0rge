@@ -65,10 +65,14 @@ pub struct CreditNoteResponse {
     pub customer_email: Option<String>,
     pub reason: Option<String>,
     pub issue_date: NaiveDate,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub subtotal_ex_vat: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub vat_amount: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub total_inc_vat: Decimal,
     /// The rate the amounts use (0.15 is 15%), stored with the document.
+    #[schema(value_type = String, pattern = r"^(?!^[-+.]*$)[+-]?0*\d*\.?\d*$")]
     pub vat_rate: Decimal,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,

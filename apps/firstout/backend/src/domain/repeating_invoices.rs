@@ -45,6 +45,7 @@ pub struct RepeatingInvoiceLineResponse {
     pub id: Uuid,
     pub description: String,
     pub qty: i32,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub unit_ex_vat: Decimal,
     pub sort_order: i32,
 }

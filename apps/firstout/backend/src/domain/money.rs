@@ -4,6 +4,24 @@ use std::num::NonZeroU64;
 
 use bigdecimal::{BigDecimal, RoundingMode};
 use rust_decimal::{Decimal, RoundingStrategy};
+use utoipa::{
+    PartialSchema, ToSchema,
+    openapi::{ObjectBuilder, RefOr, Schema, schema::Type},
+};
+
+/// The documented text format for a decimal in a Firstout response.
+pub(crate) struct DecimalText;
+
+impl PartialSchema for DecimalText {
+    fn schema() -> RefOr<Schema> {
+        ObjectBuilder::new()
+            .schema_type(Type::String)
+            .pattern(Some(r"^(?!^[-+.]*$)[+-]?0*\d*\.?\d*$"))
+            .into()
+    }
+}
+
+impl ToSchema for DecimalText {}
 
 /// Keep the default Python Decimal context between intermediate operations, including when
 /// leading fractional zeros leave too few significant digits in a rust_decimal::Decimal.

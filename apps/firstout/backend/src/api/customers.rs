@@ -163,17 +163,21 @@ pub struct CustomerCrmResponse {
     /// Drafts to reprice, after an edit that changed the classification; else zero.
     pub draft_quote_count: i64,
     pub draft_sales_order_count: i64,
+    #[schema(value_type = Option<crate::domain::money::DecimalText>, inline)]
     pub credit_limit: Option<Decimal>,
     pub on_hold: bool,
     pub on_hold_reason: Option<String>,
     pub payment_terms_days: Option<i32>,
     pub price_list_id: Option<Uuid>,
     pub open_invoices_count: i64,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub open_invoices_zar: Decimal,
     pub overdue_invoices_count: i64,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub overdue_invoices_zar: Decimal,
     pub last_purchase_date: Option<NaiveDate>,
     pub active_laybys_count: i64,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub active_laybys_zar: Decimal,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,

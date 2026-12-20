@@ -17,8 +17,11 @@ pub struct SkuCriticalityLine {
     pub name: String,
     pub category: Option<String>,
     pub qty: i64,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub value_zar: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub share_pct: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub cumulative_pct: Decimal,
     pub abc_class: String,
     pub hits_50pct_band: bool,
@@ -29,8 +32,11 @@ pub struct SkuCriticalityLine {
 pub struct SkuCriticalityCategoryLine {
     pub category: String,
     pub qty: i64,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub value_zar: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub share_pct: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub cumulative_pct: Decimal,
     pub abc_class: String,
 }
@@ -41,6 +47,7 @@ pub struct SkuCriticalityReport {
     pub to_date: NaiveDate,
     pub sku_count_for_50pct: i64,
     pub sku_count_for_80pct: i64,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub top_sku_share_pct: Decimal,
     pub lines: Vec<SkuCriticalityLine>,
     pub categories: Vec<SkuCriticalityCategoryLine>,

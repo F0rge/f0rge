@@ -767,3 +767,126 @@ fn repeating_run_accepts_nullable_json_in_the_contract() {
         );
     }
 }
+
+/// Only follow response models for operations in the current Rust export.
+fn response_models<'a>(
+    document: &'a Value,
+    implemented: &Map<String, Value>,
+) -> BTreeMap<&'a str, &'a Value> {
+    let mut pending = Vec::new();
+    for (path, operations) in implemented {
+        for method in operations.as_object().unwrap().keys() {
+            pending.extend(references(&document["paths"][path][method]["responses"]));
+        }
+    }
+
+    let schemas = object(document, "/components/schemas");
+    let mut reachable = BTreeMap::new();
+    while let Some(reference) = pending.pop() {
+        let Some(name) = reference.strip_prefix("#/components/schemas/") else {
+            continue;
+        };
+        if !reachable.contains_key(name)
+            && let Some(schema) = schemas.get(name)
+        {
+            reachable.insert(name, schema);
+            pending.extend(references(schema));
+        }
+    }
+    reachable
+}
+
+fn has_response_decimal(schema: &Value) -> bool {
+    const DECIMAL_PATTERN: &str = r"^(?!^[-+.]*$)[+-]?0*\d*\.?\d*$";
+    schema["pattern"] == DECIMAL_PATTERN
+        || schema.get("items").is_some_and(has_response_decimal)
+        || ["anyOf", "oneOf", "allOf"].into_iter().any(|key| {
+            schema[key]
+                .as_array()
+                .is_some_and(|items| items.iter().any(has_response_decimal))
+        })
+}
+
+/// Project the schema to its types and rules. FastAPI uses a null branch and
+/// Utoipa can use a type array for the same nullable value.
+fn response_decimal_shape(schema: &Value) -> Value {
+    for composition in ["anyOf", "oneOf"] {
+        if let Some(branches) = schema[composition].as_array()
+            && let [first, second] = branches.as_slice()
+            && let Some(base) = if first["type"] == "null" {
+                Some(second)
+            } else if second["type"] == "null" {
+                Some(first)
+            } else {
+                None
+            }
+        {
+            let mut shape = response_decimal_shape(base);
+            shape["nullable"] = json!(true);
+            return shape;
+        }
+    }
+    let mut types: BTreeSet<&str> = match &schema["type"] {
+        Value::Array(types) => types.iter().filter_map(Value::as_str).collect(),
+        Value::String(kind) => BTreeSet::from([kind.as_str()]),
+        _ => BTreeSet::new(),
+    };
+    let nullable = types.remove("null") || schema["nullable"] == true;
+    json!({
+        "types": types,
+        "nullable": nullable,
+        "pattern": schema["pattern"],
+        "multipleOf": schema["multipleOf"],
+        "maximum": schema["maximum"],
+        "minimum": schema["minimum"],
+        "minItems": schema["minItems"],
+        "maxItems": schema["maxItems"],
+        "items": schema.get("items").map(response_decimal_shape),
+    })
+}
+
+#[test]
+fn response_decimal_fields_match_legacy() {
+    let (old, new) = (legacy(), rust());
+    let implemented = object(&new, "/paths");
+    let old_models = response_models(&old, implemented);
+    let new_models = response_models(&new, implemented);
+    let mut total = 0;
+    let mut wrong = Vec::new();
+    for (model, expected) in old_models {
+        let actual = new_models
+            .get(model)
+            .or_else(|| new_models.get(plain_name(model)))
+            .copied()
+            .unwrap_or(&Value::Null);
+        let expected = expected["properties"].as_object();
+        let actual = actual["properties"].as_object();
+        let props: BTreeSet<_> = expected
+            .into_iter()
+            .chain(actual)
+            .flat_map(Map::keys)
+            .collect();
+        for field in props {
+            let want = expected
+                .and_then(|props| props.get(field))
+                .unwrap_or(&Value::Null);
+            let have = actual
+                .and_then(|props| props.get(field))
+                .unwrap_or(&Value::Null);
+            if !has_response_decimal(want) && !has_response_decimal(have) {
+                continue;
+            }
+            total += 1;
+            let (want, have) = (response_decimal_shape(want), response_decimal_shape(have));
+            if want != have {
+                wrong.push(format!("{model}.{field}\n    Rust {have}\n  legacy {want}"));
+            }
+        }
+    }
+    assert!(total > 0, "no response decimal fields compared");
+    println!(
+        "response decimal fields: {total} checked, {} differences",
+        wrong.len()
+    );
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}

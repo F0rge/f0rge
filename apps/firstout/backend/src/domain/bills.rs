@@ -489,11 +489,15 @@ pub struct BillLineResponse {
     pub id: Uuid,
     pub description: String,
     pub qty: Quantity,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub unit_amount: Decimal,
     /// Net; the line owes `amount_foreign` and `amount_vat`.
+    #[schema(value_type = String, pattern = r"^(?!^[-+.]*$)[+-]?0*\d*\.?\d*$")]
     pub amount_foreign: Decimal,
     pub account_code: String,
+    #[schema(value_type = Option<crate::domain::money::DecimalText>, inline)]
     pub vat_rate: Option<Decimal>,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub amount_vat: Decimal,
     pub sort_order: i32,
 }
@@ -526,12 +530,19 @@ pub struct BillListItem {
     pub issue_date: NaiveDate,
     pub due_date: Option<NaiveDate>,
     pub currency: String,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub fx_to_zar: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub amount_foreign: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub amount_zar: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub amount_paid_zar: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub amount_paid_foreign: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub balance_zar: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub balance_foreign: Decimal,
     pub payment_status: BillSettlement,
     pub approval_status: BillApproval,
@@ -601,12 +612,19 @@ pub struct BillResponse {
     pub issue_date: NaiveDate,
     pub due_date: Option<NaiveDate>,
     pub currency: String,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub fx_to_zar: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub amount_foreign: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub amount_zar: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub amount_paid_zar: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub amount_paid_foreign: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub balance_zar: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub balance_foreign: Decimal,
     pub payment_status: BillSettlement,
     pub approval_status: BillApproval,
@@ -674,10 +692,13 @@ impl BillResponse {
 
 #[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
 pub struct BillSummary {
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub owing_zar: Decimal,
     pub owing_count: usize,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub overdue_zar: Decimal,
     pub overdue_count: usize,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub due_soon_zar: Decimal,
     pub due_soon_count: usize,
     pub awaiting_approval_count: usize,

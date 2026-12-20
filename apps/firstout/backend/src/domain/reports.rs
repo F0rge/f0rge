@@ -16,6 +16,7 @@ use uuid::Uuid;
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct AgedBucket {
     pub label: String,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub amount_zar: Decimal,
 }
 
@@ -26,6 +27,7 @@ pub struct AgedLine {
     pub document_number: String,
     pub contact_name: String,
     pub issue_date: NaiveDate,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub balance_zar: Decimal,
     pub days_outstanding: i64,
     pub bucket: String,
@@ -34,6 +36,7 @@ pub struct AgedLine {
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct AgedReport {
     pub as_of: NaiveDate,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub total_zar: Decimal,
     pub buckets: Vec<AgedBucket>,
     pub lines: Vec<AgedLine>,
@@ -43,6 +46,7 @@ pub struct AgedReport {
 pub struct ProfitLossLine {
     pub code: String,
     pub name: String,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub amount_zar: Decimal,
 }
 
@@ -52,8 +56,11 @@ pub struct ProfitLossReport {
     pub to_date: NaiveDate,
     pub income: Vec<ProfitLossLine>,
     pub expenses: Vec<ProfitLossLine>,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub total_income_zar: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub total_expenses_zar: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub net_profit_zar: Decimal,
 }
 
@@ -63,6 +70,7 @@ pub struct BalanceSheetLine {
     pub name: String,
     #[schema(inline)]
     pub r#type: AccountType,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub balance_zar: Decimal,
 }
 
@@ -71,12 +79,17 @@ pub struct BalanceSheetReport {
     pub as_of: NaiveDate,
     pub assets: Vec<BalanceSheetLine>,
     pub liabilities: Vec<BalanceSheetLine>,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub equity_zar: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub total_assets_zar: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub total_liabilities_zar: Decimal,
     pub equity: Vec<BalanceSheetLine>,
     pub financial_year_start: Option<NaiveDate>,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub profit_this_year_zar: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub profit_earlier_years_zar: Decimal,
 }
 
@@ -84,7 +97,9 @@ pub struct BalanceSheetReport {
 pub struct TrialBalanceLine {
     pub code: String,
     pub name: String,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub debit_zar: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub credit_zar: Decimal,
 }
 
@@ -92,7 +107,9 @@ pub struct TrialBalanceLine {
 pub struct TrialBalanceReport {
     pub as_of: NaiveDate,
     pub lines: Vec<TrialBalanceLine>,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub total_debit_zar: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub total_credit_zar: Decimal,
 }
 
@@ -100,7 +117,9 @@ pub struct TrialBalanceReport {
 pub struct JournalReportLine {
     pub account_code: String,
     pub account_name: String,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub debit_zar: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub credit_zar: Decimal,
 }
 
@@ -127,8 +146,11 @@ pub struct JournalReport {
 pub struct CashSummaryAccount {
     pub code: String,
     pub name: String,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub cash_in_zar: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub cash_out_zar: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub net_zar: Decimal,
 }
 
@@ -137,8 +159,11 @@ pub struct CashSummaryReport {
     pub from_date: NaiveDate,
     pub to_date: NaiveDate,
     pub accounts: Vec<CashSummaryAccount>,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub total_cash_in_zar: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub total_cash_out_zar: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub total_net_zar: Decimal,
 }
 
@@ -151,7 +176,9 @@ pub struct StockValuationLine {
     pub name: String,
     #[schema(inline)]
     pub on_hand: Quantity,
+    #[schema(value_type = Option<crate::domain::money::DecimalText>, inline)]
     pub unit_cost_zar: Option<Decimal>,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub value_zar: Decimal,
 }
 
@@ -160,6 +187,7 @@ pub struct StockValuationReport {
     pub lines: Vec<StockValuationLine>,
     #[schema(inline)]
     pub total_on_hand: Quantity,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub total_value_zar: Decimal,
 }
 
@@ -172,6 +200,7 @@ pub struct AgedStockLine {
     pub location_name: String,
     #[schema(inline)]
     pub on_hand: Quantity,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub value_zar: Decimal,
     pub days: i64,
     pub bucket: String,
@@ -183,6 +212,7 @@ pub struct AgedStockBucket {
     pub label: String,
     #[schema(inline)]
     pub qty: Quantity,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub value_zar: Decimal,
     pub lines: Vec<AgedStockLine>,
 }
@@ -192,6 +222,7 @@ pub struct AgedStockReport {
     pub buckets: Vec<AgedStockBucket>,
     #[schema(inline)]
     pub total_qty: Quantity,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub total_value_zar: Decimal,
 }
 
@@ -201,7 +232,9 @@ pub struct SalesBySkuLine {
     pub our_ref: String,
     pub name: String,
     pub qty: i64,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub ex_vat_zar: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub inc_vat_zar: Decimal,
 }
 
@@ -211,7 +244,9 @@ pub struct SalesBySkuReport {
     pub to_date: NaiveDate,
     pub lines: Vec<SalesBySkuLine>,
     pub total_qty: i64,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub total_ex_vat_zar: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub total_inc_vat_zar: Decimal,
 }
 
@@ -220,9 +255,13 @@ pub struct SalesVatReport {
     pub from_date: NaiveDate,
     pub to_date: NaiveDate,
     pub invoice_count: i64,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub subtotal_ex_vat: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub vat_amount: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub total_inc_vat: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub amount_paid: Decimal,
 }
 

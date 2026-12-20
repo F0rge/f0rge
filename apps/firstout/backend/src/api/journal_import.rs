@@ -44,7 +44,9 @@ struct JournalImportBody {
 pub struct JournalImportPreviewLine {
     pub row: i64,
     pub account_code: String,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub debit_zar: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub credit_zar: Decimal,
 }
 
@@ -54,7 +56,9 @@ pub struct JournalImportPreviewJournal {
     pub entry_date: NaiveDate,
     pub narration: String,
     pub line_count: usize,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub debit_total: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub credit_total: Decimal,
 }
 
@@ -63,7 +67,9 @@ pub struct JournalImportPreviewResponse {
     pub lines: Vec<JournalImportPreviewLine>,
     pub errors: Vec<RowError>,
     pub balanced: bool,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub debit_total: Decimal,
+    #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub credit_total: Decimal,
     pub entry_date: Option<NaiveDate>,
     pub narration: String,
