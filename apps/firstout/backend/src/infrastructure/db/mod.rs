@@ -41,6 +41,7 @@ pub mod operator_commands;
 pub mod payment_terms;
 pub mod payments;
 pub mod picks;
+pub(crate) mod playground;
 pub mod portal;
 pub mod price_lists;
 pub mod proformas;

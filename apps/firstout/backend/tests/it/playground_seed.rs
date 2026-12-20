@@ -117,3 +117,309 @@ async fn test_playground_seed_creates_demo_path_and_is_idempotent() {
     assert_eq!(skus_starting(&app, "VEL-SOFA-"), sofas);
     assert_eq!(skus_starting(&app, "VEL-BI-"), BI_SKUS);
 }
+
+#[actix_web::test]
+async fn playground_refuses_remote_configuration_before_writing() {
+    for configure in [
+        (|config: &mut firstout_backend::config::Config| {
+            config.direct_database_url = "postgresql://db.invalid/firstout".into();
+        }) as fn(&mut firstout_backend::config::Config),
+        |config| config.bucket_name = "synthetic-remote-bucket".into(),
+        |config| {
+            config.direct_database_url = "postgresql://localhost/firstout?hostaddr=192.0.2.1".into()
+        },
+    ] {
+        let app = TestApp::unseeded(|config| {
+            config.seed_playground = true;
+            configure(config);
+        })
+        .await;
+        let error = startup::run(app.state()).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "Playground seed requires a local database and local storage"
+        );
+        assert_eq!(count(&app, "users"), 0);
+        assert_eq!(count(&app, "suppliers"), 0);
+        assert_eq!(count(&app, "skus"), 0);
+        assert!(app.fakes().storage.calls().is_empty());
+    }
+}
+
+#[actix_web::test]
+async fn playground_leaves_disabled_seed_off_and_requires_its_home_owner() {
+    let disabled = TestApp::new().await;
+    assert!(!disabled.state().config().seed_playground);
+    startup::run(disabled.state()).unwrap();
+    assert_eq!(count(&disabled, "skus"), 0);
+    assert_eq!(count(&disabled, "suppliers"), 0);
+    assert!(disabled.fakes().storage.calls().is_empty());
+
+    let app = TestApp::with_config(|config| {
+        config.seed_playground = true;
+        config.seed_owner_email = "demo-owner@example.com".into();
+    })
+    .await;
+    let other_team = app.add_team("other-playground");
+    let user = app.create_staff("demo-owner@example.com", "owner");
+    app.sql(
+        "UPDATE memberships SET team_id = $1::uuid, is_legacy_home = false
+         WHERE user_id = $2::uuid",
+        &[&other_team.to_string(), &user.to_string()],
+    );
+    let error = startup::run(app.state()).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "Owner user not found for playground seed"
+    );
+    assert_eq!(count(&app, "suppliers"), 0);
+    assert_eq!(count(&app, "skus"), 0);
+    assert!(app.fakes().storage.calls().is_empty());
+}
+
+#[actix_web::test]
+async fn playground_without_walk_in_leaves_the_committed_base_steps() {
+    let app = TestApp::unseeded(|config| config.seed_playground = true).await;
+    assert!(!app.state().config().seed_boot_fixtures);
+    let error = startup::run(app.state()).unwrap_err();
+    assert_eq!(error.to_string(), "Walk-in customer not seeded");
+    let quantity = on_hand(&app, TABLE, "Bedfordview");
+    assert_eq!(quantity.len(), 1);
+    assert_eq!(quantity[0]["on_hand"], 1.0);
+    assert_eq!(count(&app, "tax_invoices"), 1);
+    assert_eq!(count(&app, "payments"), 1);
+    assert_eq!(count(&app, "bills"), 0);
+    assert_eq!(count(&app, "bank_imports"), 0);
+    assert_eq!(skus_starting(&app, "VEL-BI-"), 0);
+}
+
+#[actix_web::test]
+async fn playground_keeps_partial_markers_across_restart() {
+    let app = TestApp::with_config(|config| config.seed_playground = true).await;
+    let owner = app.owner().await;
+    app.sql(
+        "UPDATE locations SET is_archived = true, archived_at = now() WHERE name = 'Bedfordview'",
+        &[],
+    );
+    let error = startup::run(app.state()).unwrap_err();
+    assert_eq!(error.to_string(), "Location Bedfordview not found");
+    let base_before = markers(&app, &owner).await;
+    let first_table = sku(&app, TABLE);
+    assert_eq!(count(&app, "purchase_orders"), 1);
+    assert_eq!(count(&app, "bank_imports"), 0);
+    assert_eq!(count(&app, "location_stock"), 0);
+    app.sql(
+        "UPDATE locations SET is_archived = false, archived_at = NULL WHERE name = 'Bedfordview'",
+        &[],
+    );
+    owner
+        .post(
+            "/api/v1/skus",
+            serde_json::json!({
+                "our_ref": BI_MARKER,
+                "our_barcode": "partial-bi-marker",
+                "name": "Partial BI marker",
+                "design": "Partial BI marker",
+            }),
+        )
+        .await
+        .expect(201);
+
+    for _ in 0..2 {
+        let restarted = app.state_with_pool(2);
+        startup::run(&restarted).unwrap();
+        assert_eq!(markers(&app, &owner).await, base_before);
+        assert_eq!(sku(&app, TABLE)["id"], first_table["id"]);
+        assert_eq!(sku(&app, PACK_MARKER)["category"], "Seating");
+        assert_eq!(count(&app, "purchase_orders"), 1);
+        assert_eq!(count(&app, "bank_imports"), 0);
+        assert_eq!(skus_starting(&app, "VEL-BI-"), 1);
+        assert!(count(&app, "suppliers") >= BI_SUPPLIERS);
+        assert!(count(&app, "customers") >= BI_CUSTOMERS);
+        assert_eq!(
+            app.rows(
+                "SELECT id FROM laybys WHERE starts_with(notes, $1)",
+                &[BI_MARKER]
+            )
+            .len(),
+            0
+        );
+    }
+}
+
+#[actix_web::test]
+async fn playground_restart_preserves_demo_data_and_loopback_permissions() {
+    use firstout_backend::{
+        app, application::suppliers, domain::suppliers::NewSupplier,
+        infrastructure::pdf::placeholder,
+    };
+    use serde_json::json;
+
+    use crate::support::OWNER_EMAIL;
+
+    let app = TestApp::with_config(|config| config.seed_playground = true).await;
+    app.fakes().clock.freeze("2026-03-01T22:30:00Z");
+    let other_team = app.add_team("sibling-demo");
+    app.state()
+        .tx(Some(other_team), |tx| {
+            suppliers::create(
+                tx,
+                &NewSupplier {
+                    name: SUPPLIER.into(),
+                    default_currency: Some("ZAR".into()),
+                    ..Default::default()
+                },
+            )
+        })
+        .unwrap();
+    startup::run(app.state()).unwrap();
+
+    let table = sku(&app, TABLE);
+    let balances = app.rows(
+        "SELECT reference, amount_zar::float8 AS amount, matched_payment_id IS NOT NULL AS matched,
+                transaction_date::text AS day
+         FROM bank_import_lines ORDER BY reference",
+        &[],
+    );
+    assert_eq!(
+        balances,
+        [
+            json!({"reference":"REF-PG-BILL", "amount":-1850, "matched":true, "day":"2026-03-02"}),
+            json!({"reference":"REF-PG-INV", "amount":2300, "matched":true, "day":"2026-03-02"}),
+            json!({"reference":"REF-PG-UNMATCHED", "amount":500, "matched":false, "day":"2026-03-02"}),
+        ]
+    );
+    assert_eq!(count(&app, "purchase_orders"), 43);
+    let first_bi_order = app.rows(
+        "SELECT l.currency, l.amount::text AS amount,
+                (o.ordered_at AT TIME ZONE 'UTC')::text AS ordered,
+                (o.on_water_at AT TIME ZONE 'UTC')::text AS on_water,
+                (o.landed_at AT TIME ZONE 'UTC')::text AS landed,
+                (o.received_at AT TIME ZONE 'UTC')::text AS received
+         FROM landing_bills l JOIN purchase_orders o ON o.id = l.po_id
+         WHERE l.invoice_number = 'BI-FAC-001'",
+        &[],
+    );
+    assert_eq!(
+        first_bi_order,
+        [json!({
+            "currency": "EUR", "amount": "27106.2400",
+            "ordered": "2025-05-05 22:30:00", "on_water": "2025-05-27 22:30:00",
+            "landed": "2025-07-25 22:30:00", "received": "2025-08-03 22:30:00",
+        })]
+    );
+    assert_eq!(
+        app.value(
+            "SELECT to_jsonb(count(*)) AS value FROM purchase_orders
+             WHERE on_water_at > ordered_at AND landed_at > on_water_at AND received_at > landed_at
+             AND received_at < '2026-03-01'::timestamptz",
+            &[],
+        ),
+        42,
+    );
+    assert_eq!(
+        app.value(
+            "SELECT to_jsonb(count(*)) AS value FROM location_stock s JOIN skus k ON s.sku_id = k.id
+             WHERE starts_with(k.our_ref, $1) AND s.updated_at = '2025-07-24 22:30:00'::timestamp",
+            &["VEL-BI-"],
+        ),
+        14,
+    );
+    assert_eq!(
+        app.value(
+            "SELECT to_jsonb(count(DISTINCT i.id)) AS value FROM tax_invoices i
+             JOIN invoice_lines l ON l.invoice_id = i.id
+             WHERE l.description = 'VEL-BI-V1 trade dining specification'
+             AND i.amount_paid = round(i.total_inc_vat * 0.4, 2) AND l.sku_id IS NULL",
+            &[],
+        ),
+        8,
+    );
+    for table in [
+        "skus",
+        "customers",
+        "proformas",
+        "bills",
+        "purchase_orders",
+        "transfers",
+        "tax_invoices",
+        "laybys",
+    ] {
+        assert!(
+            app.rows(
+                &format!("SELECT id FROM {table} WHERE team_id = $1::uuid"),
+                &[&other_team.to_string()]
+            )
+            .is_empty(),
+            "{table}"
+        );
+    }
+    assert_eq!(
+        app.rows(
+            "SELECT id FROM suppliers WHERE team_id = $1::uuid",
+            &[&other_team.to_string()]
+        )
+        .len(),
+        1
+    );
+
+    let key = app.value(
+        "SELECT to_jsonb(pdf_storage_key) AS value FROM proformas WHERE invoice_number = $1",
+        &[PROFORMA],
+    );
+    let key = key.as_str().unwrap();
+    let storage = &app.state().ports().storage;
+    storage
+        .overwrite(app.team_id(), key, b"%PDF-1.4 stub")
+        .unwrap();
+    let persisted = |app: &TestApp| {
+        [
+            "skus",
+            "suppliers",
+            "customers",
+            "purchase_orders",
+            "transfers",
+            "tax_invoices",
+            "payments",
+            "laybys",
+            "bills",
+            "bank_imports",
+            "books_events",
+        ]
+        .map(|table| app.rows(&format!("SELECT id FROM {table} ORDER BY id"), &[]))
+    };
+    let before = persisted(&app);
+    let restarted = app.state_with_pool(2);
+    startup::run(&restarted).unwrap();
+    assert_eq!(persisted(&app), before);
+    let repaired = storage.read(app.team_id(), key).unwrap().unwrap();
+    assert!(placeholder::is_openable(&repaired));
+    assert_ne!(repaired, b"%PDF-1.4 stub");
+
+    let owner = app.token_for(OWNER_EMAIL).sign();
+    let server = actix_web::HttpServer::new(move || app::create(restarted.clone()))
+        .workers(1)
+        .bind(("127.0.0.1", 0))
+        .unwrap();
+    let base = format!("http://{}", server.addrs()[0]);
+    let server = server.run();
+    let handle = server.handle();
+    actix_web::rt::spawn(server);
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let get = |path: &str| client.get(format!("{base}{path}")).header("host", "test");
+    assert_eq!(get("/api/v1/health").send().await.unwrap().status(), 200);
+    let london = sku(&app, SOFA_PACK_MARKER);
+    let path = format!("/api/v1/skus/{}/photo", london["id"].as_str().unwrap());
+    assert_eq!(get(&path).send().await.unwrap().status(), 401);
+    let photo = get(&path).bearer_auth(owner).send().await.unwrap();
+    assert_eq!(photo.status(), 200);
+    assert!(photo.bytes().await.unwrap().starts_with(b"\xff\xd8"));
+    let stored = get(&format!("/api/v1/skus/{}", table["id"].as_str().unwrap()))
+        .bearer_auth(app.token_for(OWNER_EMAIL).sign())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(stored.status(), 200);
+    assert_eq!(stored.json::<Value>().await.unwrap()["our_ref"], TABLE);
+    handle.stop(false).await;
+}

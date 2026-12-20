@@ -40,6 +40,7 @@ pub mod party_archive;
 pub mod payments;
 pub mod permissions;
 pub mod picks;
+mod playground;
 pub mod portal_identity;
 pub mod ports;
 pub mod price_lists;

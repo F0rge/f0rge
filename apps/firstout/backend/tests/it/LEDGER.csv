@@ -527,10 +527,10 @@ tests/test_picks.py,test_does_not_patch_invoice_description,tests/it/picks.rs,po
 tests/test_picks.py,test_non_kit_sales_order_pick_confirms,tests/it/picks.rs,ported,
 tests/test_picks.py,test_kit_sales_order_pick_explodes,tests/it/picks.rs,ported,
 tests/test_picks.py,test_pick_list_reads_stock_once_and_matches_each_pick,tests/it/picks.rs,ported,
-tests/test_playground_bi_catalog.py,test_bi_catalog_scale_and_uniqueness,src/domain/playground.rs,unit_pending,"i-playground: app.services.playground_bi_catalog BI_SKUS, BI_SUPPLIERS, BI_CUSTOMERS, sku_barcode, qty_for_role, po_waves, lead_days_for"
-tests/test_playground_bi_catalog.py,test_bi_catalog_photos_exist_or_fallback_dir,src/domain/playground.rs,unit_pending,"i-playground: app.services.playground_bi_catalog BI_SKUS, playground_seed.PLAYGROUND_PHOTOS_DIR"
-tests/test_playground_bi_catalog.py,test_bi_pricing_markup_and_outliers,src/domain/playground.rs,unit_pending,i-playground: app.services.playground_bi_catalog pricing_for_role
-tests/test_playground_bi_catalog.py,test_bi_po_waves_respect_lead_and_qty,src/domain/playground.rs,unit_pending,"i-playground: app.services.playground_bi_catalog qty_for_role, po_waves"
+tests/test_playground_bi_catalog.py,test_bi_catalog_scale_and_uniqueness,src/domain/playground.rs::test_bi_catalog_scale_and_uniqueness,unit,
+tests/test_playground_bi_catalog.py,test_bi_catalog_photos_exist_or_fallback_dir,src/infrastructure/playground_photos.rs::test_bi_catalog_photos_exist_or_fallback_dir,unit,
+tests/test_playground_bi_catalog.py,test_bi_pricing_markup_and_outliers,src/domain/playground.rs::test_bi_pricing_markup_and_outliers,unit,
+tests/test_playground_bi_catalog.py,test_bi_po_waves_respect_lead_and_qty,src/domain/playground.rs::test_bi_po_waves_respect_lead_and_qty,unit,
 tests/test_playground_seed.py,test_playground_seed_creates_demo_path_and_is_idempotent,tests/it/playground_seed.rs,ported,
 tests/test_po_approval_inbox.py,test_owner_approves_pending_po,tests/it/po_approval_inbox.rs,ported,
 tests/test_po_approval_inbox.py,test_cannot_approve_after_reject,tests/it/po_approval_inbox.rs,ported,

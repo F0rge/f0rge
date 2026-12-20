@@ -4,7 +4,7 @@
 //! place Python's `lifespan` in `app/main.py` has it.
 
 use crate::{
-    application::{accounts, locations, roles, sku_classification, users},
+    application::{accounts, locations, playground, roles, sku_classification, users},
     domain::{
         accounts::{CODE_DEPOSITS, CODE_OPENING, CODE_STOREFRONT_CLEARING},
         error::Result,
@@ -32,11 +32,10 @@ const TEAM_STEPS: &[Step] = &[
 ];
 
 /// For the home business only, last.
-const HOME_STEPS_LAST: &[Step] = &[
-    // i-playground: seed_if_enabled
-];
+const HOME_STEPS_LAST: &[Step] = &[playground::seed_if_enabled];
 
 pub fn run(state: &AppState) -> Result<()> {
+    playground::check_config(state.config())?;
     warn_about_missing_settings(state);
     state
         .db()
