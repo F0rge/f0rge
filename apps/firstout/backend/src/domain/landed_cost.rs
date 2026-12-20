@@ -61,19 +61,19 @@ pub(crate) fn convert_landing_amount_to_zar(
     }
 }
 
-fn line_weight((qty, amount): (Decimal, Decimal)) -> BigDecimal {
-    landing_context(wide_decimal(qty) * wide_decimal(amount))
+fn exact_line_weight((qty, amount): (Decimal, Decimal)) -> BigDecimal {
+    wide_decimal(qty) * wide_decimal(amount)
 }
 
-/// Sum in the line retrieval order, applying the context after each operation.
+/// Round the exact subtotal once so line retrieval order cannot change either
+/// the approval decision or the denominator used for allocation.
 pub(crate) fn landing_factory_total(lines: &[(Decimal, Decimal)]) -> BigDecimal {
-    lines
+    let subtotal = lines
         .iter()
         .copied()
-        .map(line_weight)
-        .fold(BigDecimal::from(0), |sum, weight| {
-            landing_context(sum + weight)
-        })
+        .map(exact_line_weight)
+        .fold(BigDecimal::from(0), |sum, weight| sum + weight);
+    landing_context(subtotal)
 }
 
 /// Spread the converted bills by factory value, retaining precision for positivity and storage.
@@ -98,7 +98,8 @@ pub(crate) fn compute_landed_unit_costs(
                     "Cannot allocate landed cost over zero units",
                 ));
             }
-            let share = divide(line_weight(line), total_weight);
+            let weight = landing_context(exact_line_weight(line));
+            let share = divide(weight, total_weight);
             let line_zar = landing_context(share * &total_zar);
             Ok(divide(line_zar, &wide_decimal(qty)))
         })

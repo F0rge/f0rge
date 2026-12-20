@@ -1203,3 +1203,246 @@ async fn landing_fx_reply_preserves_the_bill_amount_exponents() {
         assert_linked_cost_audit(&app, &order, line, "land", "3000000.0000");
     }
 }
+
+/// Give the legacy relationship both physical scan orders in an isolated database.
+/// Rust uses the distinct timestamps directly.
+fn use_fixture_line_order(app: &TestApp) {
+    let database = app.value(
+        "SELECT to_jsonb(quote_ident(current_database())) AS value",
+        &[],
+    );
+    for (setting, value) in [
+        ("enable_indexscan", "off"),
+        ("enable_indexonlyscan", "off"),
+        ("enable_bitmapscan", "off"),
+        ("max_parallel_workers_per_gather", "0"),
+    ] {
+        app.sql(
+            &format!("ALTER DATABASE {} SET {setting} = {value}", text(&database)),
+            &[],
+        );
+    }
+    app.sql(
+        "CREATE INDEX landing_sequence_fixture ON po_lines (created_at, id)",
+        &[],
+    );
+}
+
+async fn ship_in_fixture_order(
+    app: &TestApp,
+    owner: &Client,
+    supplier: &str,
+    lines: &[Value],
+    expected_groups: &str,
+) -> Value {
+    let order = raise_order(owner, supplier, json!(lines)).await;
+    for (sequence, line) in lines.iter().enumerate() {
+        assert_eq!(
+            app.sql(
+                "UPDATE po_lines
+                 SET created_at = timestamp '2026-01-01' + $3::int * interval '1 second'
+                 WHERE po_id = $1::uuid AND sku_id = $2::uuid",
+                &[
+                    text(&order["id"]),
+                    text(&line["sku_id"]),
+                    &sequence.to_string()
+                ],
+            ),
+            1
+        );
+    }
+    app.sql("CLUSTER po_lines USING landing_sequence_fixture", &[]);
+    let shipped = ship_order(owner, &order).await;
+    let groups = list(&shipped["lines"])
+        .iter()
+        .map(|line| {
+            if line["qty"].as_f64() == Some(1.0) {
+                's'
+            } else {
+                'L'
+            }
+        })
+        .collect::<String>();
+    assert_eq!(groups, expected_groups);
+    shipped
+}
+
+async fn landing_sequence_lines(
+    owner: &Client,
+    prefix: &str,
+    count: usize,
+    qty: i64,
+    price: &str,
+) -> Vec<Value> {
+    let mut lines = Vec::new();
+    for index in 0..count {
+        let item = sku(&format!("{prefix}-{index}")).create(owner).await;
+        lines.push(order_line(&item, qty, price));
+    }
+    lines
+}
+
+#[actix_web::test]
+async fn landing_approval_cannot_change_with_line_order() {
+    let legacy = std::env::var_os("FO_BRIDGE").is_some();
+    for small_first in [true, false] {
+        let app = TestApp::new().await;
+        use_fixture_line_order(&app);
+        let owner = app.owner().await;
+        let buyer = app.staff("landing-order-buyer@example.com", "buyer").await;
+        let identity = buyer.get("/api/v1/auth/me").await.expect(200);
+        assert!(list(&identity["permissions"]).contains(&json!("catalogue.mutate")));
+        assert!(!list(&identity["permissions"]).contains(&json!("users.manage")));
+        let supplier = create_supplier(&owner, "Stable landing approval supplier").await;
+        let big = landing_sequence_lines(
+            &owner,
+            "LAND-CAP-BIG",
+            20,
+            1_000_000_000,
+            "50000000000000.0000",
+        )
+        .await;
+        let small = landing_sequence_lines(&owner, "LAND-CAP-SMALL", 30, 1, "0.0004").await;
+        let lines = if small_first {
+            [small, big.clone()].concat()
+        } else {
+            [big.clone(), small].concat()
+        };
+        let groups = if small_first {
+            format!("{}{}", "s".repeat(30), "L".repeat(20))
+        } else {
+            format!("{}{}", "L".repeat(20), "s".repeat(30))
+        };
+        let order = ship_in_fixture_order(&app, &owner, &supplier, &lines, &groups).await;
+        owner
+            .patch(
+                "/api/v1/settings",
+                json!({"po_approval_threshold_zar":"100.00"}),
+            )
+            .await
+            .expect(200);
+        let form = landing_form(
+            "1e-22",
+            ["SEQ-CAP-FACTORY", "1", "USD"],
+            ["SEQ-CAP-FREIGHT", "0.01", "ZAR"],
+            ["SEQ-CAP-CLEARANCE", "0.01", "ZAR"],
+        );
+        let decision = land_order(&buyer, &order, &form).await;
+        let buyer_status = decision.status();
+        let reply = if buyer_status == 409 {
+            assert_eq!(
+                decision.json(),
+                json!({"detail":"Purchase order total exceeds approval threshold (100.00 ZAR)"})
+            );
+            let refused = owner.get(&order_path(&order)).await.expect(200);
+            assert_eq!(refused["status"], "on_water");
+            assert_eq!(refused["fx_to_zar"], Value::Null);
+            assert_eq!(refused["bills"], json!([]));
+            assert!(
+                list(&refused["lines"])
+                    .iter()
+                    .all(|line| line["unit_cost_zar"].is_null())
+            );
+            assert!(
+                app.rows(
+                    "SELECT id FROM unit_cost_audit WHERE po_id = $1::uuid",
+                    &[text(&order["id"])]
+                )
+                .is_empty()
+            );
+            land_order(&owner, &order, &form).await.expect(200)
+        } else {
+            decision.expect(200)
+        };
+        let read = owner.get(&order_path(&order)).await.expect(200);
+        assert_eq!(read["status"], "landed");
+        assert_eq!(read["fx_to_zar"], "0.000000");
+        assert_eq!(list(&read["bills"]).len(), 3);
+        assert_eq!(list(&read["lines"]).len(), 50);
+        for line in list(&read["lines"]) {
+            assert_eq!(line["unit_cost_zar"], "0.0000");
+            assert_linked_cost_audit(&app, &order, line, "land", "0.0000");
+        }
+        let representative = row(&reply["lines"], "sku_id", text(&big[0]["sku_id"]));
+        eprintln!(
+            "cap fixture small_first={small_first} buyer={buyer_status} large_line_post={} stored={}",
+            representative["unit_cost_zar"],
+            row(&read["lines"], "id", text(&representative["id"]))["unit_cost_zar"],
+        );
+        let expected = if legacy && !small_first { 200 } else { 409 };
+        assert_eq!(buyer_status, expected, "small_first={small_first}");
+        let wire = if legacy && !small_first {
+            "1.000000000000000000005E-12"
+        } else {
+            "1.000000000000000000004999988E-12"
+        };
+        assert_eq!(representative["unit_cost_zar"], wire);
+
+        let equality = ship_in_fixture_order(&app, &owner, &supplier, &big, &"L".repeat(20)).await;
+        land_order(&buyer, &equality, &form).await.expect(200);
+        let read = owner.get(&order_path(&equality)).await.expect(200);
+        assert_eq!(read["status"], "landed");
+        assert_eq!(read["lines"][0]["unit_cost_zar"], "0.0000");
+    }
+}
+
+#[actix_web::test]
+async fn landing_stores_the_same_cost_when_line_order_is_reversed() {
+    let legacy = std::env::var_os("FO_BRIDGE").is_some();
+    for small_first in [true, false] {
+        let app = TestApp::new().await;
+        use_fixture_line_order(&app);
+        let owner = app.owner().await;
+        let supplier = create_supplier(&owner, "Stable allocation supplier").await;
+        let big = landing_sequence_lines(
+            &owner,
+            "LAND-COST-BIG",
+            11,
+            999_999_999,
+            "99999999999999.9999",
+        )
+        .await;
+        let small = landing_sequence_lines(&owner, "LAND-COST-SMALL", 30, 1, "0.0004").await;
+        let lines = if small_first {
+            [small, big.clone()].concat()
+        } else {
+            [big.clone(), small].concat()
+        };
+        let groups = if small_first {
+            format!("{}{}", "s".repeat(30), "L".repeat(11))
+        } else {
+            format!("{}{}", "L".repeat(11), "s".repeat(30))
+        };
+        let order = ship_in_fixture_order(&app, &owner, &supplier, &lines, &groups).await;
+        let form = landing_form(
+            "1",
+            ["SEQ-COST-FACTORY", "110549998", "ZAR"],
+            ["SEQ-COST-FREIGHT", "0.8894500000000000002", "ZAR"],
+            ["SEQ-COST-CLEARANCE", "1", "ZAR"],
+        );
+        let posted = land_order(&owner, &order, &form).await.expect(200);
+        let stored = owner.get(&order_path(&order)).await.expect(200);
+        let example = row(&stored["lines"], "sku_id", text(&big[0]["sku_id"]));
+        let reply = row(&posted["lines"], "id", text(&example["id"]));
+        eprintln!(
+            "allocation small_first={small_first} POST={} GET={}",
+            reply["unit_cost_zar"], example["unit_cost_zar"]
+        );
+
+        let (wide, stored_big) = if legacy && !small_first {
+            ("0.01005000000000000000000000002", "0.0101")
+        } else {
+            ("0.01004999999999999999999999991", "0.0100")
+        };
+        assert_eq!(reply["unit_cost_zar"], wide);
+        for line in list(&stored["lines"]) {
+            let expected = if line["qty"].as_f64() == Some(1.0) {
+                "0.0000"
+            } else {
+                stored_big
+            };
+            assert_eq!(line["unit_cost_zar"], expected);
+            assert_linked_cost_audit(&app, &order, line, "land", expected);
+        }
+    }
+}
