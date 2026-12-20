@@ -3,8 +3,9 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use firstout_backend::infrastructure::clerk::KeySource;
-use jsonwebtoken::{Algorithm, DecodingKey, EncodingKey, Header, encode};
+use jsonwebtoken::{Algorithm, DecodingKey, EncodingKey, Header, crypto, encode};
 use serde_json::{Value, json};
 
 pub const ISSUER: &str = "https://synthetic.clerk.accounts.dev";
@@ -96,6 +97,17 @@ impl Token {
         let mut header = Header::new(Algorithm::RS256);
         header.kid = Some(key_id.to_owned());
         encode(&header, &self.0, &key).unwrap()
+    }
+
+    /// Clerk's session minter can add a numeric original issue time to the signed header.
+    /// Construct the wire format independently of the verifier's header representation.
+    pub fn sign_renewal(&self, original_iat: u64) -> String {
+        let header = json!({"alg": "RS256", "typ": "JWT", "kid": KEY_ID, "oiat": original_iat});
+        let part = |value: &Value| URL_SAFE_NO_PAD.encode(value.to_string());
+        let input = format!("{}.{}", part(&header), part(&self.0));
+        let key = EncodingKey::from_rsa_pem(PRIVATE_KEY.as_bytes()).unwrap();
+        let signature = crypto::sign(input.as_bytes(), &key, Algorithm::RS256).unwrap();
+        format!("{input}.{signature}")
     }
 
     /// The same claims under a shared secret: the retired local format, never accepted.
