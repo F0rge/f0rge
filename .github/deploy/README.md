@@ -8,10 +8,10 @@ A reviewed merge to `main` with CI passing releases every App the change affects
 
 - **`deployables.mjs`** lists what can be released. It finds every `project.json` with a deploy block and groups the Projects by their `scope:<app>` tag. `node .github/deploy/deployables.mjs` prints the list. It fails when an App mixes Hosts or a deployable Project has no scope tag.
 - **`deploy.mjs --app <app> --commit <sha>`** releases every service of the App at that commit, services with a `preDeployCommand` first, and waits for each to become healthy.
-  - Railway: sets the service's image, health path, pre-deploy and start command, and triggers a deployment. Railway's own health check decides success. Railway keeps the old deployment running until then, so two versions run side by side for a moment. A service with `stopFirst` is stopped before its next deployment starts, in a Release and in a rollback: it is down for that time, and after a failed Release until the previous image runs again. Needs `RAILWAY_TOKEN`, a project token.
-  - Pi: sets the image tag on the Coolify "Docker image" application with the service's name and triggers a deployment. Needs `COOLIFY_URL` and `COOLIFY_TOKEN`. `preDeployCommand`, `startCommand` and `stopFirst` are refused on a Pi service. Coolify's own Healthcheck stays off: each Pi image carries a Docker `HEALTHCHECK`, and a service counts as healthy only when Coolify reports `running:healthy` (or `running:unknown`) for the whole settle window.
-  - Before changing a service it records the image the Host has it configured to run. On failure it puts each service it touched back on that image, in reverse order and without its `preDeployCommand`, then exits non-zero. A service that had no previous image (a first Release, or a service still built from the repository) is left as it is.
-  - After that it prints, for each service that did not become healthy, the Host's deployment id and status, the failing stage (Railway only; Coolify's API has none) and where to read the logs. It never prints log lines or a deployment's error text, because this repository's Actions logs are public. A failed lookup is only noted.
+  - Railway: sets the service's image, health path, pre-deploy and start command, and triggers a deployment. Railway's own health check decides success. Railway keeps the old deployment running until then, so two versions run side by side for a moment. Firstout's Python↔Rust transition uses [a separate writer fence](../../apps/firstout/backend/db/README.md#going-back-to-python) within this Release path. Needs `RAILWAY_TOKEN`, a project token.
+  - Pi: sets the image tag on the Coolify "Docker image" application with the service's name and triggers a deployment. Needs `COOLIFY_URL` and `COOLIFY_TOKEN`. `preDeployCommand` and `startCommand` are refused on a Pi service. Coolify's own Healthcheck stays off: each Pi image carries a Docker `HEALTHCHECK`, and a service counts as healthy only when Coolify reports `running:healthy` (or `running:unknown`) for the whole settle window.
+  - For ordinary releases, before changing a service it records the image the Host has it configured to run. On failure it puts each service it touched back on that image, in reverse order and without its `preDeployCommand`, then exits non-zero. A service that had no previous image (a first Release, or a service still built from the repository) is left as it is.
+  - For ordinary releases it then prints, for each service that did not become healthy, the Host's deployment id and status, the failing stage (Railway only; Coolify's API has none) and where to read the logs. It never prints log lines or a deployment's error text, because this repository's Actions logs are public. A failed lookup is only noted.
   - It fails closed, before changing anything, when a token is missing or a service is not found by name on the Host.
 
 | Variable | Default | Meaning |
@@ -37,7 +37,7 @@ A Project is deployable when its `project.json` has this block. Its App is its `
 }
 ```
 
-`host` is `railway` or `pi`. Only `name` is required per service; it is the service's name on Railway or the application's name in Coolify. One Project can back several services, all running the same Artifact. `stopFirst: true` is for a service that must never run in two versions at once (Railway only). Prefer an image that starts itself over a `startCommand`: an automatic rollback sends the new block's `startCommand` to the previous image.
+`host` is `railway` or `pi`. Only `name` is required per service; it is the service's name on Railway or the application's name in Coolify. One Project can back several services, all running the same Artifact. Firstout's API opts into `runtimeTransition` while Python recovery is supported. It checks the active API deployment and image to choose the release path. Proven Rust-to-Rust releases roll normally. The cross-runtime release snapshots both Firstout deployments, verifies pinned Artifacts and waits for teardown of the old API before starting the new one. Other Apps use their existing provider reads. For ordinary releases, prefer the image CMD. Automatic rollback uses the same service start command as the forward release.
 
 Railway runs `preDeployCommand` and `startCommand` without a shell, so `&&`, `|` and `$VAR` are not interpreted: DasKasas commerce's `migrate && bootstrap` ran only the migrate, and the Release still succeeded. Put several steps in the image (DasKasas commerce: `docker-entrypoint.sh release`) or write `/bin/sh -c '…'`. The CI image check splits these commands into words without a shell too, and `check.migrateOutput` fails it when a line the pre-deploy step must print is missing.
 
@@ -46,12 +46,14 @@ The block also carries what CI needs to build and check the Artifact: `check.por
 ## Release or roll back by hand
 
 ```bash
-gh workflow run cd.yml -f app=<app> -f commit=<sha>
+gh workflow run cd.yml --ref main -f app=<app> -f commit=<sha>
 ```
 
 Use it for a first Release, a redeploy or a rollback. `<app>` is `firstout`, `marrow`, `daskasas` or `envmon`. `<sha>` is a full commit that CI built on `main`; the run fails if any of the App's Artifacts is missing at that commit. Check that the commit's `merge-gate` passed: the run does not. The App's GitHub environment holds its tokens and shows its deploy history.
 
-Rolling back by hand across a migration runs the older image's migrations against the newer schema. If that fails, the Release fails and each service is put back on the image it ran before.
+For the Firstout Python fallback, follow [the database runbook](../../apps/firstout/backend/db/README.md#going-back-to-python).
+
+An ordinary manual release of an older image runs the older image's migrations against the newer schema. If that fails, the Release fails and each service is put back on the image it ran before.
 
 A manual run reads each `project.json` deploy block from the workflow's ref (normally `main`), not from `<sha>`. So the commands sent are the current ones, whatever commit is released. Releasing a DasKasas commerce commit from before its entrypoint gained `release` mode therefore fails its pre-deploy step and is rolled back.
 
@@ -68,7 +70,7 @@ Switch Environment Monitor first, followed by the DasKasas storefront, Marrow an
 - Nothing checks a whole App before production.
 - No backup check before migrations.
 - A migration that is not backward compatible can make the automatic rollback fail.
-- A commit tag can in principle be overwritten; only `main` CI pushes.
+- Only `main` CI pushes images. A rebuild can replace a commit image tag. Save the published OCI digest from the push and the resolved base image and package versions for cutover evidence. Firstout locks Cargo dependencies and fixes the Rust toolchain version. Its Debian base tags and APT packages can move.
 - `main` pushes an Artifact without waiting for the tests, so one can exist for a commit whose tests failed. The automatic Release never uses it (it needs `merge-gate`); a Release by hand could.
 - On the Pi a bad Release causes downtime until the rollback completes.
 - A tree that passed `merge-gate` in its pull request is not tested again on `main`, so a flaky or environment-only failure, or a Python advisory published in between, is not caught there.
@@ -77,4 +79,5 @@ Switch Environment Monitor first, followed by the DasKasas storefront, Marrow an
 - A cached layer is reused until one of its inputs changes. For example, `apk` and `apt` commands can reuse the previous packages when the base image and command are unchanged. Deleting the `buildcache` tag starts the next CI build cold.
 - The registry cache publishes intermediate layers as well as final layers. Build inputs must be safe to publish.
 - Docker engines using the classic image store skip registry caching.
+- Rust CI caches downloaded Cargo registry contents within GitHub's cache scope. It builds the Cargo target tree on each run. A pull request's cache usually stays scoped to that pull request.
 - A marker can be uploaded by any run of this repository; it only skips tests, not review, the image check or the Release health check.

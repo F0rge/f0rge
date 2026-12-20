@@ -1,8 +1,8 @@
 # Rust conventions for the Firstout backend
 
-For anyone adding or changing a domain. This API was ported from a Python one, whose last
-commit has the tag `firstout-last-python`. The worked example is **locations** (small) and **roles** (locks,
-delegation rules); open those files beside this page.
+The Rust API was ported from Python. The [recovery runbook](../db/README.md#going-back-to-python)
+identifies the approved Python-era release. Use **locations** as the small worked example and
+**roles** for locking and delegation rules.
 
 ## Layers
 

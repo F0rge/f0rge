@@ -35,6 +35,8 @@ Do not use Marrow `:8000/:3000`.
 
 ## Own database
 
+The local Compose service still uses PostgreSQL 16 for existing development volumes. Release and integration checks use PostgreSQL 18. Use a separate PostgreSQL 18 database for production-parity checks.
+
 ```bash
 cd apps/firstout && docker compose up -d postgres
 ```
