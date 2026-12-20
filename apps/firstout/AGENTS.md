@@ -47,12 +47,18 @@ cd apps/firstout && docker compose up -d postgres
 
 ## Running
 
+Run each command from the repository root. Start the API and frontend in separate terminals.
+
+Use the following setup only for an empty, disposable development database. Verify the effective connection settings in the process environment and the backend's `.env` first. The runtime prefers `DIRECT_DATABASE_URL` over `DATABASE_URL`. A process-level `MIGRATION_DATABASE_URL` overrides the migration destination.
+
 ```bash
-cd apps/firstout && docker compose up -d postgres
-cd apps/firstout/backend && cargo run --bin release -- --schema-only   # new or local database only
-cd apps/firstout/backend && cargo run                                   # :8003, set by PORT in .env
-cd apps/firstout/frontend && npm run dev   # :3003, rewrites /api/* → :8003
+(cd apps/firstout && docker compose up -d postgres)
+(cd apps/firstout/backend && cargo run --bin release -- --schema-only)
+(cd apps/firstout/backend && PORT=8003 cargo run)
+(cd apps/firstout/frontend && npm run dev)  # port 3003
 ```
+
+Compose can reuse a PostgreSQL 16 volume. If Alembic initialized it, preserve it and select a separate empty database. Point the API and schema setup at that same database as its owner, including any direct or migration URL override. Only a full release can adopt an existing Alembic database. Follow the [database handoff guide](backend/db/README.md) for that operation. Local schema setup skips grants and the release receipt. Check `/api/v1/health` for liveness. Production readiness at `/api/v1/ready` requires the full release.
 
 ### Identity bootstrap and Clerk authentication
 
@@ -114,7 +120,7 @@ suppliers + SKUs (ZAR, VAT 15%) → proforma PDF → PO → transit → land →
 
 **Demo access:** use Clerk test identities with verified links to the seeded users and memberships. Fixture passwords do not authenticate. Walk stock → proforma → PO → receive → transfer → till → books.
 
-For a demo, start one API process with `SEED_BOOT_FIXTURES=true` and `SEED_PLAYGROUND=true`. Use a fresh database in a disposable, isolated PostgreSQL 18 instance, a restricted runtime role and dedicated empty file storage. Use a clean process environment and an explicit `DATABASE_URL` for that instance's loopback endpoint. Check for inherited libpq settings such as `PGHOSTADDR` and `PGSERVICE`, `DIRECT_DATABASE_URL` or query-string endpoint overrides, and bucket settings before launch. A loopback URL can reach a forwarded database. Keep both seed flags false on the live service.
+For a demo, start one API process with `SEED_BOOT_FIXTURES=true` and `SEED_PLAYGROUND=true`. Use a fresh database in a disposable, isolated PostgreSQL 18 instance, a restricted runtime role and dedicated empty file storage. Start from a clean process environment and a working directory without a `.env` file. The API reads missing settings from that file, even when the process environment is empty. Set `DATABASE_URL` explicitly to the disposable instance's loopback endpoint. Check for inherited libpq settings such as `PGHOSTADDR` and `PGSERVICE`, `DIRECT_DATABASE_URL` or query-string endpoint overrides, and bucket settings before launch. A loopback URL can reach a forwarded database. Keep both seed flags false on the live service.
 
 ## S2 locations
 
@@ -559,7 +565,9 @@ Endpoints: `PATCH /api/v1/skus/{id}` with optional ex-VAT or inc-VAT fields for 
 
 **Trade portal:** Clerk customer identities have explicit approved bindings to `customer_portal_users`; they are separate from staff users and memberships. Staff issue `POST /customers/{id}/portal-invitations`; signed-in customers accept through `POST /portal/invitations/accept` and select approved access from `GET /portal/organisations`. Business requests include the selected `X-Firstout-Portal-Access` ID. `GET /portal/me`, `GET /portal/catalogue`, and `POST/GET /portal/orders` retain their behavior: orders create a **draft SO**, with no hold until staff confirm. Local `/portal/login` rejects passwords; `/portal/logout` clears historical cookies. UI `/trade/login` and `/trade/catalogue` has no back-office rail.
 
-**Settings caps (wave 2):** `GET/PATCH /api/v1/settings` exposes nullable `max_till_discount_percent` (0–100) and `po_approval_threshold_zar` (≥0). Null = no cap. Till line `discount_percent` above max without `users.manage` → **409** (not 403; `till.discount` still required for any discount > 0). PO create and land compare a **ZAR** total: ZAR suppliers use factory amounts as-is; foreign suppliers convert with the last landed `fx_to_zar` for that supplier (`convert_bill_to_zar`). No prior FX → treat as over-threshold (never under-block USD vs a rand cap). Over-cap **create** without `users.manage` → **201** `pending_approval` (still allocates `po_number`); owner/manage create stays `open`. Land re-checks with the posted FX; over-cap land without `users.manage` still **409**. Bypass is `users.manage` only (`po.raise` / `catalogue.mutate` do not). `POST /purchase-orders/{id}/approve|reject` (`users.manage`): pending → open/rejected.
+**Settings caps.** `GET/PATCH /api/v1/settings` exposes nullable `max_till_discount_percent` (0–100) and `po_approval_threshold_zar` (≥0). A null value disables that cap. A new positive Till discount without `till.discount` returns 403. With that permission, exceeding the cap returns 409 unless the caller has `users.manage`.
+
+[Firstout ADR 0011](docs/adr/0011-rust-backend.md#purchase-order-amounts) defines the purchase-order calculations. Creation uses the last positive supplier rate for foreign orders. When a cap applies to the buyer, exceeding it or lacking a required rate at creation yields HTTP 201 and a numbered `pending_approval` order. Landing treats the stored line subtotal and the submitted factory bill as amounts in the factory bill currency. It converts the larger amount using the submitted rate for foreign currency. Exceeding the applicable limit returns 409 with no change. Equality passes. Only `users.manage` bypasses the cap. A missing SKU or explicit approval request can still require approval. Approving or rejecting a pending order via `POST /purchase-orders/{id}/approve` or `/reject` requires `users.manage` and changes its status to `open` or `rejected`. Approval requires complete lines.
 
 **Customer classification:** Stockist, Wholesale, and Decorator customers are charged that SKU column, shown excluding VAT, with VAT added on the document total. Retail customers and the till walk-in are charged `retail_ex_vat`, and the unit price is shown including VAT. The stored line amount stays ex VAT, so the VAT total matches the previous retail calculation. A hand-made price list still overrides the tier. Cin7-generated lists do not. Changing classification does not rewrite draft quotes or draft sales orders until `POST /api/v1/customers/{id}/reprice-drafts`. Issued invoices are never rewritten.
 
@@ -791,7 +799,7 @@ npx nx run firstout-backend:image        # builds, migrates and starts the image
 
 - The tests start a PostgreSQL 18 container, `firstout-rs-test-pg`, and keep it. `FIRSTOUT_TEST_DATABASE_URL` names another disposable server instead.
 - `openapi.json` here and in `frontend/` is generated. `tests/it/contract.rs` fails when it is out of date, and compares the API with the last contract of the Python API, a frozen file.
-- Migrations: [`backend/db/README.md`](backend/db/README.md). Commands an operator runs by hand: `operator --help` (`cargo run --bin operator`, or `/app/operator` in the image).
+- Migrations: [`backend/db/README.md`](backend/db/README.md). Run `cargo run --bin operator -- --help` in the backend directory or `/app/operator --help` in the image to print usage. Both exit with status 2.
 
 ## PRs
 

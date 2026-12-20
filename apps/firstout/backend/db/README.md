@@ -56,12 +56,19 @@ version tables for the server's role, and the grants on newer tables. It prints 
 | absent or empty | an older revision | any | Refused: investigate the existing schema under a separately authorized migration plan |
 | absent or empty | unknown, none or several | any | Refused |
 | absent or empty | absent | some | Refused: unknown database |
-| absent or empty | absent | none | Refused, unless told to create it |
+| absent or empty | absent | none | Refused unless initializing the schema in an existing empty database |
 
-`--bootstrap-test-database` creates a database named `firstout_cd_test_*`. `--schema-only` builds the
+Create an empty database named `firstout_cd_test_*` before running `--bootstrap-test-database`.
+Point the owner and runtime connections at that same database. Provide the full 40-character
+Git SHA in the process environment as `SOURCE_COMMIT` (the image already sets it).
+This mode initializes the schema, grants and release receipt. The runtime prefers `DIRECT_DATABASE_URL`
+over `DATABASE_URL`. Set `MIGRATION_DATABASE_URL` in the process environment to use a separate
+owner connection. Otherwise migrations use the runtime connection.
+
+`--schema-only` builds the
 schema of a local database and of the image check: one owner, no receipt, no grants, so the server on
 it never reports ready. It refuses the handoff, because without the grants step the server's role
-could write Diesel's version table. Recreate a local database that Alembic built.
+could write Diesel's version table. Preserve an existing Alembic volume and select a fresh database for local schema setup.
 
 **Adding a migration.** Add its folder, then its entry in `release_policy.json`: the SHA-256 of
 `up.sql`, the new `target_revision`, and `automatic`, which is true only when a release may run it

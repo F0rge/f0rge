@@ -11,7 +11,7 @@ Overview and App table: [root `AGENTS.md`](../../../AGENTS.md#cicd). Programs, d
 - A reviewed merge to `main` with CI passing releases every affected App (P-006). There is no release hold, no per-release approval and no release tag.
 - Service names, health paths, migration and start commands live in each Project's deploy block. Provider services are found by name. There are no provider config files in the repo.
 - Migrations are a service's `preDeployCommand`; Railway runs it before the new code starts (P-020). The release program refuses `preDeployCommand` and `startCommand` on a Pi service.
-- Each App's Host token lives in the GitHub environment named after the App: `RAILWAY_TOKEN` (a project token), or `COOLIFY_URL` and `COOLIFY_TOKEN`. Leo creates tokens and switches each App at its Host himself. An App that is not switched fails closed.
+- Each App's Host token lives in its GitHub environment. Use a Railway project token in `FIRSTOUT_RAILWAY_TOKEN` for Firstout and in `RAILWAY_TOKEN` for other Railway Apps. Coolify uses `COOLIFY_URL` and `COOLIFY_TOKEN`. Leo creates tokens and switches each App at its Host himself. An App that is not switched fails closed.
 - On the Pi, Coolify pulls the Artifact. Coolify's own Healthcheck stays off; every Pi Dockerfile needs a Docker `HEALTHCHECK`, which decides whether a Release is healthy. Do not SSH to the Pi to release, and do not add a per-App release program (P-048).
 - Provider operations outside the pipeline (variables, domains, volumes, databases, moving an App to another Host) need their own task authorization.
 
