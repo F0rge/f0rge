@@ -1,0 +1,40 @@
+---
+status: proposed
+date: 2026-12-20
+decided-by: Leo asked for the port (2026-12-19); the choices below were made while doing it
+---
+
+# The backend is Rust
+
+Firstout's API was a Python one (FastAPI, SQLAlchemy, Alembic). [P-011](../../../../docs/adr/backend.md#p-011) asks existing Python backends to move to Rust gradually. This one moved in one change, because two backends writing one set of books is worse than either. The port keeps behaviour: same paths, bodies, errors, rounding, commits and PDFs. The Python and its tests were the specification; nearly every ported test was also run against the Python, and the few that could not are listed.
+
+- **Diesel stays synchronous.** [P-013](../../../../docs/adr/backend.md#p-013) names asynchronous Diesel as the planned direction. Not now: a request does all its database work in one transaction on a blocking thread, which is what the rules about locks, row-level security settings and commits need, and a pool of connections already limits how much runs at once. Asynchronous Diesel would add a second pool and runtime behaviour to prove, and save threads the shop does not run out of. The seam is `Db::tx`; business code never sees a pool. Review this if requests start to wait for threads rather than for PostgreSQL.
+- **Errors keep the `{"detail": …}` format**, with FastAPI's 422 list. [P-022](../../../../docs/adr/api.md#p-022) wants one format for every API. The frontend, the DasKasas commerce service and MCP clients read this one today, so changing it is a change for them and not part of a port.
+- **The generated tables are a crate of their own**, `firstout-schema`. Diesel's table types for 100 tables take most of a build. In their own crate they compile once, and a change to the code does not compile them again. Both crates share one `Cargo.lock`. Nobody edits `schema/src/lib.rs` by hand.
+- **HEIC and AVIF photos are read with libheif**, because iPhones send them and the Python accepted them. It is the one C library beside libpq. It decodes files from outside, so uploads are size-limited, decoding has a memory budget, and the image takes libheif from Debian's security updates.
+- **Migrations are Diesel's, from one baseline** that equals Alembic's head `153_home_page`. The first Rust release does not run it on the live database; it checks `alembic_version` and records the baseline. `alembic_version` stays until a later release retires it. How, and how to go back: [`backend/db/README.md`](../../backend/db/README.md).
+- **A release stops the old version first** (`stopFirst` in the deploy block). Run side by side, a Python worker marked orders failed that Rust had already imported. The price is a minute or two without the API per release. Once no rollback to Python is wanted, the flag can go and releases overlap again, as they did before.
+- **The contract comes from the Rust code.** `openapi.json` is exported and the frontend's types are generated from it. The last contract of the Python is kept as a frozen file, and a test compares the two.
+
+## Where it differs from the Python on purpose
+
+Stricter, for safety:
+
+- A request with a malformed form from someone who may not make it is answered 401 or 403, not 400: the caller is checked before the body is read.
+- A colleague disabled while their photo upload waits for a lock is refused. The Python saved the photo.
+- The name of a staff-only price list no longer appears on a customer's documents, and a malformed internal pricing note stays off invoices, credit notes, quotes and portal answers.
+- Amounts with more than 28 digits are refused with a 4xx; the Python failed with a 500 or stored them.
+- Signed webhooks with `NaN`, a byte order mark or excessive nesting are refused. JSON bodies must be UTF-8.
+
+Better under simultaneous use:
+
+- Two first sales at the same moment both complete. The Python saved one invoice and payment without its pick and answered 500. The price: the settings row exists even when the first sale is refused, and a basket priced before that row existed can be asked to confirm its price once.
+
+Visible only in details:
+
+- Some decimals carry the column's scale (`500.00`, not `500`) in answers to creating a quote or layby and accepting a quote.
+- `created_at` values within one request rise; the Python gave one request one time.
+- Integers above 64 bits, and in some fields above 2,147,483,647, are refused. A discount typed `1e1` is stored as `10`.
+- Average costs under R0.10 show fewer decimals. Some lists whose order the Python left open have a fixed order.
+
+Errors the Python has are kept, such as a 500 for a duplicate account code in a race. They are listed in the pull request and are ordinary work from now on.
