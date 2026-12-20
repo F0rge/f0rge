@@ -159,11 +159,96 @@ pub(super) fn float(text: &str) -> Option<f64> {
     text.trim().parse().ok().or_else(|| tidy()?.parse().ok())
 }
 
+/// A finite decimal with its original digits and power of ten, before narrowing.
+pub(super) struct ExactDecimal {
+    digits: String,
+    exponent: i64,
+    negative: bool,
+}
+
+impl ExactDecimal {
+    pub(super) fn narrow(&self) -> Result<Decimal, Fault> {
+        if self.digits.is_empty() {
+            let places = u32::try_from(-self.exponent).ok().filter(|&n| n <= 28);
+            let mut value = Decimal::new(0, places.unwrap_or_default());
+            value.set_sign_negative(self.negative);
+            return Ok(value);
+        }
+
+        // Discard only insignificant zeros when the original scale or coefficient cannot fit.
+        let len = self.digits.len();
+        let trim = (len as i64 - 29).max(-self.exponent - 28).max(0) as usize;
+        let pack = |trim: usize| {
+            let (digits, removed) = self.digits.split_at_checked(len.checked_sub(trim)?)?;
+            let exponent = self.exponent + trim as i64;
+            if !removed.bytes().all(|byte| byte == b'0') || !(-28..=28).contains(&exponent) {
+                return None;
+            }
+            let coefficient = digits.parse::<i128>().ok()?;
+            let mantissa = coefficient.checked_mul(10_i128.pow(exponent.max(0) as u32))?;
+            let sign = if self.negative { -1 } else { 1 };
+            Decimal::try_from_i128_with_scale(mantissa * sign, (-exponent).max(0) as u32).ok()
+        };
+        pack(trim)
+            .or_else(|| pack(trim + 1))
+            .ok_or_else(decimal_parsing)
+    }
+
+    /// Whole digits and places, ignoring insignificant zeros, without expanding the exponent.
+    pub(super) fn normalized_shape(&self) -> (u64, u64) {
+        let significant = self.digits.trim_end_matches('0');
+        if significant.is_empty() {
+            return (0, 0);
+        }
+        let whole = self.digits.len() as i64 + self.exponent;
+        (
+            whole.max(0) as u64,
+            (significant.len() as i64 - whole).max(0) as u64,
+        )
+    }
+}
+
+impl super::Number for &ExactDecimal {
+    fn compare(self, bound: i64) -> std::cmp::Ordering {
+        use std::cmp::Ordering;
+        if self.digits.is_empty() || bound == 0 || self.negative != bound.is_negative() {
+            let sign = if self.digits.is_empty() {
+                0
+            } else if self.negative {
+                -1
+            } else {
+                1
+            };
+            return sign.cmp(&bound.signum());
+        }
+        let bound = bound.unsigned_abs().to_string();
+        let whole = self.digits.len() as i64 + self.exponent;
+        let ordering = whole.cmp(&(bound.len() as i64)).then_with(|| {
+            let padded = |byte: Option<u8>| byte.unwrap_or(b'0');
+            self.digits
+                .bytes()
+                .map(Some)
+                .chain(std::iter::repeat(None))
+                .zip(bound.bytes().map(Some).chain(std::iter::repeat(None)))
+                .take(self.digits.len().max(bound.len()))
+                .map(|(left, right)| padded(left).cmp(&padded(right)))
+                .find(|ordering| *ordering != Ordering::Equal)
+                .unwrap_or(Ordering::Equal)
+        });
+        if self.negative {
+            ordering.reverse()
+        } else {
+            ordering
+        }
+    }
+}
+
+fn decimal_parsing() -> Fault {
+    Fault::new("decimal_parsing", "Input should be a valid decimal")
+}
+
 /// `Decimal(value)`, then as Pydantic refuses what is not finite.
-///
-/// ponytail: `rust_decimal` holds 28 digits, Python any number. Columns hold at most 18, so
-/// more places are rounded and a larger number is refused, after the field's own rules.
-pub(super) fn decimal(value: &Value) -> Result<Fitted<Decimal>, Fault> {
+pub(super) fn decimal(value: &Value) -> Result<ExactDecimal, Fault> {
     let text = match value {
         Value::Number(number) => number.to_string(),
         Value::String(text) => python_strip(text).replace('_', ""),
@@ -174,7 +259,7 @@ pub(super) fn decimal(value: &Value) -> Result<Fitted<Decimal>, Fault> {
             ));
         }
     };
-    let wrong = || Fault::new("decimal_parsing", "Input should be a valid decimal");
+    let wrong = decimal_parsing;
     let unsigned = text.strip_prefix(['+', '-']).unwrap_or(&text);
     let lower = unsigned.to_ascii_lowercase();
     let digits_only = |text: &str| text.bytes().all(|byte| byte.is_ascii_digit());
@@ -212,35 +297,11 @@ pub(super) fn decimal(value: &Value) -> Result<Fitted<Decimal>, Fault> {
     }
 
     let digits = format!("{whole}{fraction}");
-    let significant = digits.trim_start_matches('0');
-    // The place of the first digit that counts: 1 for "5", 0 for "0.5".
-    let magnitude = significant.len() as i64 - fraction.len() as i64 + exponent;
-    let (number, misfit) = if significant.is_empty() {
-        (
-            Decimal::new(0, (fraction.len() as i64 - exponent).clamp(0, 28) as u32),
-            None,
-        )
-    } else if magnitude > 29 {
-        (Decimal::MAX, Some(wrong()))
-    } else if magnitude < -27 {
-        (Decimal::new(1, 28), None)
-    } else {
-        let point = significant.len() as i64 - magnitude;
-        let written = if point <= 0 {
-            format!("{significant}{}", "0".repeat(point.unsigned_abs() as usize))
-        } else {
-            let padded = format!("{significant:0>width$}", width = point as usize + 1);
-            let (whole, fraction) = padded.split_at(padded.len() - point as usize);
-            format!("{whole}.{fraction}")
-        };
-        match written.parse::<Decimal>() {
-            Ok(number) => (number, None),
-            Err(_) => (Decimal::MAX, Some(wrong())),
-        }
-    };
-    let mut number = number;
-    number.set_sign_negative(text.starts_with('-'));
-    Ok((number, misfit))
+    Ok(ExactDecimal {
+        digits: digits.trim_start_matches('0').to_owned(),
+        exponent: exponent - fraction.len() as i64,
+        negative: text.starts_with('-'),
+    })
 }
 
 pub(super) fn uuid(value: &Value) -> Result<Uuid, Fault> {
@@ -579,29 +640,31 @@ mod tests {
     /// Where the Rust types end. Python has no limit here.
     #[test]
     fn numbers_past_the_types_meet_the_fields_rules_first() {
-        let read = |text: &str| decimal(&json!(text)).unwrap_or_else(|_| panic!("{text}"));
-        let (most, misfit) = read("79228162514264337593543950335");
-        assert_eq!((most, misfit.is_none()), (Decimal::MAX, true));
-        for (text, nearest) in [
-            ("79228162514264337593543950336", Decimal::MAX),
-            ("-1e40", Decimal::MIN),
+        let read = |text: &str| {
+            decimal(&json!(text))
+                .unwrap_or_else(|_| panic!("{text}"))
+                .narrow()
+        };
+        assert_eq!(read("79228162514264337593543950335").unwrap(), Decimal::MAX);
+        assert_eq!(read("1e-28").unwrap(), Decimal::new(1, 28));
+        assert_eq!(
+            read("0.01000000000000000000000000000").unwrap().to_string(),
+            "0.0100000000000000000000000000"
+        );
+        for text in [
+            "79228162514264337593543950336",
+            "-1e40",
+            "1e-40",
+            "-1e-90",
+            "0.01000000000000000000000000001",
+            "0.33333333333333333333333333333333",
+            "1e-999999999999999999",
+            "1e+999999999999999999",
         ] {
-            let (number, misfit) = read(text);
-            assert_eq!(number, nearest);
-            assert_eq!(misfit.map(|fault| fault.kind), Some("decimal_parsing"));
-        }
-        for (text, nearest) in [
-            ("1e-28", "0.0000000000000000000000000001"),
-            ("-1e-90", "-0.0000000000000000000000000001"),
-            (
-                "0.33333333333333333333333333333333",
-                "0.3333333333333333333333333333",
-            ),
-        ] {
-            let (number, misfit) = read(text);
             assert_eq!(
-                (number.to_string().as_str(), misfit.is_none()),
-                (nearest, true)
+                read(text).err().map(|fault| fault.kind),
+                Some("decimal_parsing"),
+                "{text}"
             );
         }
 

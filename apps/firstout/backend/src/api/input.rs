@@ -106,9 +106,23 @@ impl Reader {
         default: Option<T>,
         rule: &dyn Fn(T::Inner) -> Result<T::Inner, Fault>,
     ) -> Option<T> {
+        self.field_checked(parent, name, default, &[], rule)
+    }
+
+    #[doc(hidden)]
+    pub fn field_checked<T: FromInput>(
+        &mut self,
+        parent: &Value,
+        name: &str,
+        default: Option<T>,
+        constraints: &[Option<InputConstraint>],
+        rule: &dyn Fn(T::Inner) -> Result<T::Inner, Fault>,
+    ) -> Option<T> {
         let name = name.strip_prefix("r#").unwrap_or(name);
         match parent.get(name) {
-            Some(value) => self.within(name, |reader| T::read(value, reader, rule)),
+            Some(value) => self.within(name, |reader| {
+                T::read_checked(value, reader, constraints, rule)
+            }),
             None => default.or_else(T::absent).or_else(|| {
                 self.within(name, |reader| {
                     reader.refuse(parent, Fault::new("missing", "Field required"));
@@ -224,6 +238,16 @@ pub trait FromInput: Sized {
         reader: &mut Reader,
         rule: &dyn Fn(Self::Inner) -> Result<Self::Inner, Fault>,
     ) -> Option<Self>;
+
+    #[doc(hidden)]
+    fn read_checked(
+        value: &Value,
+        reader: &mut Reader,
+        _constraints: &[Option<InputConstraint>],
+        rule: &dyn Fn(Self::Inner) -> Result<Self::Inner, Fault>,
+    ) -> Option<Self> {
+        Self::read(value, reader, rule)
+    }
 }
 
 /// A PATCH field: left out, or given (as `null` or a value). Python's `model_fields_set`.
@@ -269,10 +293,19 @@ impl<T: FromInput> FromInput for Option<T> {
         reader: &mut Reader,
         rule: &dyn Fn(Self::Inner) -> Result<Self::Inner, Fault>,
     ) -> Option<Self> {
+        Self::read_checked(value, reader, &[], rule)
+    }
+
+    fn read_checked(
+        value: &Value,
+        reader: &mut Reader,
+        constraints: &[Option<InputConstraint>],
+        rule: &dyn Fn(Self::Inner) -> Result<Self::Inner, Fault>,
+    ) -> Option<Self> {
         if value.is_null() {
             Some(None)
         } else {
-            T::read(value, reader, rule).map(Some)
+            T::read_checked(value, reader, constraints, rule).map(Some)
         }
     }
 }
@@ -298,7 +331,16 @@ impl<T: FromInput> FromInput for Patch<T> {
         reader: &mut Reader,
         rule: &dyn Fn(Self::Inner) -> Result<Self::Inner, Fault>,
     ) -> Option<Self> {
-        Option::<T>::read(value, reader, rule).map(Self::Set)
+        Self::read_checked(value, reader, &[], rule)
+    }
+
+    fn read_checked(
+        value: &Value,
+        reader: &mut Reader,
+        constraints: &[Option<InputConstraint>],
+        rule: &dyn Fn(Self::Inner) -> Result<Self::Inner, Fault>,
+    ) -> Option<Self> {
+        Option::<T>::read_checked(value, reader, constraints, rule).map(Self::Set)
     }
 }
 
@@ -451,14 +493,90 @@ number! {
     StrictInt, simple(Type::Integer, None) => |value| {
         scalars::strict_whole(value).map(|(number, misfit)| (StrictInt(number), misfit))
     };
-    Decimal, decimal_schema() => scalars::decimal;
-    /// Columns are numeric(14, 4), and Python checks it on every quantity that comes in.
-    Quantity, quantity_schema() => |value| {
-        let (number, misfit) = scalars::decimal(value)?;
-        let number = digits(QUANTITY_DIGITS, QUANTITY_PLACES)(number)?;
-        Ok((Quantity(number), misfit))
+}
+
+/// Apply precision to the exact coefficient first. An unfitted value never reaches a typed
+/// rule or a handler. Built-in bounds still have priority over a representation error.
+fn read_decimal(
+    value: &Value,
+    precision: Option<(u32, u32)>,
+    constraints: &[Option<InputConstraint>],
+) -> Result<Decimal, Fault> {
+    let exact = scalars::decimal(value)?;
+    let check_precision = |digits, places| {
+        let (whole, scale) = exact.normalized_shape();
+        check_decimal_digits(whole, scale, digits, places)
+    };
+    if let Some((digits, places)) = precision {
+        check_precision(digits, places)?;
+    }
+    for constraint in constraints.iter().flatten() {
+        if let InputConstraint::DecimalPrecision(digits, places) = *constraint {
+            check_precision(digits, places)?;
+        }
+    }
+    match exact.narrow() {
+        Ok(number) => Ok(number),
+        Err(error) => {
+            for constraint in constraints.iter().flatten() {
+                match *constraint {
+                    InputConstraint::Minimum(bound) => ge(bound)(&exact)?,
+                    InputConstraint::ExclusiveMinimum(bound) => gt(bound)(&exact)?,
+                    InputConstraint::Maximum(bound) => le(bound)(&exact)?,
+                    InputConstraint::ExclusiveMaximum(bound) => lt(bound)(&exact)?,
+                    _ => &exact,
+                };
+            }
+            Err(error)
+        }
+    }
+}
+
+macro_rules! decimal_input {
+    ($name:ty, $schema:expr, $precision:expr, $wrap:expr) => {
+        impl FromInput for $name {
+            type Inner = Self;
+
+            fn schema_ref() -> SchemaRef {
+                $schema
+            }
+
+            fn documented(&self) -> Value {
+                json!(self)
+            }
+
+            fn read(
+                value: &Value,
+                reader: &mut Reader,
+                rule: &dyn Fn(Self) -> Result<Self, Fault>,
+            ) -> Option<Self> {
+                Self::read_checked(value, reader, &[], rule)
+            }
+
+            fn read_checked(
+                value: &Value,
+                reader: &mut Reader,
+                constraints: &[Option<InputConstraint>],
+                rule: &dyn Fn(Self) -> Result<Self, Fault>,
+            ) -> Option<Self> {
+                reader.take(
+                    value,
+                    read_decimal(value, $precision, constraints)
+                        .map($wrap)
+                        .and_then(rule),
+                )
+            }
+        }
     };
 }
+
+decimal_input!(Decimal, decimal_schema(), None, std::convert::identity);
+decimal_input!(
+    Quantity,
+    quantity_schema(),
+    Some((QUANTITY_DIGITS, QUANTITY_PLACES)),
+    Quantity
+);
 
 fn text_enum_schema<T: TextEnum>() -> SchemaRef {
     openapi::ObjectBuilder::new()
@@ -751,50 +869,58 @@ pub fn digits<T: AsDecimal>(
     decimal_places: u32,
 ) -> impl Fn(T) -> Result<T, Fault> {
     move |value| {
-        let end = |count: u32| if count == 1 { "" } else { "s" };
-        // Trailing zeros count: "1.230" has three places. Pydantic ignores them.
         let number = value.as_decimal().normalize();
         let places = number.scale();
-        let total = number
+        let whole = number
             .mantissa()
             .unsigned_abs()
             .checked_ilog10()
             .map_or(0, |log| log + 1)
-            .max(places);
-        let whole = total - places;
-        if total > max_digits {
-            return Err(Fault::new(
-                "decimal_max_digits",
-                format!(
-                    "Decimal input should have no more than {max_digits} digit{} in total",
-                    end(max_digits)
-                ),
-            )
-            .with(json!({"max_digits": max_digits})));
-        }
-        if places > decimal_places {
-            return Err(Fault::new(
-                "decimal_max_places",
-                format!(
-                    "Decimal input should have no more than {decimal_places} decimal place{}",
-                    end(decimal_places)
-                ),
-            )
-            .with(json!({"decimal_places": decimal_places})));
-        }
-        let most = max_digits - decimal_places;
-        if whole > most {
-            return Err(Fault::new(
-                "decimal_whole_digits",
-                format!(
-                    "Decimal input should have no more than {most} digit{} before the decimal point",
-                    end(most)
-                ),
-            )
-            .with(json!({"whole_digits": most})));
-        }
+            .saturating_sub(places);
+        check_decimal_digits(whole.into(), places.into(), max_digits, decimal_places)?;
         Ok(value)
     }
+}
+
+fn check_decimal_digits(
+    whole: u64,
+    places: u64,
+    max_digits: u32,
+    decimal_places: u32,
+) -> Result<(), Fault> {
+    let end = |count: u32| if count == 1 { "" } else { "s" };
+    if whole + places > u64::from(max_digits) {
+        return Err(Fault::new(
+            "decimal_max_digits",
+            format!(
+                "Decimal input should have no more than {max_digits} digit{} in total",
+                end(max_digits)
+            ),
+        )
+        .with(json!({"max_digits": max_digits})));
+    }
+    if places > u64::from(decimal_places) {
+        return Err(Fault::new(
+            "decimal_max_places",
+            format!(
+                "Decimal input should have no more than {decimal_places} decimal place{}",
+                end(decimal_places)
+            ),
+        )
+        .with(json!({"decimal_places": decimal_places})));
+    }
+    let most = max_digits - decimal_places;
+    if whole > u64::from(most) {
+        return Err(Fault::new(
+            "decimal_whole_digits",
+            format!(
+                "Decimal input should have no more than {most} digit{} before the decimal point",
+                end(most)
+            ),
+        )
+        .with(json!({"whole_digits": most})));
+    }
+    Ok(())
 }
 
 /// `Field(pattern=…)`. `matches` is the pattern written as a test; `pattern` is for the message.
@@ -919,8 +1045,10 @@ impl InputField {
     }
 
     #[doc(hidden)]
-    pub fn constrain(mut self, constraint: InputConstraint) -> Self {
-        constraint.apply(&mut self.schema);
+    pub fn constrain(mut self, constraints: &[Option<InputConstraint>]) -> Self {
+        for constraint in constraints.iter().flatten() {
+            constraint.apply(&mut self.schema);
+        }
         self
     }
 }
@@ -1087,7 +1215,8 @@ macro_rules! input {
                     let $field = if reader.has_too_many::<$type>(value, stringify!($field), most) {
                         None
                     } else {
-                        reader.field::<$type>(value, stringify!($field), default, &|item| {
+                        reader.field_checked::<$type>(
+                            value, stringify!($field), default, $crate::input!(@field_constraints $($rules)?), &|item| {
                             $crate::input!(@validate item $($rules)?)
                         })
                     };
@@ -1123,24 +1252,25 @@ macro_rules! input {
     (@most_of $rule:expr $(, $($rest:tt)*)?) => { $crate::input!(@most_of $($($rest)*)?) };
     (@strict strict $($rest:tt)*) => { true };
     (@strict $($rest:tt)*) => { false };
-    (@field_schema $field:ident) => { $field };
-    (@field_schema $field:ident [$($rules:tt)*]) => { $crate::input!(@schema_rules $field; $($rules)*) };
-    (@schema_rules $field:expr;) => { $field };
-    (@schema_rules $field:expr; $rule:ident($($arg:expr),* $(,)?) $(, $($rest:tt)*)?) => {
-        $crate::input!(@schema_rules $crate::input!(@constraint $field; $rule($($arg),*)); $($($rest)*)?)
+    (@field_schema $field:ident $($rules:tt)?) => { $field.constrain($crate::input!(@field_constraints $($rules)?)) };
+    (@field_constraints) => { &[] };
+    (@field_constraints [$($rules:tt)*]) => { $crate::input!(@collect_constraints [] $($rules)*) };
+    (@collect_constraints [$($known:expr,)*]) => { &[$($known,)*] };
+    (@collect_constraints [$($known:expr,)*] $rule:ident($($arg:expr),* $(,)?) $(, $($rest:tt)*)?) => {
+        $crate::input!(@collect_constraints [$($known,)* $crate::input!(@constraint $rule($($arg),*)),] $($($rest)*)?)
     };
-    (@schema_rules $field:expr; $rule:expr $(, $($rest:tt)*)?) => {
-        $crate::input!(@schema_rules $field; $($($rest)*)?)
+    (@collect_constraints [$($known:expr,)*] $rule:expr $(, $($rest:tt)*)?) => {
+        $crate::input!(@collect_constraints [$($known,)*] $($($rest)*)?)
     };
-    (@constraint $field:expr; min_length($arg:expr)) => { $field.constrain($crate::api::input::InputConstraint::MinLength($arg)) };
-    (@constraint $field:expr; max_length($arg:expr)) => { $field.constrain($crate::api::input::InputConstraint::MaxLength($arg)) };
-    (@constraint $field:expr; ge($arg:expr)) => { $field.constrain($crate::api::input::InputConstraint::Minimum($arg)) };
-    (@constraint $field:expr; gt($arg:expr)) => { $field.constrain($crate::api::input::InputConstraint::ExclusiveMinimum($arg)) };
-    (@constraint $field:expr; le($arg:expr)) => { $field.constrain($crate::api::input::InputConstraint::Maximum($arg)) };
-    (@constraint $field:expr; lt($arg:expr)) => { $field.constrain($crate::api::input::InputConstraint::ExclusiveMaximum($arg)) };
-    (@constraint $field:expr; digits($digits:expr, $places:expr)) => { $field.constrain($crate::api::input::InputConstraint::DecimalPrecision($digits, $places)) };
-    (@constraint $field:expr; matches_pattern($pattern:expr, $matcher:expr)) => { $field.constrain($crate::api::input::InputConstraint::Pattern($pattern)) };
-    (@constraint $field:expr; $rule:ident($($arg:expr),*)) => { $field };
+    (@constraint min_length($arg:expr)) => { Some($crate::api::input::InputConstraint::MinLength($arg)) };
+    (@constraint max_length($arg:expr)) => { Some($crate::api::input::InputConstraint::MaxLength($arg)) };
+    (@constraint ge($arg:expr)) => { Some($crate::api::input::InputConstraint::Minimum($arg)) };
+    (@constraint gt($arg:expr)) => { Some($crate::api::input::InputConstraint::ExclusiveMinimum($arg)) };
+    (@constraint le($arg:expr)) => { Some($crate::api::input::InputConstraint::Maximum($arg)) };
+    (@constraint lt($arg:expr)) => { Some($crate::api::input::InputConstraint::ExclusiveMaximum($arg)) };
+    (@constraint digits($digits:expr, $places:expr)) => { Some($crate::api::input::InputConstraint::DecimalPrecision($digits, $places)) };
+    (@constraint matches_pattern($pattern:expr, $matcher:expr)) => { Some($crate::api::input::InputConstraint::Pattern($pattern)) };
+    (@constraint $rule:ident($($arg:expr),*)) => { None };
     (@options $reader:ident, $fields:ident, $known:expr, strict $($rest:tt)*) => {
         $reader.forbid_extra($fields, &$known);
     };
@@ -1401,6 +1531,42 @@ mod tests {
         ] {
             assert_eq!(issues::<Line>(&json!({"qty": value}))[0]["type"], kind);
         }
+    }
+
+    #[test]
+    fn decimal_rules_precede_narrowing_without_substituting_a_value() {
+        input! {
+            #[derive(Debug)]
+            struct DecimalPatch {
+                amount: Patch<Decimal>, [le(1)];
+            }
+        }
+        for (field, value, kind) in [
+            ("dg", "1e-40", "decimal_parsing"),
+            ("dg", "-1e-40", "greater_than"),
+            ("d", "0.01000000000000000000000000001", "decimal_max_digits"),
+            ("d0", "0.01000000000000000000000000001", "decimal_parsing"),
+        ] {
+            let fault = issues::<Model>(&json!({field: value}));
+            assert_eq!(fault[0]["loc"], json!(["body", field]));
+            assert_eq!(fault[0]["input"], value);
+            assert_eq!(fault[0]["type"], kind);
+        }
+        let value = "1.00000000000000000000000000001";
+        assert_eq!(
+            read::<DecimalPatch>(&json!({"amount": "1.0"}))
+                .unwrap()
+                .amount,
+            Patch::Set(Some(Decimal::ONE))
+        );
+        assert_eq!(
+            issues::<DecimalPatch>(&json!({"amount": value})),
+            json!([{
+                "type": "less_than_equal", "loc": ["body", "amount"],
+                "msg": "Input should be less than or equal to 1", "input": value,
+                "ctx": {"le": 1}
+            }])
+        );
     }
 
     #[test]
