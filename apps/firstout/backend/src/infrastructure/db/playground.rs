@@ -5,7 +5,7 @@ use diesel::{
     OptionalExtension, PgConnection, QueryResult,
     dsl::{exists, select, sql},
     prelude::*,
-    sql_types::{BigInt, Text},
+    sql_types::{Array, BigInt, Text, Uuid as SqlUuid},
 };
 use rust_decimal::Decimal;
 use uuid::Uuid;
@@ -13,8 +13,8 @@ use uuid::Uuid;
 use crate::domain::{playground::OrderDates, time::Timestamp};
 
 use super::schema::{
-    bills, customers, invoice_lines, landing_bills, laybys, location_stock, locations, payments,
-    proformas, purchase_orders, tax_invoices, transfers,
+    bills, customers, invoice_lines, laybys, location_stock, locations, payments, proformas,
+    purchase_orders, suppliers, tax_invoices, transfers,
 };
 
 diesel::define_sql_function! {
@@ -49,25 +49,61 @@ pub(crate) fn customer_by_name(conn: &mut PgConnection, name: &str) -> QueryResu
     }
 }
 
-pub(crate) fn pdf_keys(conn: &mut PgConnection) -> QueryResult<Vec<String>> {
-    let mut keys: Vec<String> = proformas::table
-        .order((proformas::invoice_date.desc(), proformas::invoice_number))
-        .select(proformas::pdf_storage_key)
-        .load(conn)?;
-    keys.extend(
-        landing_bills::table
-            .select(landing_bills::pdf_storage_key)
-            .load::<String>(conn)?,
-    );
-    keys.extend(
-        bills::table
-            .order(bills::bill_number)
-            .select(bills::pdf_storage_key)
-            .load::<Option<String>>(conn)?
-            .into_iter()
-            .flatten(),
-    );
-    Ok(keys)
+pub(crate) fn proforma_pdfs(
+    conn: &mut PgConnection,
+    supplier: &str,
+    reference: &str,
+) -> QueryResult<Vec<(Uuid, String)>> {
+    proformas::table
+        .inner_join(suppliers::table.on(suppliers::id.eq(proformas::supplier_id)))
+        .filter(lower(suppliers::name).eq(supplier.to_lowercase()))
+        .filter(proformas::invoice_number.eq(reference))
+        .select((proformas::id, proformas::pdf_storage_key))
+        .load(conn)
+}
+
+#[derive(diesel::QueryableByName)]
+pub(crate) struct LandingPdf {
+    #[diesel(sql_type = SqlUuid)]
+    pub order_id: Uuid,
+    #[diesel(sql_type = Text)]
+    pub kind: String,
+    #[diesel(sql_type = Text)]
+    pub storage_key: String,
+}
+
+pub(crate) fn landing_pdfs(
+    conn: &mut PgConnection,
+    demo_supplier: &str,
+    demo_proforma: &str,
+    bi_suppliers: &[&str],
+    bi_refs: &[&str],
+) -> QueryResult<Vec<LandingPdf>> {
+    // Landing records have no seed flag. Match the base proforma and supplier, or a
+    // BI-numbered landing with a catalogue supplier and only catalogue lines.
+    diesel::sql_query(
+        "SELECT l.po_id AS order_id, l.kind, l.pdf_storage_key AS storage_key
+         FROM landing_bills l
+         JOIN purchase_orders po ON po.id = l.po_id
+         JOIN suppliers s ON s.id = po.supplier_id
+         LEFT JOIN proformas p ON p.id = po.proforma_id
+         WHERE (lower(s.name) = $1 AND p.invoice_number = $2
+                AND l.invoice_number IN ('PG-FACTORY-001', 'PG-FREIGHT-001', 'PG-CLEARANCE-001'))
+            OR (s.name = ANY($3) AND l.invoice_number ~ '^BI-(FAC|FRT|CLR)-[0-9]{3}$'
+                AND EXISTS (SELECT 1 FROM po_lines line WHERE line.po_id = po.id)
+                AND NOT EXISTS (
+                    SELECT 1 FROM po_lines line
+                    LEFT JOIN skus sku ON sku.id = line.sku_id
+                    WHERE line.po_id = po.id
+                      AND NOT COALESCE(sku.our_ref = ANY($4), false)
+                ))
+         ORDER BY l.invoice_number",
+    )
+    .bind::<Text, _>(demo_supplier.to_lowercase())
+    .bind::<Text, _>(demo_proforma)
+    .bind::<Array<Text>, _>(bi_suppliers)
+    .bind::<Array<Text>, _>(bi_refs)
+    .load(conn)
 }
 
 pub(crate) fn has_invoice_line(conn: &mut PgConnection, description: &str) -> QueryResult<bool> {

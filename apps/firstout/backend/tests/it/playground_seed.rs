@@ -17,6 +17,23 @@ const BI_SKUS: usize = 110;
 const BI_SUPPLIERS: usize = 12;
 const BI_CUSTOMERS: usize = 32;
 
+struct ScratchDir(std::path::PathBuf);
+
+impl ScratchDir {
+    fn new() -> Self {
+        let path =
+            std::env::temp_dir().join(format!("firstout-playground-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&path).unwrap();
+        Self(path)
+    }
+}
+
+impl Drop for ScratchDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 fn count(app: &TestApp, table: &str) -> usize {
     app.rows(&format!("SELECT id FROM {table}"), &[]).len()
 }
@@ -258,9 +275,31 @@ async fn playground_restart_preserves_demo_data_and_loopback_permissions() {
 
     use crate::support::OWNER_EMAIL;
 
-    let app = TestApp::with_config(|config| config.seed_playground = true).await;
+    let cross_email = "demo-owner@sibling.example.com";
+    let app = TestApp::with_config(|config| {
+        config.seed_playground = true;
+        config.seed_owner_email = cross_email.into();
+    })
+    .await;
     app.fakes().clock.freeze("2026-03-01T22:30:00Z");
     let other_team = app.add_team("sibling-demo");
+    let cross_actor = app.create_staff(cross_email, "till").to_string();
+    let firstout = app.team_id().to_string();
+    app.sql(
+        "UPDATE users SET team_id = $1::uuid WHERE id = $2::uuid",
+        &[&other_team.to_string(), &cross_actor],
+    );
+    app.sql(
+        "UPDATE memberships SET is_legacy_home = false, role = 'owner'
+         WHERE team_id = $1::uuid AND user_id = $2::uuid",
+        &[&firstout, &cross_actor],
+    );
+    app.sql(
+        "INSERT INTO memberships (id, team_id, user_id, role, permission_source, is_disabled,
+            is_legacy_home, created_at, updated_at)
+         VALUES (gen_random_uuid(), $1::uuid, $2::uuid, 'till', 'legacy', false, true, now(), now())",
+        &[&other_team.to_string(), &cross_actor],
+    );
     app.state()
         .tx(Some(other_team), |tx| {
             suppliers::create(
@@ -398,9 +437,78 @@ async fn playground_restart_preserves_demo_data_and_loopback_permissions() {
     );
     let key = key.as_str().unwrap();
     let storage = &app.state().ports().storage;
-    storage
-        .overwrite(app.team_id(), key, b"%PDF-1.4 stub")
+    let stub = b"%PDF-1.4 stub";
+    storage.overwrite(app.team_id(), key, stub).unwrap();
+    let other_proforma = uuid::Uuid::new_v4();
+    let other_key = storage
+        .save(
+            app.team_id(),
+            &format!("proformas/{other_proforma}.pdf"),
+            stub,
+        )
         .unwrap();
+    app.sql(
+        "INSERT INTO proformas (id, supplier_id, invoice_number, invoice_date, currency,
+            pdf_storage_key, is_archived, team_id, created_at, updated_at)
+         SELECT $1::uuid, supplier_id, 'UNRELATED-LOCAL', invoice_date, currency,
+            $2, false, team_id, now(), now()
+         FROM proformas WHERE invoice_number = $3",
+        &[&other_proforma.to_string(), &other_key, PROFORMA],
+    );
+    let foreign_key = storage
+        .save(other_team, "foreign-canary.pdf", stub)
+        .unwrap();
+    let landing = app.rows(
+        "SELECT pdf_storage_key FROM landing_bills WHERE invoice_number = 'PG-FACTORY-001'",
+        &[],
+    );
+    let landing_key = landing[0]["pdf_storage_key"].as_str().unwrap();
+    app.sql(
+        "UPDATE landing_bills SET pdf_storage_key = $1 WHERE invoice_number = 'PG-FREIGHT-001'",
+        &[&foreign_key],
+    );
+
+    // A verified directory row is insufficient when the home membership is disabled
+    // or its role has been demoted. The existing fixture stub must survive both refusals.
+    let before_refusal = app.fakes().storage.calls();
+    for (disabled, role) in [("true", "owner"), ("false", "till")] {
+        app.sql(
+            "UPDATE memberships SET is_disabled = $1::bool, role = $2
+             WHERE team_id = $3::uuid AND user_id = $4::uuid",
+            &[disabled, role, &firstout, &cross_actor],
+        );
+        let error = startup::run(app.state()).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "Playground seed requires an active home owner"
+        );
+        assert_eq!(app.fakes().storage.calls(), before_refusal);
+    }
+    app.sql(
+        "UPDATE memberships SET role = 'owner'
+         WHERE team_id = $1::uuid AND user_id = $2::uuid",
+        &[&firstout, &cross_actor],
+    );
+    assert_eq!(
+        storage.read(app.team_id(), key).unwrap().as_deref(),
+        Some(stub.as_slice())
+    );
+
+    // A fixture-shaped reference with a symlink outside the storage root is skipped.
+    let outside_files = ScratchDir::new();
+    let outside = outside_files.0.join("fixture-canary.pdf");
+    std::fs::write(&outside, stub).unwrap();
+    std::fs::remove_file(landing_key).unwrap();
+    std::os::unix::fs::symlink(&outside, landing_key).unwrap();
+    let clearance_key = app.value(
+        "SELECT to_jsonb(pdf_storage_key) AS value FROM landing_bills WHERE invoice_number = 'PG-CLEARANCE-001'",
+        &[],
+    );
+    let clearance_key = clearance_key.as_str().unwrap();
+    storage
+        .overwrite(app.team_id(), clearance_key, stub)
+        .unwrap();
+
     let persisted = |app: &TestApp| {
         [
             "skus",
@@ -414,6 +522,7 @@ async fn playground_restart_preserves_demo_data_and_loopback_permissions() {
             "bills",
             "bank_imports",
             "books_events",
+            "journal_entries",
         ]
         .map(|table| app.rows(&format!("SELECT id FROM {table} ORDER BY id"), &[]))
     };
@@ -423,7 +532,19 @@ async fn playground_restart_preserves_demo_data_and_loopback_permissions() {
     assert_eq!(persisted(&app), before);
     let repaired = storage.read(app.team_id(), key).unwrap().unwrap();
     assert!(placeholder::is_openable(&repaired));
-    assert_ne!(repaired, b"%PDF-1.4 stub");
+    assert_ne!(repaired, stub);
+    assert_eq!(
+        storage.read(app.team_id(), &other_key).unwrap().as_deref(),
+        Some(stub.as_slice())
+    );
+    assert_eq!(
+        storage.read(other_team, &foreign_key).unwrap().as_deref(),
+        Some(stub.as_slice())
+    );
+    assert_eq!(std::fs::read(&outside).unwrap(), stub);
+    assert!(std::fs::symlink_metadata(landing_key).unwrap().is_symlink());
+    let clearance = storage.read(app.team_id(), clearance_key).unwrap().unwrap();
+    assert!(placeholder::is_openable(&clearance));
 
     let owner = app.token_for(OWNER_EMAIL).sign();
     let server = actix_web::HttpServer::new(move || app::create(restarted.clone()))
@@ -464,27 +585,52 @@ async fn playground_restart_preserves_demo_data_and_loopback_permissions() {
             .header("host", "test")
             .json(&sale_payload)
     };
+    let stock_before = on_hand(&app, PACK_MARKER, "Bedfordview");
     assert_eq!(sale_request().send().await.unwrap().status(), 401);
-    assert_eq!(demo_events(&app), demo);
-    let sale = sale_request()
-        .bearer_auth(app.token_for(OWNER_EMAIL).sign())
+    let sibling_sale = sale_request()
+        .bearer_auth(app.token_for(cross_email).sign())
         .send()
         .await
         .unwrap();
-    let status = sale.status();
-    let sale = sale.json::<Value>().await.unwrap();
-    assert_eq!(status, 201, "{sale}");
-    let actor = app.person(OWNER_EMAIL).to_string();
-    for (kind, id) in [
-        ("invoice", &sale["invoice_id"]),
-        ("payment", &sale["payment_id"]),
+    assert_eq!(sibling_sale.status(), 404);
+    assert_eq!(demo_events(&app), demo);
+    assert_eq!(on_hand(&app, PACK_MARKER, "Bedfordview"), stock_before);
+    assert_eq!(persisted(&app), before);
+    let home_org = app.value(
+        "SELECT to_jsonb(clerk_org_id) AS value FROM teams WHERE id = $1::uuid",
+        &[&firstout],
+    );
+    let home_org = home_org.as_str().unwrap();
+    let cross_token = app
+        .token_for(cross_email)
+        .organisation(home_org, "firstout")
+        .sign();
+    for (token, actor) in [
+        (
+            app.token_for(OWNER_EMAIL).sign(),
+            app.person(OWNER_EMAIL).to_string(),
+        ),
+        (cross_token, cross_actor),
     ] {
-        let rows = app.rows(
-            "SELECT actor_user_id FROM books_events
-             WHERE document_type = $1 AND document_id = $2::uuid AND action = 'created'",
-            &[kind, id.as_str().unwrap()],
-        );
-        assert_eq!(rows, [json!({"actor_user_id": actor})], "{kind}");
+        let sale = sale_request().bearer_auth(token).send().await.unwrap();
+        let status = sale.status();
+        let sale = sale.json::<Value>().await.unwrap();
+        assert_eq!(status, 201, "{sale}");
+        for (kind, id) in [
+            ("invoice", &sale["invoice_id"]),
+            ("payment", &sale["payment_id"]),
+        ] {
+            let rows = app.rows(
+                "SELECT actor_user_id, team_id FROM books_events
+                 WHERE document_type = $1 AND document_id = $2::uuid AND action = 'created'",
+                &[kind, id.as_str().unwrap()],
+            );
+            assert_eq!(
+                rows,
+                [json!({"actor_user_id": actor, "team_id": firstout})],
+                "{kind}"
+            );
+        }
     }
     handle.stop(false).await;
 }

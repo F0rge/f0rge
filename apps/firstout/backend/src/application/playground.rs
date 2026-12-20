@@ -39,13 +39,14 @@ use crate::{
     infrastructure::{
         db::{Tx, directory, playground as db, skus as sku_rows, suppliers as supplier_rows},
         pdf::placeholder,
+        playground_pdfs,
         playground_photos::Photos,
     },
 };
 
 use super::{
-    bank_imports, bank_match, bills, customers, laybys, payments, permissions, proformas,
-    purchase_orders, sku_classification, skus, suppliers, tax_invoices, till, transfers,
+    bank_imports, bank_match, bills, customers, laybys, payments, permissions, ports::BoundedFile,
+    proformas, purchase_orders, sku_classification, skus, suppliers, tax_invoices, till, transfers,
 };
 
 const PROFORMA: &str = "PF-PLAY-001";
@@ -85,26 +86,31 @@ pub(super) fn seed_if_enabled(tx: &mut Tx<'_>) -> Result<()> {
     if !tx.config().seed_playground {
         return Ok(());
     }
-    let tenant = tx.team_id()?;
-    let team = directory::team_by_id(tx, tenant)?.found("Playground team not found")?;
-    if team.slug != HOME_TEAM_SLUG || !team.is_active() {
-        return Err(Error::forbidden(
-            "Playground seed requires the active home business",
-        ));
-    }
+    let seed_base_needed = supplier_id(tx, SUPPLIER)?.is_none() && sku_id(tx, TABLE)?.is_none();
+    let demo_needed = sku_id(tx, DEMO_MARKER)?.is_none();
+    let sofa_needed = sku_id(tx, SOFA_MARKER)?.is_none();
+    let first_pack = if seed_base_needed || demo_needed || sofa_needed {
+        "seed"
+    } else {
+        "BI pack"
+    };
+    let actor = owner(tx, first_pack)?;
     let pdf = placeholder::build("Playground placeholder");
     let photos = Photos::from_working_directory();
-    if supplier_id(tx, SUPPLIER)?.is_none() && sku_id(tx, TABLE)?.is_none() {
-        seed_base(tx, &pdf)?;
-    }
+    let actor = if seed_base_needed {
+        seed_base(tx, actor, &pdf)?;
+        owner(tx, first_pack)?
+    } else {
+        actor
+    };
     repair_stub_pdfs(tx, &pdf)?;
-    if sku_id(tx, DEMO_MARKER)?.is_none() {
-        seed_demo_pack(tx, &photos)?;
+    if demo_needed {
+        seed_demo_pack(tx, actor, &photos)?;
     }
-    if sku_id(tx, SOFA_MARKER)?.is_none() {
-        seed_sofa_pack(tx, &photos)?;
+    if sofa_needed {
+        seed_sofa_pack(tx, actor, &photos)?;
     }
-    bi::seed(tx, &photos, &pdf)
+    bi::seed(tx, actor, &photos, &pdf)
 }
 
 fn owner(tx: &mut Tx<'_>, pack: &str) -> Result<Uuid> {
@@ -112,8 +118,15 @@ fn owner(tx: &mut Tx<'_>, pack: &str) -> Result<Uuid> {
     let email = tx.config().seed_owner_email.clone();
     let missing = || Error::not_found(format!("Owner user not found for playground {pack}"));
     let user = directory::user_by_email(tx, &email)?.ok_or_else(missing)?;
-    let (user, member, team) =
+    let (user, member, _) =
         directory::colleague_by_id(tx, team_id, user.id)?.ok_or_else(missing)?;
+    // The operator's primary team can differ from their Firstout membership.
+    let team = directory::team_by_id(tx, member.team_id)?.found("Playground team not found")?;
+    if team.slug != HOME_TEAM_SLUG || !team.is_active() {
+        return Err(Error::forbidden(
+            "Playground seed requires the active home business",
+        ));
+    }
     let role = member.role_of(&user).to_owned();
     if user.is_disabled
         || user.is_system()
@@ -127,7 +140,7 @@ fn owner(tx: &mut Tx<'_>, pack: &str) -> Result<Uuid> {
     let held = permissions::role_keys(tx, &role)?;
     tx.enter_staff(StaffIdentity {
         user_id: user.id,
-        team_id,
+        team_id: team.id,
         team_name: team.name,
         team_slug: team.slug,
         role,
@@ -231,17 +244,47 @@ fn change_category(category: &str) -> CatalogueChange {
 }
 
 fn repair_stub_pdfs(tx: &mut Tx<'_>, pdf: &[u8]) -> Result<()> {
-    let team = tx.team_id()?;
-    for key in db::pdf_keys(tx)? {
-        if key.is_empty() {
+    for (id, key) in db::proforma_pdfs(tx, SUPPLIER, PROFORMA)? {
+        repair_pdf(tx, &format!("proformas/{id}.pdf"), &key, pdf)?;
+    }
+
+    let catalogue = playground::bi_skus()?;
+    let refs: Vec<_> = catalogue
+        .iter()
+        .map(|sku| sku.item.our_ref.as_str())
+        .collect();
+    let suppliers: Vec<_> = playground::BI_SUPPLIERS
+        .iter()
+        .map(|supplier| supplier.name)
+        .collect();
+    for row in db::landing_pdfs(tx, SUPPLIER, PROFORMA, &suppliers, &refs)? {
+        let Some(file_id) = row
+            .storage_key
+            .rsplit('/')
+            .next()
+            .and_then(|filename| filename.strip_prefix(&format!("{}-", row.kind)))
+            .and_then(|name| name.strip_suffix(".pdf"))
+            .and_then(|id| Uuid::parse_str(id).ok())
+        else {
             continue;
-        }
-        let storage = &tx.ports().storage;
-        if let Some(current) = storage.read(team, &key)?
-            && !placeholder::is_openable(&current)
-        {
-            storage.overwrite(team, &key, pdf)?;
-        }
+        };
+        let relative = format!("landing-bills/{}/{}-{file_id}.pdf", row.order_id, row.kind);
+        repair_pdf(tx, &relative, &row.storage_key, pdf)?;
+    }
+    Ok(())
+}
+
+fn repair_pdf(tx: &Tx<'_>, relative: &str, key: &str, pdf: &[u8]) -> Result<()> {
+    const FIXTURE_PDF_READ_LIMIT: usize = 8 * 1024 * 1024;
+    let team = tx.team_id()?;
+    let storage = &tx.ports().storage;
+    if storage.reference(team, relative)? == key
+        && playground_pdfs::is_local_fixture(key, team, relative)
+        && let BoundedFile::Bytes(bytes) =
+            storage.read_bounded(team, key, FIXTURE_PDF_READ_LIMIT)?
+        && !placeholder::is_openable(&bytes)
+    {
+        storage.overwrite(team, key, pdf)?;
     }
     Ok(())
 }
@@ -503,8 +546,7 @@ fn till_sale(
     )
 }
 
-fn seed_base(tx: &mut Tx<'_>, pdf: &[u8]) -> Result<()> {
-    let actor = owner(tx, "seed")?;
+fn seed_base(tx: &mut Tx<'_>, actor: Uuid, pdf: &[u8]) -> Result<()> {
     let today = tx.today();
     let supplier = create_supplier(tx, SUPPLIER, "ZAR")?;
     let create_item =
@@ -683,8 +725,7 @@ fn create_opening_skus(
     Ok(ids)
 }
 
-fn seed_demo_pack(tx: &mut Tx<'_>, photos: &Photos) -> Result<()> {
-    let actor = owner(tx, "seed")?;
+fn seed_demo_pack(tx: &mut Tx<'_>, actor: Uuid, photos: &Photos) -> Result<()> {
     let (_, showroom) = locations(tx)?;
     let today = tx.today();
     sku_classification::seed_categories(tx, CATEGORIES)?;
@@ -797,8 +838,7 @@ fn seed_demo_pack(tx: &mut Tx<'_>, photos: &Photos) -> Result<()> {
     Ok(())
 }
 
-fn seed_sofa_pack(tx: &mut Tx<'_>, photos: &Photos) -> Result<()> {
-    let actor = owner(tx, "seed")?;
+fn seed_sofa_pack(tx: &mut Tx<'_>, actor: Uuid, photos: &Photos) -> Result<()> {
     let (_, showroom) = locations(tx)?;
     let today = tx.today();
     sku_classification::seed_categories(tx, CATEGORIES)?;

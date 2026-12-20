@@ -50,8 +50,7 @@ struct Customers {
     trade: Vec<Uuid>,
 }
 
-pub(super) fn seed(tx: &mut Tx<'_>, photos: &Photos, pdf: &[u8]) -> Result<()> {
-    let actor = owner(tx, "BI pack")?;
+pub(super) fn seed(tx: &mut Tx<'_>, actor: Uuid, photos: &Photos, pdf: &[u8]) -> Result<()> {
     let (warehouse, showroom) = locations(tx)?;
     let today = tx.today();
     let mut suppliers = BTreeMap::new();
