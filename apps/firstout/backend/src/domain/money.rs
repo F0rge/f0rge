@@ -12,7 +12,7 @@ pub(super) fn in_context(value: BigDecimal) -> BigDecimal {
     value.with_precision_round(PRECISION, RoundingMode::HalfEven)
 }
 
-pub(super) fn wide_decimal(value: Decimal) -> BigDecimal {
+pub(crate) fn wide_decimal(value: Decimal) -> BigDecimal {
     BigDecimal::new(value.mantissa().into(), i64::from(value.scale()))
 }
 

@@ -427,7 +427,7 @@ pub fn insert_bill(
             b::po_id.eq(order),
             b::kind.eq(bill.kind),
             b::invoice_number.eq(&bill.invoice_number),
-            b::amount.eq(bill.amount),
+            b::amount.eq(bill.amount.stored),
             b::currency.eq(currency),
             b::pdf_storage_key.eq(key),
             b::created_at.eq(now),

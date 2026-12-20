@@ -583,6 +583,7 @@ decimal_input!(
 pub struct SpelledDecimal {
     pub value: Decimal,
     pub text: String,
+    pub(crate) exponent: i64,
 }
 
 impl FromInput for SpelledDecimal {
@@ -611,6 +612,7 @@ impl FromInput for SpelledDecimal {
             Ok(Self {
                 value,
                 text: exact.spelling(),
+                exponent: exact.exponent(),
             })
         });
         reader.take(value, parsed)

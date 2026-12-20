@@ -29,37 +29,76 @@ pub fn convert_bill_to_zar(amount: Decimal, currency: &str, fx_to_zar: Decimal) 
     }
 }
 
-/// Spreads factory, freight and clearance cost over the lines by factory value. `lines` holds
-/// quantity and factory unit amount; the answer is the rand cost per unit, not rounded.
-pub fn compute_landed_unit_costs(
-    lines: &[(Decimal, Decimal)],
-    factory_zar: Decimal,
-    freight_zar: Decimal,
-    clearance_zar: Decimal,
-) -> Result<Vec<BigDecimal>> {
-    let bills = [factory_zar, freight_zar, clearance_zar].map(wide_decimal);
-    let total_zar = landing_context(landing_context(&bills[0] + &bills[1]) + &bills[2]);
-    let weights: Vec<_> = lines
+/// The exact value that fits the request's Decimal type and the exponent it was
+/// supplied with. The database rounds the value to its column scale independently.
+#[derive(Clone, Copy)]
+pub struct LandingAmount {
+    pub stored: Decimal,
+    pub exponent: i64,
+}
+
+impl LandingAmount {
+    pub(crate) fn wide(self) -> BigDecimal {
+        // Each stored operand has at most 28 fractional places, so a product
+        // has at most 56. Allow another 28 for preferred scale in the context
+        // while bounding the padding needed for extreme exponents on zeroes.
+        const MAX_SCALE: i64 = 3 * 28;
+        wide_decimal(self.stored).with_scale((-self.exponent).clamp(-MAX_SCALE, MAX_SCALE))
+    }
+}
+
+/// Apply the Python Decimal context to each foreign multiplication. Rand amounts
+/// retain their supplied precision until the next calculation.
+pub(crate) fn convert_landing_amount_to_zar(
+    amount: BigDecimal,
+    currency: &str,
+    fx_to_zar: &BigDecimal,
+) -> BigDecimal {
+    if currency.eq_ignore_ascii_case("ZAR") {
+        amount
+    } else {
+        landing_context(amount * fx_to_zar)
+    }
+}
+
+fn line_weight((qty, amount): (Decimal, Decimal)) -> BigDecimal {
+    landing_context(wide_decimal(qty) * wide_decimal(amount))
+}
+
+/// Sum in the line retrieval order, applying the context after each operation.
+pub(crate) fn landing_factory_total(lines: &[(Decimal, Decimal)]) -> BigDecimal {
+    lines
         .iter()
-        .map(|&(qty, amount)| landing_context(wide_decimal(qty) * wide_decimal(amount)))
-        .collect();
-    let total_weight = weights.iter().fold(BigDecimal::from(0), |sum, weight| {
-        landing_context(sum + weight)
-    });
-    if total_weight <= 0 {
+        .copied()
+        .map(line_weight)
+        .fold(BigDecimal::from(0), |sum, weight| {
+            landing_context(sum + weight)
+        })
+}
+
+/// Spread the converted bills by factory value, retaining precision for positivity and storage.
+/// `total_weight` is the factory total for these lines, also used in the approval check.
+pub(crate) fn compute_landed_unit_costs(
+    lines: &[(Decimal, Decimal)],
+    [factory, freight, clearance]: [BigDecimal; 3],
+    total_weight: &BigDecimal,
+) -> Result<Vec<BigDecimal>> {
+    let total_zar = landing_context(landing_context(factory + freight) + clearance);
+    if *total_weight <= 0 {
         // Python raises a ValueError here, which is a 500.
         return Err(Error::internal("Total line weight must be positive"));
     }
     lines
         .iter()
-        .zip(weights)
-        .map(|(&(qty, _), weight)| {
+        .copied()
+        .map(|line| {
+            let (qty, _) = line;
             if qty.is_zero() {
                 return Err(Error::internal(
                     "Cannot allocate landed cost over zero units",
                 ));
             }
-            let share = divide(weight, &total_weight);
+            let share = divide(line_weight(line), total_weight);
             let line_zar = landing_context(share * &total_zar);
             Ok(divide(line_zar, &wide_decimal(qty)))
         })
@@ -117,11 +156,19 @@ mod tests {
         assert_eq!(convert_bill_to_zar(d("10"), "zar", d("18.5")), d("10"));
     }
 
+    fn allocate(lines: &[(Decimal, Decimal)], bills: [Decimal; 3]) -> Result<Vec<BigDecimal>> {
+        compute_landed_unit_costs(
+            lines,
+            bills.map(wide_decimal),
+            &landing_factory_total(lines),
+        )
+    }
+
     /// Expected values from `app/services/packing_sheet.py`.
     #[test]
     fn landed_cost_follows_factory_value() {
         let lines = [(d("2.0000"), d("100")), (d("3"), d("50.50"))];
-        let costs = compute_landed_unit_costs(&lines, d("6330.25"), d("900"), d("99.99")).unwrap();
+        let costs = allocate(&lines, [d("6330.25"), d("900"), d("99.99")]).unwrap();
         let shown: Vec<String> = costs
             .into_iter()
             .map(|cost| {
@@ -130,7 +177,7 @@ mod tests {
             })
             .collect();
         assert_eq!(shown, EXPECTED_COSTS);
-        assert!(compute_landed_unit_costs(&[(d("1"), d("0"))], d("1"), d("0"), d("0")).is_err());
+        assert!(allocate(&[(d("1"), d("0"))], [d("1"), d("0"), d("0")]).is_err());
     }
 
     const EXPECTED_COSTS: [&str; 2] = ["2085.416785206259", "1053.135476529161"];
@@ -154,8 +201,7 @@ mod tests {
                 .iter()
                 .map(|&(qty, amount)| (d(qty), d(amount)))
                 .collect();
-            let costs =
-                compute_landed_unit_costs(&lines, d(total), Decimal::ZERO, Decimal::ZERO).unwrap();
+            let costs = allocate(&lines, [d(total), Decimal::ZERO, Decimal::ZERO]).unwrap();
             let shown: Vec<_> = costs
                 .into_iter()
                 .map(|cost| stored_unit_cost(&cost).unwrap().to_string())

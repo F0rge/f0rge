@@ -271,15 +271,7 @@ async fn landing_rounds_once_on_the_way_to_storage() {
                 line["unit_cost_zar"], expected,
                 "shipment {index}, SKU {sku_id}, qty {qty}"
             );
-            let land_cost = app.value(
-                "SELECT to_jsonb(new_cost_zar::text) AS value FROM unit_cost_audit
-                 WHERE po_id = $1::uuid AND po_line_id = $2::uuid AND source::text = 'land'",
-                &[text(&order["id"]), text(&line["id"])],
-            );
-            assert_eq!(
-                land_cost, expected,
-                "LAND audit, shipment {index}, SKU {sku_id}"
-            );
+            assert_linked_cost_audit(&app, &order, line, "land", expected);
         }
         if shipment.receive {
             receive_order(&owner, &order, &location).await.expect(200);
@@ -289,12 +281,7 @@ async fn landing_rounds_once_on_the_way_to_storage() {
                 assert_eq!(location_stock["on_hand"].as_f64(), Some(qty as f64));
                 assert_eq!(location_stock["unit_cost_zar"], expected);
                 let line = row(&landed["lines"], "sku_id", text(&item["id"]));
-                let received_cost = app.value(
-                    "SELECT to_jsonb(new_cost_zar::text) AS value FROM unit_cost_audit
-                     WHERE po_id = $1::uuid AND po_line_id = $2::uuid AND source::text = 'receive'",
-                    &[text(&order["id"]), text(&line["id"])],
-                );
-                assert_eq!(received_cost, expected);
+                assert_linked_cost_audit(&app, &order, line, "receive", expected);
             }
         }
     }
@@ -937,4 +924,282 @@ async fn test_later_receipt_line_refusal_rolls_back_earlier_stock_and_audit() {
         )
         .is_empty()
     );
+}
+
+fn assert_linked_cost_audit(app: &TestApp, order: &Value, line: &Value, source: &str, cost: &str) {
+    let events = app.rows(
+        "SELECT new_cost_zar::text AS cost, sku_id FROM unit_cost_audit
+         WHERE po_id = $1::uuid AND po_line_id = $2::uuid AND source::text = $3",
+        &[text(&order["id"]), text(&line["id"]), source],
+    );
+    assert_eq!(
+        events,
+        [json!({"cost":cost, "sku_id":line["sku_id"]})],
+        "{source}"
+    );
+}
+
+#[actix_web::test]
+async fn landing_fx_context_reaches_storage_and_first_receipt() {
+    const NEAR_TIE: &str = "1.0004999999999999999999999989";
+    const SMALL: &str = "0.1000000000000000000000000005";
+    const TIE: &str = "0.01305000000000000000000";
+    struct Landing {
+        rate: &'static str,
+        bills: [[&'static str; 2]; 3],
+        qty: i64,
+        wire_cost: &'static str,
+        stored_cost: &'static str,
+    }
+    let cases = [
+        Landing {
+            rate: "1",
+            bills: [[NEAR_TIE, "USD"], [SMALL, "ZAR"], ["0.2045", "ZAR"]],
+            qty: 100,
+            wire_cost: TIE,
+            stored_cost: "0.0131",
+        },
+        Landing {
+            rate: "1",
+            bills: [[NEAR_TIE, "ZAR"], [SMALL, "ZAR"], ["0.2045", "ZAR"]],
+            qty: 100,
+            wire_cost: "0.01304999999999999999999999999",
+            stored_cost: "0.0130",
+        },
+        Landing {
+            rate: "1",
+            bills: [[SMALL, "ZAR"], [NEAR_TIE, "USD"], ["0.2045", "ZAR"]],
+            qty: 100,
+            wire_cost: TIE,
+            stored_cost: "0.0131",
+        },
+        Landing {
+            rate: "1",
+            bills: [[SMALL, "ZAR"], ["0.2045", "ZAR"], [NEAR_TIE, "USD"]],
+            qty: 100,
+            wire_cost: TIE,
+            stored_cost: "0.0131",
+        },
+        Landing {
+            rate: "2",
+            bills: [
+                ["0.5002499999999999999999999994", "USD"],
+                [SMALL, "ZAR"],
+                ["0.2045", "ZAR"],
+            ],
+            qty: 100,
+            wire_cost: TIE,
+            stored_cost: "0.0131",
+        },
+        Landing {
+            rate: "1e-28",
+            bills: [["0.01", "USD"]; 3],
+            qty: 1,
+            wire_cost: "3E-30",
+            stored_cost: "0.0000",
+        },
+    ];
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let supplier = create_supplier(&owner, "Wide landing FX supplier").await;
+    let location = app.location_id(&owner, "Kramerville").await;
+    for (index, case) in cases.into_iter().enumerate() {
+        let item = sku(&format!("LAND-WIDE-FX-{index}")).create(&owner).await;
+        let order = raise_order(
+            &owner,
+            &supplier,
+            json!([order_line(&item, case.qty, "1.0000")]),
+        )
+        .await;
+        ship_order(&owner, &order).await;
+        let [
+            [factory, factory_currency],
+            [freight, freight_currency],
+            [clearance, clearance_currency],
+        ] = case.bills;
+        let form = landing_form(
+            case.rate,
+            ["WIDE-FX-FACTORY", factory, factory_currency],
+            ["WIDE-FX-FREIGHT", freight, freight_currency],
+            ["WIDE-FX-CLEARANCE", clearance, clearance_currency],
+        );
+        let landed = land_order(&owner, &order, &form).await.expect(200);
+        let fresh = owner.get(&order_path(&order)).await.expect(200);
+        let line = &fresh["lines"][0];
+        assert_eq!(
+            line["unit_cost_zar"], case.stored_cost,
+            "fresh GET case {index}"
+        );
+        assert_eq!(
+            landed["lines"][0]["unit_cost_zar"], case.wire_cost,
+            "POST case {index}"
+        );
+        assert_eq!(list(&fresh["bills"]).len(), 3);
+        assert_linked_cost_audit(&app, &order, line, "land", case.stored_cost);
+        receive_order(&owner, &order, &location).await.expect(200);
+        let stock = inventory_row(&owner, text(&item["id"])).await;
+        assert_eq!(stock["on_order"].as_f64(), Some(0.0));
+        let location_stock = row(&stock["locations"], "location_id", &location);
+        assert_eq!(location_stock["on_hand"].as_f64(), Some(case.qty as f64));
+        assert_eq!(location_stock["unit_cost_zar"], case.stored_cost);
+        assert_linked_cost_audit(&app, &order, line, "receive", case.stored_cost);
+    }
+}
+
+#[actix_web::test]
+async fn landing_fx_uses_the_wider_of_line_total_and_factory_bill_for_approval() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let buyer = app.staff("buyer-wide-land@example.com", "buyer").await;
+    let supplier = create_supplier(&owner, "Wide landing cap supplier").await;
+    owner
+        .patch(
+            "/api/v1/settings",
+            json!({"po_approval_threshold_zar":"100.00"}),
+        )
+        .await
+        .expect(200);
+    for (index, (price, factory, status)) in [
+        ("40", "49.995", 200),
+        ("40", "50", 200),
+        ("40", "50.005", 409),
+        ("49.995", "40", 200),
+        ("50", "40", 200),
+        ("50.005", "40", 409),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let item = sku(&format!("LAND-FX-CAP-{index}")).create(&owner).await;
+        let order = raise_order(&owner, &supplier, json!([order_line(&item, 1, price)])).await;
+        ship_order(&owner, &order).await;
+        let form = landing_form(
+            "2",
+            ["FX-CAP-FACTORY", factory, "USD"],
+            ["FX-CAP-FREIGHT", "0.01", "ZAR"],
+            ["FX-CAP-CLEARANCE", "0.01", "ZAR"],
+        );
+        let result = land_order(&buyer, &order, &form).await.expect(status);
+        if status == 409 {
+            assert_eq!(
+                result,
+                json!({"detail":"Purchase order total exceeds approval threshold (100.00 ZAR)"})
+            );
+            let fresh = owner.get(&order_path(&order)).await.expect(200);
+            assert_eq!(fresh["status"], "on_water");
+            assert_eq!(fresh["bills"], json!([]));
+            assert_eq!(fresh["lines"][0]["unit_cost_zar"], Value::Null);
+        }
+    }
+
+    let item = sku("LAND-FX-CAP-OVERFLOW").create(&owner).await;
+    let order = raise_order(
+        &owner,
+        &supplier,
+        json!([order_line(&item, 999_999_999, "99999999999999.9999")]),
+    )
+    .await;
+    ship_order(&owner, &order).await;
+    let form = landing_form(
+        "999999999999.999999",
+        ["FX-CAP-FACTORY", "1", "USD"],
+        ["FX-CAP-FREIGHT", "0.01", "ZAR"],
+        ["FX-CAP-CLEARANCE", "0.01", "ZAR"],
+    );
+    land_order(&buyer, &order, &form).await.expect(409);
+    let landed = land_order(&owner, &order, &form).await.expect(200);
+    assert_eq!(
+        landed["lines"][0]["unit_cost_zar"],
+        "1000.000001000020000000020000"
+    );
+    let fresh = owner.get(&order_path(&order)).await.expect(200);
+    let line = &fresh["lines"][0];
+    assert_eq!(line["unit_cost_zar"], "1000.0000");
+    assert_linked_cost_audit(&app, &order, line, "land", "1000.0000");
+    let location = app.location_id(&owner, "Kramerville").await;
+    receive_order(&owner, &order, &location).await.expect(200);
+    let stock = inventory_row(&owner, text(&item["id"])).await;
+    let location_stock = row(&stock["locations"], "location_id", &location);
+    assert_eq!(location_stock["on_hand"].as_f64(), Some(999_999_999.0));
+    assert_eq!(location_stock["unit_cost_zar"], "1000.0000");
+    assert_linked_cost_audit(&app, &order, line, "receive", "1000.0000");
+}
+
+#[actix_web::test]
+async fn landing_fx_rolls_back_if_a_later_cost_cannot_fit_the_column() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let supplier = create_supplier(&owner, "Landing column-width supplier").await;
+    let first = sku("LAND-FX-COLUMN-FIRST").create(&owner).await;
+    let second = sku("LAND-FX-COLUMN-SECOND").create(&owner).await;
+    let order = raise_order(
+        &owner,
+        &supplier,
+        json!([
+            order_line(&first, 1, "0.0001"),
+            order_line(&second, 1, "1.0000")
+        ]),
+    )
+    .await;
+    let path = order_path(&order);
+    for (item, sequence) in [(first, "0"), (second, "1")] {
+        assert_eq!(app.sql(
+            "UPDATE po_lines SET created_at = timestamp '2026-01-01' + $3::int * interval '1 second'
+             WHERE po_id = $1::uuid AND sku_id = $2::uuid",
+            &[text(&order["id"]), text(&item["id"]), sequence]), 1);
+    }
+    ship_order(&owner, &order).await;
+    let form = landing_form(
+        "1",
+        ["WIDTH-FACTORY", "99999999999999.9999", "USD"],
+        ["WIDTH-FREIGHT", "10000000000.00", "ZAR"],
+        ["WIDTH-CLEARANCE", "0.01", "ZAR"],
+    );
+    let response = land_order(&owner, &order, &form).await;
+    assert_eq!(response.status(), 500, "{}", response.text());
+    let fresh = owner.get(&path).await.expect(200);
+    assert_eq!(fresh["status"], "on_water");
+    assert_eq!(fresh["fx_to_zar"], Value::Null);
+    assert_eq!(fresh["bills"], json!([]));
+    assert!(
+        list(&fresh["lines"])
+            .iter()
+            .all(|line| line["unit_cost_zar"].is_null())
+    );
+    assert!(
+        app.rows(
+            "SELECT id FROM unit_cost_audit WHERE po_id = $1::uuid",
+            &[text(&order["id"])]
+        )
+        .is_empty()
+    );
+}
+#[actix_web::test]
+async fn landing_fx_reply_preserves_the_bill_amount_exponents() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let supplier = create_supplier(&owner, "Bill exponent supplier").await;
+    for (index, (amount, expected)) in [("1e6", "3E+6"), ("1000000", "3.00E+6")]
+        .into_iter()
+        .enumerate()
+    {
+        let item = sku(&format!("LAND-BILL-EXP-{index}")).create(&owner).await;
+        let order = raise_order(&owner, &supplier, json!([order_line(&item, 1, "1.0000")])).await;
+        ship_order(&owner, &order).await;
+        let form = landing_form(
+            "1",
+            ["EXP-FACTORY", amount, "ZAR"],
+            ["EXP-FREIGHT", amount, "ZAR"],
+            ["EXP-CLEARANCE", amount, "ZAR"],
+        );
+        let landed = land_order(&owner, &order, &form).await.expect(200);
+        let fresh = owner.get(&order_path(&order)).await.expect(200);
+        let line = &fresh["lines"][0];
+        assert_eq!(landed["lines"][0]["unit_cost_zar"], expected, "{amount}");
+        assert_eq!(line["unit_cost_zar"], "3000000.0000");
+        for bill in list(&fresh["bills"]) {
+            assert_eq!(bill["amount"], "1000000.0000");
+        }
+        assert_linked_cost_audit(&app, &order, line, "land", "3000000.0000");
+    }
 }

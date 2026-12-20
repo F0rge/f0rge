@@ -10,6 +10,7 @@ use uuid::Uuid;
 use super::{
     bills::PurchaseOrderBillLink,
     error::{Error, Result},
+    landed_cost::LandingAmount,
     quantity::Quantity,
     text::strip,
     text_enum::TextEnum,
@@ -412,7 +413,7 @@ pub fn convert_to_zar(amount: Decimal, currency: &str, fx: Decimal) -> Decimal {
 pub struct LandingUpload {
     pub kind: LandingBillKind,
     pub invoice_number: String,
-    pub amount: Decimal,
+    pub amount: LandingAmount,
     pub currency: Option<String>,
     pub pdf: Vec<u8>,
 }

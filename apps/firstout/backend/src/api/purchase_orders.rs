@@ -186,13 +186,13 @@ input! {
     pub struct LandingForm {
         pub fx_to_zar: SpelledDecimal;
         pub factory_invoice_number: String;
-        pub factory_amount: Decimal;
+        pub factory_amount: SpelledDecimal;
         pub factory_currency: Option<String> = None;
         pub freight_invoice_number: String;
-        pub freight_amount: Decimal;
+        pub freight_amount: SpelledDecimal;
         pub freight_currency: String;
         pub clearance_invoice_number: String;
-        pub clearance_amount: Decimal;
+        pub clearance_amount: SpelledDecimal;
         pub clearance_currency: String;
     }
 }
@@ -217,15 +217,23 @@ impl FormFields for LandingForm {
     ];
 }
 
+fn landing_amount(amount: &SpelledDecimal) -> crate::domain::landed_cost::LandingAmount {
+    crate::domain::landed_cost::LandingAmount {
+        stored: amount.value,
+        exponent: amount.exponent,
+    }
+}
+
 impl LandingForm {
     fn bills(self, mut uploads: Uploads) -> (SpelledDecimal, [LandingUpload; 3]) {
-        let mut bill = |kind, invoice_number, amount, currency, field| LandingUpload {
-            kind,
-            invoice_number,
-            amount,
-            currency,
-            pdf: uploads.take(field).map_or_else(Vec::new, |file| file.data),
-        };
+        let mut bill =
+            |kind, invoice_number, amount: SpelledDecimal, currency, field| LandingUpload {
+                kind,
+                invoice_number,
+                amount: landing_amount(&amount),
+                currency,
+                pdf: uploads.take(field).map_or_else(Vec::new, |file| file.data),
+            };
         (
             self.fx_to_zar,
             [
@@ -420,7 +428,7 @@ async fn land_purchase_order(staff: Staff, po_id: Path<Uuid>, form: Form<Landing
             (po_id, form),
             |tx, (id, (form, uploads))| {
                 let (fx, bills) = form.bills(uploads);
-                purchase_orders::land(tx, id, fx.value, fx.text, &bills)
+                purchase_orders::land(tx, id, landing_amount(&fx), fx.text, &bills)
             },
         )
         .await?)

@@ -13,7 +13,11 @@ use crate::{
     domain::{
         cost_audit::{CostChange, OrderLine as AuditLine, UnitCostAuditSource},
         error::{Error, Found, Result},
-        landed_cost::{compute_landed_unit_costs, landed_cost_spelling, stored_unit_cost},
+        landed_cost::{
+            LandingAmount, compute_landed_unit_costs, convert_landing_amount_to_zar,
+            landed_cost_spelling, landing_factory_total, stored_unit_cost,
+        },
+        money::wide_decimal,
         numbering::DocumentType,
         page::{Page, PageParams},
         party_archive::assert_supplier_active,
@@ -315,11 +319,11 @@ pub fn mark_on_water(tx: &mut Tx<'_>, id: Uuid) -> Result<PurchaseOrderResponse>
 pub fn land(
     tx: &mut Tx<'_>,
     id: Uuid,
-    fx: Decimal,
+    fx: LandingAmount,
     fx_spelling: String,
     uploads: &[LandingUpload; 3],
 ) -> Result<PurchaseOrderResponse> {
-    if fx <= Decimal::ZERO {
+    if fx.stored <= Decimal::ZERO {
         return Err(Error::validation("fx_to_zar must be positive"));
     }
     let order = find(tx, id, false)?;
@@ -352,11 +356,10 @@ pub fn land(
             "One exchange rate can only convert one foreign currency.",
         ));
     }
-    let bills_zar: Vec<_> = uploads
-        .iter()
-        .zip(&currencies)
-        .map(|(bill, currency)| convert_to_zar(bill.amount, currency, fx))
-        .collect();
+    let wide_fx = fx.wide();
+    let bills_zar = std::array::from_fn(|i| {
+        convert_landing_amount_to_zar(uploads[i].amount.wide(), &currencies[i], &wide_fx)
+    });
     let line_amounts: Vec<_> = lines
         .iter()
         .map(|line| {
@@ -366,10 +369,11 @@ pub fn land(
                 .ok_or_else(|| Error::internal("Missing factory unit amount on a landing line"))
         })
         .collect::<Result<_>>()?;
-    let line_factory: Decimal = line_amounts.iter().map(|(qty, price)| qty * price).sum();
-    let zar = convert_to_zar(line_factory, &currencies[0], fx).max(bills_zar[0]);
+    let line_factory = landing_factory_total(&line_amounts);
+    let line_zar = convert_landing_amount_to_zar(line_factory.clone(), &currencies[0], &wide_fx);
+    let zar = std::cmp::max(&line_zar, &bills_zar[0]);
     let cap = team_settings::get_or_create(tx)?.po_approval_threshold_zar;
-    if let Some(cap) = cap.filter(|cap| zar > *cap && !tx.may(USERS_MANAGE)) {
+    if let Some(cap) = cap.filter(|cap| !tx.may(USERS_MANAGE) && *zar > wide_decimal(*cap)) {
         return Err(Error::conflict(format!(
             "Purchase order total exceeds approval threshold ({cap} ZAR)"
         )));
@@ -377,8 +381,7 @@ pub fn land(
     if uploads.iter().any(|file| file.pdf.is_empty()) {
         return Err(Error::validation("All three bill PDFs are required"));
     }
-    let landed =
-        compute_landed_unit_costs(&line_amounts, bills_zar[0], bills_zar[1], bills_zar[2])?;
+    let landed = compute_landed_unit_costs(&line_amounts, bills_zar, &line_factory)?;
     let now = tx.now();
     let user_id = tx.user_id()?;
     let note = format!("Landed on {}", order.po_number);
@@ -388,7 +391,7 @@ pub fn land(
         }
         if index == 0 {
             // The first audit insert flushes the header after this line's validation.
-            orders::land(tx, &order, fx, now)?;
+            orders::land(tx, &order, fx.stored, now)?;
         }
         let sku_id = line.row.sku_id.found("SKU not found")?;
         let cost = stored_unit_cost(wide_cost)?;

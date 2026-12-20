@@ -167,6 +167,10 @@ pub(super) struct ExactDecimal {
 }
 
 impl ExactDecimal {
+    pub(super) fn exponent(&self) -> i64 {
+        self.exponent
+    }
+
     pub(super) fn spelling(&self) -> String {
         crate::domain::money::python_decimal_text(&self.digits, self.exponent, self.negative)
     }
