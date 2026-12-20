@@ -32,6 +32,10 @@ on:
         description: Full commit SHA that CI built on main
         type: string
         required: true
+      recover_from:
+        description: 'Firstout Python recovery only: running Rust SHA after baseline and rollback checks'
+        type: string
+        required: false
 
 permissions: {}
 
@@ -49,8 +53,8 @@ jobs:
       group: release-${{ matrix.app }}
       cancel-in-progress: false
     runs-on: ubuntu-latest
-    # Above deploy.mjs's own worst case, so it always gets to finish its rollback: up to 15 min
-    # (DEPLOY_TIMEOUT_SECONDS) per service released and again per service put back. Marrow has four.
+    # Leave room for forward and rollback health checks. Firstout's cross-runtime
+    # path also bounds provider calls and the wait for each API deployment to be removed.
     timeout-minutes: 150
     permissions:
       contents: read
@@ -58,9 +62,21 @@ jobs:
     env:
       APP: ${{ matrix.app }}
       COMMIT: ${{ inputs.commit }}
+      RECOVER_FROM: ${{ inputs.recover_from }}
     steps:
+      - name: Validate release inputs
+        shell: bash
+        run: |
+          [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo "Use a full commit SHA"; exit 1; }
+          if [[ "$APP" == firstout || -n "$RECOVER_FROM" ]]; then
+            [[ "$APP" == firstout && "$GITHUB_REF" == refs/heads/main ]] || { echo "Firstout releases and its recovery input require main"; exit 1; }
+          fi
+          if [[ -n "$RECOVER_FROM" ]]; then
+            [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$RECOVER_FROM" =~ ^[0-9a-f]{40}$ ]] || { echo "Recovery requires a manual dispatch and a full running Rust SHA"; exit 1; }
+          fi
       - uses: actions/checkout@v7
         with:
+          fetch-depth: ${{ matrix.app == 'firstout' && '0' || '1' }}
           persist-credentials: false
       - name: Every image of the App exists for this commit
         shell: bash # pipefail: a failing deployables.mjs must not leave an empty-but-passing list
@@ -72,8 +88,12 @@ jobs:
           test -s images
           xargs -I{} docker manifest inspect "{}:$COMMIT" < images > /dev/null
       - name: Release
-        run: node .github/deploy/deploy.mjs --app "$APP" --commit "$COMMIT"
+        run: node .github/deploy/deploy.mjs --app "$APP" --commit "$COMMIT" --recover-from "$RECOVER_FROM"
         env:
           RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
+          FIRSTOUT_TRANSITION_APPROVED: ${{ vars.FIRSTOUT_TRANSITION_APPROVED }}
+          FIRSTOUT_PYTHON_RECOVERY_COMMIT: ${{ vars.FIRSTOUT_PYTHON_RECOVERY_COMMIT }}
+          FIRSTOUT_PYTHON_API_DIGEST: ${{ vars.FIRSTOUT_PYTHON_API_DIGEST }}
+          FIRSTOUT_PYTHON_FRONTEND_DIGEST: ${{ vars.FIRSTOUT_PYTHON_FRONTEND_DIGEST }}
           COOLIFY_URL: ${{ secrets.COOLIFY_URL }}
           COOLIFY_TOKEN: ${{ secrets.COOLIFY_TOKEN }}

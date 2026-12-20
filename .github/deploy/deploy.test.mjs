@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { deploy } from './deploy.mjs';
+import { listApps } from './deployables.mjs';
 
 const NEW = 'a'.repeat(40);
 const OLD = 'b'.repeat(40);
@@ -33,8 +34,7 @@ const reply = (body, status = 200) => ({ ok: status < 400, status, json: async (
 
 // Railway: `running` is the image each service is configured with; every patch starts a
 // deployment whose final status is `outcome(image)`. `events(init)` answers what its steps did.
-function railway({ outcome = () => 'SUCCESS', events = () => reply({ data: { deploymentEvents: { edges: [] } } }), services = { 'shop-api': 'svc-api', 'shop-frontend': 'svc-web' }, running, latest = {}, stops = true, patchFails = false } = {}, calls) {
-  const stopped = new Set();
+function railway({ outcome = () => 'SUCCESS', events = () => reply({ data: { deploymentEvents: { edges: [] } } }), services = { 'shop-api': 'svc-api', 'shop-frontend': 'svc-web' }, running, latest = {}, refuseActive = true } = {}, calls) {
   running ??= { 'svc-api': image('shop-backend', OLD), 'svc-web': image('shop-frontend', OLD) };
   let next = 1;
   return (url, init) => {
@@ -52,24 +52,11 @@ function railway({ outcome = () => 'SUCCESS', events = () => reply({ data: { dep
     }
     if (query.includes('serviceInstance')) {
       const deployment = latest[variables.service] ?? null;
-      const active = deployment?.status === 'SUCCESS' ? [{ ...deployment, deploymentStopped: stopped.has(deployment.id) }] : [];
-      return reply({ data: { serviceInstance: { source: { image: running[variables.service] ?? null }, latestDeployment: deployment, activeDeployments: active } } });
-    }
-    if (query.includes('deploymentStop(')) {
-      calls.push({ stop: variables.id });
-      if (stops === 'refused') return reply({ errors: [{ message: 'Not Authorized' }] });
-      if (stops) stopped.add(variables.id);
-      return reply({ data: { deploymentStop: true } });
-    }
-    if (query.includes('deploymentRedeploy(')) {
-      calls.push({ redeploy: variables.id });
-      const [id] = Object.entries(latest).find(([, deployment]) => deployment.id === variables.id);
-      latest[id] = { id: `dep-${next++}`, status: 'SUCCESS' };
-      return reply({ data: { deploymentRedeploy: { id: latest[id].id } } });
+      if (refuseActive && query.includes('activeDeployments')) return reply({}, 403);
+      return reply({ data: { serviceInstance: { source: { image: running[variables.service] ?? null }, latestDeployment: deployment } } });
     }
     assert.match(query, /environmentPatchCommit\(environmentId:\$env,patch:\$patch,commitMessage:\$message,skipDeploys:false\)/);
     assert.equal(variables.env, 'env');
-    if (patchFails) return reply({ errors: [{ message: 'unavailable' }] });
     for (const [id, config] of Object.entries(variables.patch.services)) {
       calls.push({ id, ...config });
       running[id] = config.source.image;
@@ -157,6 +144,25 @@ test('Railway: releases every service at the commit, the migrating one first', a
     { id: 'svc-web', source: source('shop-frontend', NEW), deploy: { preDeployCommand: [], startCommand: null, healthcheckPath: '/healthz' } },
   ]);
 });
+
+for (const app of ['daskasas', 'marrow']) {
+  test(`Railway: ${app} uses its normal deploy blocks even when active deployment reads are refused`, async () => {
+    const root = new URL('../..', import.meta.url).pathname;
+    const calls = [];
+    const known = listApps(root).find((candidate) => candidate.app === app).projects.flatMap((p) => p.services);
+    const provider = railway({ services: Object.fromEntries(known.map((s) => [s.name, s.name])) }, calls);
+    await deploy({
+      app, commit: NEW, root, env: { RAILWAY_TOKEN: 'railway-token' }, fetch: async (...args) => provider(...args),
+      sleep: async () => {}, log: () => {},
+    });
+    assert.equal(calls.length, known.length);
+    for (const service of known) {
+      const patch = calls.find(({ id }) => id === service.name);
+      assert.equal(patch.deploy.startCommand, service.startCommand ?? null);
+      assert.deepEqual(patch.deploy.preDeployCommand, service.preDeployCommand ? [service.preDeployCommand] : []);
+    }
+  });
+}
 
 test('Railway: a service already running the commit is left alone', async () => {
   const calls = [];
@@ -287,30 +293,28 @@ test('Railway: a timed-out service and a failed rollback are each reported, with
   assert.match(logs.at(-1), /^shop-api: Railway deployment dep-2 is CRASHED, failing stage not reported;/);
 });
 
-const stopFirst = (provider) => run('railway', { api: { stopFirst: true }, provider: { latest: { 'svc-api': { id: 'old', status: 'SUCCESS' } }, ...provider } });
-const steps = (calls) => calls.filter((call) => !call.events).map((call) => (call.id ? call.source.image.split(':').pop() === NEW ? `new ${call.id}` : `old ${call.id}` : `${Object.keys(call)[0]} ${Object.values(call)[0]}`));
-
-test('Railway: stopFirst stops the running deployment before the next one starts, in both directions', async () => {
-  const released = stopFirst();
-  await released.result;
-  assert.deepEqual(steps(released.calls), ['stop old', 'new svc-api', 'new svc-web']);
-  // The API became healthy, the frontend did not: the new API stops before the old one returns.
-  const failed = stopFirst({ outcome: (deployed) => (deployed === image('shop-frontend', NEW) ? 'FAILED' : 'SUCCESS') });
-  await assert.rejects(failed.result, /Release of shop at a{40} failed/);
-  assert.deepEqual(steps(failed.calls), ['stop old', 'new svc-api', 'new svc-web', 'old svc-web', 'stop dep-1', 'old svc-api']);
+// The stop/refusal scenarios moved to firstout-transition.test.mjs, where they
+// exercise the stronger Railway removal fence with actual Firstout deploy blocks.
+test('Railway: retired stopFirst is rejected before any provider request', async () => {
+  const { result, requests } = run('railway', { api: { stopFirst: true } });
+  await assert.rejects(result, /stopFirst was retired/);
+  assert.equal(requests(), 0);
 });
 
-test('Railway: stopFirst that cannot stop releases nothing, and a service it did stop runs again', async () => {
-  const refused = stopFirst({ stops: 'refused' });
-  await assert.rejects(refused.result, /Release of shop at a{40} failed/);
-  assert.deepEqual(steps(refused.calls), ['stop old'], 'still running: nothing to put back');
-  const unconfirmed = stopFirst({ stops: false });
-  await assert.rejects(unconfirmed.result, /Release of shop at a{40} failed/);
-  assert.deepEqual(steps(unconfirmed.calls), ['stop old', 'redeploy old']);
-  const neverStarted = stopFirst({ patchFails: true });
-  await assert.rejects(neverStarted.result, /Release of shop at a{40} failed/);
-  assert.deepEqual(steps(neverStarted.calls), ['stop old', 'redeploy old']);
-  assert.ok(neverStarted.logs.includes('shop-api: healthy'));
+test('Pi: Environment Monitor uses the normal Coolify path with its real deploy blocks', async () => {
+  const root = new URL('../..', import.meta.url).pathname;
+  const calls = [];
+  const { projects } = listApps(root).find(({ app }) => app === 'envmon');
+  const applications = projects.flatMap(({ name, services }) =>
+    services.map((s) => application(s.name, s.name, 'dockerimage', OLD, name)));
+  const provider = coolify({ applications }, calls);
+  await deploy({
+    app: 'envmon', commit: NEW, root,
+    env: { COOLIFY_URL: 'https://coolify.test', COOLIFY_TOKEN: 'coolify-token' },
+    fetch: async (...args) => provider(...args), sleep: async () => {}, log: () => {},
+  });
+  assert.equal(deploys(calls).length, applications.length);
+  assert.ok(deploys(calls).every(({ tag }) => tag === NEW));
 });
 
 test('Pi: sets the commit tag on each Docker-image application, deploys, and waits for it to stay healthy', async () => {
