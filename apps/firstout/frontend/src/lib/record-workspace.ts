@@ -310,7 +310,7 @@ function instant(text: string): Date | null {
 function invalid(kind: string): Error {
   return new Error(`Invalid ${kind} filter value`);
 }
-/** `scalar` in backend/app/services/record_workspace_filters.py. Dates compare by shop day. */
+/** The backend's record-workspace filters do the same. Dates compare by shop day. */
 function scalar(value: unknown, kind: string): Scalar {
   if (kind === "number") {
     const text = String(value).trim();

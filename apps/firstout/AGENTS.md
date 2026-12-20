@@ -18,10 +18,10 @@ Use the repository [agent guide](../../docs/agents/README.md) and [shared protoc
 
 ## Stack
 
-- Backend: FastAPI Python 3.11 + async SQLAlchemy + asyncpg + Alembic. API prefix `/api/v1`.
+- Backend: Rust, Actix Web 4, Diesel 2.3 (synchronous, r2d2), PostgreSQL 18. API prefix `/api/v1`. Layers `src/api` → `src/application` → `src/domain`, with `src/infrastructure` behind them: read [the Rust conventions](backend/docs/rust-conventions.md) first; decisions are in [ADR 0011](docs/adr/0011-rust-backend.md). Paths such as `domain/reorder.rs` below are under `backend/src/`.
 - Frontend: Next.js App Router `output: 'standalone'`.
 - Auth: Clerk sessions for staff and trade customers. Staff API requests require a verified active organisation and local membership; customer requests require an explicit approved portal-access binding.
-- Import only: `f0rge_core`, `f0rge_db`, `f0rge_storage`, `f0rge_testing`. No Firstout domain in shared libs.
+- No Firstout domain in shared libs.
 
 ## Local ports (locked)
 
@@ -39,7 +39,7 @@ Do not use Marrow `:8000/:3000`.
 cd apps/firstout && docker compose up -d postgres
 ```
 
-`DATABASE_URL=postgresql+asyncpg://firstout:firstout@localhost:5433/firstout`
+`DATABASE_URL=postgresql://firstout:firstout@localhost:5433/firstout`
 
 **Never** reuse Marrow `DATABASE_URL`, `ht-postgres`, Railway `pgvector`, Redis, or the photos bucket.
 
@@ -47,7 +47,8 @@ cd apps/firstout && docker compose up -d postgres
 
 ```bash
 cd apps/firstout && docker compose up -d postgres
-cd apps/firstout/backend && uv run uvicorn app.main:app --port 8003 --reload
+cd apps/firstout/backend && cargo run --bin release -- --schema-only   # new or local database only
+cd apps/firstout/backend && cargo run                                   # :8003, set by PORT in .env
 cd apps/firstout/frontend && npm run dev   # :3003, rewrites /api/* → :8003
 ```
 
@@ -77,7 +78,7 @@ For local authentication, copy `apps/firstout/backend/.env.example` to `.env` an
 
 Authorisation is a **permission catalog**, not role-tuple checks. `users.role` is a string slug matching `roles.slug`. Five built-in roles are **presets**. Owner is immutable (`is_system`, `is_owner_preset`); `has_permission` short-circuits for owner. Custom roles are named bundles (`POST /api/v1/roles`). Clerk establishes identity; the local permission catalog remains authoritative.
 
-**Catalog** (`app/permissions.py`): `users.manage`, `settings.mutate`, `catalogue.mutate`, `po.raise`, `stock.receive`, `stock.transfer`, `stock.adjust`, `stock.cost.view`, `till.sell`, `till.discount`, `sales.returns`, `sales.refunds`, `sales.laybys`, `sales.quotes`, `sales.orders`, `sales.deliveries`, `sales.customers`, `sales.price_override`, `books.mutate`, `books.journals`.
+**Catalog** (`domain/permissions.rs`): `users.manage`, `settings.mutate`, `catalogue.mutate`, `po.raise`, `stock.receive`, `stock.transfer`, `stock.adjust`, `stock.cost.view`, `till.sell`, `till.discount`, `sales.returns`, `sales.refunds`, `sales.laybys`, `sales.quotes`, `sales.orders`, `sales.deliveries`, `sales.customers`, `sales.price_override`, `books.mutate`, `books.journals`.
 
 | Preset | Keys |
 |--------|------|
@@ -87,7 +88,7 @@ Authorisation is a **permission catalog**, not role-tuple checks. `users.role` i
 | **till** | `till.sell`, `till.discount`, `sales.returns`, `sales.laybys`, `sales.quotes`, `sales.orders`, `sales.deliveries`, `sales.customers` (no `stock.cost.view`) |
 | **books** | `books.mutate`, `books.journals`, `sales.customers`, `stock.cost.view`, `sales.refunds` (no `till.sell`) |
 
-`GET /auth/me` returns `role` plus `permissions: list[str]`. Missing `stock.cost.view` nulls inventory `unit_cost_zar`, SKU `last_landed_cost_zar` and transfer line `unit_cost_zar` (every Transfers response, the MCP actions that run those routes and the `transfers` workspace rows); journals with an Inventory line (other than supplier bills) are left out of `GET /journals`, `GET /journals/{id}` and its post and void routes (404), the journals report and CSV, the `journals` workspace, the MCP `journals_find` action and the MCP actions that run those routes (audit-log links to a journal carry only its id and are not filtered); account balances, the profit and loss, balance sheet and trial balance stay readable by any signed-in user as period totals; cost-audit is 403. Purchase-order line prices and landed cost, purchase-order landing-bill amounts, `fx_to_zar`, the commercial PO PDF and the stock valuation report stay readable by any signed-in user (Leo's decision, 2026-11-30). Every sale document prices through Sale line pricing (`services/sale_line_pricing.py`, [ADR 0001](docs/adr/0001-one-price-rule-for-sale-documents.md)). A new or changed line discount on any of them needs `till.discount`, capped by `max_till_discount_percent` unless the user has `users.manage` (409 otherwise); a unit price other than the resolved one needs `sales.price_override`, held only by the owner preset ([ADR 0002](docs/adr/0002-discount-and-price-override-authority.md)). The same key lets a user sell a quantity that breaks a SKU's sale quantity rule (see [S5 prices](#s5-prices), [ADR 0005](docs/adr/0005-sale-quantity-rule.md)).
+`GET /auth/me` returns `role` plus `permissions: list[str]`. Missing `stock.cost.view` nulls inventory `unit_cost_zar`, SKU `last_landed_cost_zar` and transfer line `unit_cost_zar` (every Transfers response, the MCP actions that run those routes and the `transfers` workspace rows); journals with an Inventory line (other than supplier bills) are left out of `GET /journals`, `GET /journals/{id}` and its post and void routes (404), the journals report and CSV, the `journals` workspace, the MCP `journals_find` action and the MCP actions that run those routes (audit-log links to a journal carry only its id and are not filtered); account balances, the profit and loss, balance sheet and trial balance stay readable by any signed-in user as period totals; cost-audit is 403. Purchase-order line prices and landed cost, purchase-order landing-bill amounts, `fx_to_zar`, the commercial PO PDF and the stock valuation report stay readable by any signed-in user (Leo's decision, 2026-11-30). Every sale document prices through Sale line pricing (`domain/sale_line_pricing.rs`, [ADR 0001](docs/adr/0001-one-price-rule-for-sale-documents.md)). A new or changed line discount on any of them needs `till.discount`, capped by `max_till_discount_percent` unless the user has `users.manage` (409 otherwise); a unit price other than the resolved one needs `sales.price_override`, held only by the owner preset ([ADR 0002](docs/adr/0002-discount-and-price-override-authority.md)). The same key lets a user sell a quantity that breaks a SKU's sale quantity rule (see [S5 prices](#s5-prices), [ADR 0005](docs/adr/0005-sale-quantity-rule.md)).
 
 Reads (list/get/PDF/reports) stay **any authenticated** unless noted. Mutate keys below replace the old owner\|warehouse\|… matrices.
 
@@ -95,7 +96,7 @@ Reads (list/get/PDF/reports) stay **any authenticated** unless noted. Mutate key
 
 Nia (the in-app assistant), Canvas (`/canvas`), lookbooks, and storefront-exception admin are removed. Do not rebuild them. There is no `nia.use` / `nia.admin`, no OpenRouter key, and no Jspreadsheet.
 
-Staff storefront-product admin (`/product-groups`) is also removed. Medusa owns public merchandising, apart from the category and name the ops feed supplies. Keep the ops-commerce feed: `GET /api/v1/ops-commerce/v1/products` returns names, tax-inclusive prices and stock. With `OPS_COMMERCE_AUTO_PUBLISH_ENABLED` off it returns SKUs with `skus.storefront_published`; with it on it returns every photographed SKU whose category has a shop section that is not hidden (`skus.storefront_hidden`, the "Hide from shop" switch in the SKU's Shop section, `catalogue.mutate`), each with its `shop_category`. The shop section is `sku_categories.shop_category` on the SKU's top-level category (`skus.category_id`), set in Settings → Categories; it no longer depends on the category's name. `SHOP_CATEGORIES` in `app/crud/ops_commerce.py` is only the list of valid section slugs. With `include_sell_rules=true` each product also carries `sell_multiple` and `min_quantity`; the keys are absent otherwise, the same opt-in pattern as `include_swatch`. See `backend/docs/ops_commerce_availability.md`. `skus.storefront_published` and `product_groups` stay in the database: the feed filters on the flag while the setting is off and always groups variants by `product_groups`. `GET /api/v1/ops-commerce/v1/checkout-safety` stays and, once authorized, returns `checkout_allowed: true`. A missing or failing checkout-safety response pauses shop checkout.
+Staff storefront-product admin (`/product-groups`) is also removed. Medusa owns public merchandising, apart from the category and name the ops feed supplies. Keep the ops-commerce feed: `GET /api/v1/ops-commerce/v1/products` returns names, tax-inclusive prices and stock. With `OPS_COMMERCE_AUTO_PUBLISH_ENABLED` off it returns SKUs with `skus.storefront_published`; with it on it returns every photographed SKU whose category has a shop section that is not hidden (`skus.storefront_hidden`, the "Hide from shop" switch in the SKU's Shop section, `catalogue.mutate`), each with its `shop_category`. The shop section is `sku_categories.shop_category` on the SKU's top-level category (`skus.category_id`), set in Settings → Categories; it no longer depends on the category's name. `SHOP_CATEGORIES` in `domain/shop_categories.rs` is only the list of valid section slugs. With `include_sell_rules=true` each product also carries `sell_multiple` and `min_quantity`; the keys are absent otherwise, the same opt-in pattern as `include_swatch`. See `backend/docs/ops_commerce_availability.md`. `skus.storefront_published` and `product_groups` stay in the database: the feed filters on the flag while the setting is off and always groups variants by `product_groups`. `GET /api/v1/ops-commerce/v1/checkout-safety` stays and, once authorized, returns `checkout_allowed: true`. A missing or failing checkout-safety response pauses shop checkout.
 
 ### Playground seed (disposable local demos)
 
@@ -111,7 +112,7 @@ suppliers + SKUs (ZAR, VAT 15%) → proforma PDF → PO → transit → land →
 
 **Demo access:** use a disposable local database and Clerk test identities with verified links to the seeded users and memberships. Fixture passwords do not authenticate. Keep `SEED_PLAYGROUND` off in production. Walk stock → proforma → PO → receive → transfer → till → books.
 
-Local: `SEED_PLAYGROUND=true` in `apps/firstout/backend/.env`, then restart uvicorn.
+Local: `SEED_PLAYGROUND=true` in `apps/firstout/backend/.env`, then restart the API.
 
 ## S2 locations
 
@@ -227,7 +228,7 @@ Preview is in-memory (200 even with row errors; 400 only if a file is unreadable
 
 ## V2-S8 SKU category, sub-category, materials and colour
 
-Categories and materials are managed lists (migration `120_sku_catalogue_lists`, tables `sku_categories`, `materials`, `sku_materials`). **Nothing creates a category or material implicitly**: only the two list APIs below, the migration's backfill and new-tenant signup do. SKU create/update, CSV import, the PO line create-SKU path, document intake and the curated import all refuse or leave empty an unknown name. Seeds and fixtures create theirs first (`services/sku_classification.seed_categories`; tests use `tests/catalogue_lists.py::ensure_category`).
+Categories and materials are managed lists (migration `120_sku_catalogue_lists`, tables `sku_categories`, `materials`, `sku_materials`). **Nothing creates a category or material implicitly**: only the two list APIs below, the migration's backfill and new-tenant signup do. SKU create/update, CSV import, the PO line create-SKU path, document intake and the curated import all refuse or leave empty an unknown name. Seeds and fixtures create theirs first (tests use `tests/it/support/factories/catalogue.rs`).
 
 - **Categories:** `GET /api/v1/categories?lifecycle=active|archived|all` (default `active`) returns the tree: top-level categories, each with `subcategories`, `sku_count` (non-archived SKUs), `shop_category`, and `sales_account` (`{code, name}` from `category_account_maps` by name; `null` when unmapped, which posts to the 4000/5000 fallback; a sub-category shows its parent's), plus `shop_sections` (valid slugs and labels). `POST /api/v1/categories` `{name, parent_id?, shop_category?}`, `PATCH /api/v1/categories/{id}` `{name?, is_archived?, shop_category?}`. No DELETE.
   - Two levels only: a sub-category cannot have children (409), and `parent_id` cannot change after create (409). Names are unique among active rows at the same level, case- and accent-insensitive (409).
@@ -235,14 +236,14 @@ Categories and materials are managed lists (migration `120_sku_catalogue_lists`,
   - Archive is refused while active SKUs use the category or sub-category (409 `"<n> active SKU(s) use this …"`). Archiving a top-level category also archives its sub-categories; restoring it does not restore them.
   - Renaming a top-level category rewrites `skus.category` for its SKUs (archived ones included) and the matching `category_account_maps` row in one transaction, without bumping SKU `updated_at`. 409 if another posting entry already has the new name.
 - **Materials:** `GET /api/v1/materials?lifecycle=`, `POST /api/v1/materials` `{name, family}`, `PATCH /api/v1/materials/{id}` `{name?, family?, is_archived?}`. `family` is one of `fabric`, `leather`, `wood`, `stone`, `metal`, `glass`, `woven`, `other`. Names are unique among active rows, accent-insensitive ("Boucle" beside "Bouclé" is 409). Archiving is always allowed: SKUs keep an archived material, but it cannot be newly picked. `sku_count` counts SKUs carrying it as main or other material. Renaming a material rebuilds, in the same transaction, the finish label of every SKU in the team (archived included) whose main material it is and whose `fabric` still equals the label derived from the old name; hand-typed legacy labels are left alone, and SKU `updated_at` is not bumped (the feed sends neither). If a rebuilt label would duplicate another SKU's design and finish, the rename is refused with 409 `"Renaming to '<new>' would give SKUs the same design, colour and material: <REF-A> and <REF-B>. Change one of them first."` and nothing changes.
-- **List permissions:** read any authenticated; create/change `catalogue.mutate`. Every list query also filters `team_id`, on top of RLS. New tenants get the default materials (`DEFAULT_MATERIALS` in `app/models/catalogue_list.py`; migration 120 keeps its own frozen copy, pinned to it by a test) and one top-level category per `CATEGORY_MAPS` name.
+- **List permissions:** read any authenticated; create/change `catalogue.mutate`. Every list query also filters `team_id`, on top of RLS. New tenants get the default materials (`DEFAULT_MATERIALS` in `domain/catalogue_lists.rs`; the baseline migration holds its own frozen copy) and one top-level category per `CATEGORY_MAPS` name.
 - **SKU fields** (`SkuCreate`, `SkuUpdate`, `SkuResponse`): `category_id`, `subcategory_id` (must be a child of `category_id`; the database enforces it, so set or clear both in one flush), `colour_name` (max 64, blank = null), `main_material_id`, `other_material_ids` (ordered, max 20; on update the full new list). Responses add the names: `category`, `subcategory`, `main_material` and `other_materials` (`{id, name, family, is_archived}`). Changing category clears a sub-category that no longer fits. Archived categories and materials already on a SKU stay, and other edits still save.
 - **`skus.category` stays** as a read model and always equals the top-level category's name, so ledger posting, reports, stocktakes and `GET /skus?category=` (case-insensitive exact match) keep reading the string.
 - **`skus.fabric` stays** (not null) as a derived finish label. On create, on any update whose `colour_name` or `main_material_id` differs from the stored value, and on any update that sends `fabric`, it becomes `"{colour_name} {main material name}"` trimmed when either exists, else the sent `fabric`, else `-`. It keeps the `(design, fabric)` unique, purchase order documents, document-intake matching and history working. Resending an unchanged colour or material (including `colour_name: null` on a SKU without one) leaves a backfilled free-text label alone. A material rename rebuilds derived labels (above). The 409 for a duplicate reads `"Another SKU already has this design, colour and material."` The PO PDF and packing sheet label the value `Finish:` and hide `-`.
 - **Deprecated inputs** kept for existing API clients and MCP tools: `category` (a name, resolved case- and accent-insensitively to an active top-level category, as are CSV and document-intake names; unknown → 422 `"Unknown category 'X'. Add it in Settings first."`; disagreeing with `category_id` → 422) and `fabric` (used only while the SKU has neither colour name nor main material). The Firstout UI sends only `category_id` and never `fabric`.
 - **Field errors** on these rules are 422 in FastAPI's own shape (`detail[].loc = ["body", "<field>"]`, every failure of one request together), so the UI maps them like schema errors.
 - **Backfill (migration 120)**: one top-level category per distinct Postgres `lower(btrim(category))` over `skus` and `category_account_maps` (the key the unique index and the old feed use). The spelling kept prefers SKU spellings over map-only ones, then the most active SKUs, then the most SKUs, then byte order; `skus.category` is rewritten to it. Shop section from `SHOP_CATEGORIES` by that key. Main material came from the first of `fabric`, `design`, `name` that names a default material, and colour name from `fabric` with that material word removed, both conservatively: a text naming two materials, a material word next to `faux`, `pu`, `vegan`, `look`, `effect` and similar (no material at all), a colour-capable material followed by a colour word ("Ash Grey": read as a colour), a placeholder fabric, or leftover words that are not colour words or modifiers gave null. Expect SKUs with an empty colour name or main material.
-- **Startup re-link** (`sku_classification.relink_sku_categories`, run per team in `main.py` lifespan after `ensure_category_chart()`): repairs SKUs an older image wrote after migration 120. A SKU whose `skus.category` text matches a top-level category (`lower(btrim())`, active before archived) but whose `category_id` is null or different is re-linked, its text set to the category's spelling, and a sub-category that no longer fits cleared; blank text with a link set clears the link. Text matching no category keeps its wording but loses any stale link (category and sub-category cleared), so it posts through the fallback and is off the shop; nothing is created, and the names are logged as a warning (up to 20). Text that differs from its linked category only by accents is left alone. Idempotent; with nothing to fix it is one query. Repaired rows get a new `updated_at`, so the feed revision moves. The read-only operator check is in [`docs/sku-flow.md`](docs/sku-flow.md#release-order).
+- **Startup re-link** (`sku_classification.relink_sku_categories`, run per team at startup (`application/startup.rs`) after `ensure_category_chart()`): repairs SKUs an older image wrote after migration 120. A SKU whose `skus.category` text matches a top-level category (`lower(btrim())`, active before archived) but whose `category_id` is null or different is re-linked, its text set to the category's spelling, and a sub-category that no longer fits cleared; blank text with a link set clears the link. Text matching no category keeps its wording but loses any stale link (category and sub-category cleared), so it posts through the fallback and is off the shop; nothing is created, and the names are logged as a warning (up to 20). Text that differs from its linked category only by accents is left alone. Idempotent; with nothing to fix it is one query. Repaired rows get a new `updated_at`, so the feed revision moves. The read-only operator check is in [`docs/sku-flow.md`](docs/sku-flow.md#release-order).
 - **Prices:** the customer's `price_classification` selects stockist, wholesale, decorator, or retail ex VAT (S5). Retail is shown including VAT.
 
 ## V2-S9 till
@@ -412,12 +413,12 @@ Stocktake lock at location → 409 `"Location is locked for stocktake"` on hold 
 
 ## Home page widgets
 
-The Home page is a fixed library of twelve widgets that each person arranges for themselves. Code: `services/home_widgets.py`, `services/home_layout.py`, contract `schemas/home_widgets.py`, tests `tests/test_home_widgets.py`. Each widget reuses the definition of the page it summarises; the tests compare the two.
+The Home page is a fixed library of twelve widgets that each person arranges for themselves. Code: `home.rs` in each layer, tests `tests/it/home_widgets.rs`. Each widget reuses the definition of the page it summarises; the tests compare the two.
 
 - **Layout:** `GET/PUT /home/layout` reads and replaces the signed-in person's own page (`home_layouts`, one row per person per business). `widgets: null` is the default page. A stored widget a later release removed, or an invalid Running low rule, is dropped on read, never an error. Not offered to MCP (`ui-preference`).
 - **Needs ordering** (`GET /home/needs-ordering`): see [CONTEXT.md](CONTEXT.md). Sold = unheld lines of open and awaiting-stock sales orders plus open and ready laybys that hold no stock; kit lines count as their BOM components, so a kit is never listed. On hand = positive balances at active showrooms and warehouses less live till and held-sale reservations; on order = `on_order_by_sku_id`. Deposits split each document's amount paid over all its lines by value incl. VAT, to the cent (`split_cents`). Archived products and products this business does not have are skipped.
 - **Running low** (`GET /home/running-low?max_on_hand=&days=&include_do_not_reorder=`): invoiced quantities as on Sales by SKU over the last `days` shop days including today; same on hand as above; a sold kit counts as its components; `days_left = floor(on hand × days / sold)`; a product without a lead time gets 30 days, flagged.
-- **Best sellers** (`GET /home/best-sellers`): `sales_documents` from `services/home_performance.py`, so the same invoices, days and branch rule as `/home/performance`. A location of another business or an archived one is 404.
+- **Best sellers** (`GET /home/best-sellers`): the sales documents of the performance widget, so the same invoices, days and branch rule as `/home/performance`. A location of another business or an archived one is 404.
 - **Orders in progress, Arriving, Stock age:** open sales orders by their delivery (loaded = on the way, packed = packed; delivered ones only wait for an invoice and are left out); open purchase-order lines expected on order date plus the product's lead time (unknown without one; `later_units` beyond eight weeks); the Stock valuation report's rows aged by the last purchase-order receipt, costs null without `stock.cost.view`.
 - **Money owed, Bills to pay, Cash:** the Invoices summary's owing and overdue rules, the Bills summary's owing bills (approved or awaiting approval) and statuses, and live payments by the day paid as on the Payments page.
 - **Shoppers waiting:** the shop sends counts per product, never who, to `PUT /ops-commerce/v1/stock-requests` (service credential like its neighbours; duplicates 422). Each report replaces the one row per business (`storefront_stock_request_reports`); `shoppers_as_of` is null until a shop has reported.
@@ -438,7 +439,7 @@ Endpoints (all under `/api/v1`, authenticated staff):
 - **Categories, materials:** `GET/POST /categories`, `PATCH /categories/{id}`, `GET/POST /materials`, `PATCH /materials/{id}` ([V2-S8](#v2-s8-sku-category-sub-category-materials-and-colour)).
 - **Search:** `GET /search?q=` (header search; at most 20 hits). SKU hits carry `category`, `has_photo`, `photo_version`, `retail_inc_vat`, `available`, `is_kit`, `sell_multiple`, `min_sell_qty`. `%`, `_` and `\` in the term are literal.
 
-**Staff SKU photos** (`GET /skus/{id}/photo?slot=&size=&v=`, any authenticated; `services/stored_image.py`): `size=thumb` (longest edge 160 px) or `card` (640 px) returns a small JPEG made on the first request and kept under the tenant's `derived/` storage prefix; without `size` it is the stored photo. Screens ask for a size; documents and the shop feed use the stored photo. Every SKU response a photo is drawn from carries `photo_version` (null without a photo), which changes when any of the SKU's photos changes. With the current version as `v` the browser keeps the image for a year; otherwise it revalidates with the `ETag`. Versions, ETags and small copies come from the storage key alone, so **a new or replaced photo must be stored under a new key**. The database connection is released before storage is read. `GET /settings/logo` revalidates the same way.
+**Staff SKU photos** (`GET /skus/{id}/photo?slot=&size=&v=`, any authenticated; `application/stored_files.rs`): `size=thumb` (longest edge 160 px) or `card` (640 px) returns a small JPEG made on the first request and kept under the tenant's `derived/` storage prefix; without `size` it is the stored photo. Screens ask for a size; documents and the shop feed use the stored photo. Every SKU response a photo is drawn from carries `photo_version` (null without a photo), which changes when any of the SKU's photos changes. With the current version as `v` the browser keeps the image for a year; otherwise it revalidates with the `ETag`. Versions, ETags and small copies come from the storage key alone, so **a new or replaced photo must be stored under a new key**. The database connection is released before storage is read. `GET /settings/logo` revalidates the same way.
 
 **SKU overview** (`GET /skus/{id}/overview`, any authenticated; archived SKUs return normally): one call for the SKU panel and full view: `sku` (`SkuResponse`), `stock`, `supplier_prices`, `is_kit`, `used_in_kits`, `activity`. Stock figures:
 
@@ -453,9 +454,9 @@ Unit costs (SKU, per location, activity) and supplier prices are null without `s
 
 **SKU workspace** (`POST /record-workspaces/skus/query`, read by any authenticated staff member; behind Catalogue and Stock on hand). Rows (`WorkspaceSkuRow`) carry `on_hand`, `held`, `available`, `on_order` (string quantities), `below_reorder_min` and `stock_locations`. Beyond the text and boolean catalogue fields, filterable and sortable: `on_hand`, `held`, `available`, `on_order`, `retail_inc_vat` (number); `below_reorder_min`, `do_not_reorder`, `is_kit`, `is_sellable` (boolean); `material` and `stocked_at` (`text_any`). Definitions:
 
-- `held` and `on_order` are the SKU overview's figures (`crud/sku_stock_figures.py`).
+- `held` and `on_order` are the SKU overview's figures (`infrastructure/db/sku_stock_figures.rs`).
 - `stocked_at` matches the names of the locations where the SKU has stock above zero (archived locations included, as the By location column shows); `eq` / `ne` are case-insensitive exact names, `ne` also matches SKUs with no stock anywhere.
-- `below_reorder_min` is the reorder list's stock condition (`crud/reorder.py`): `reorder_min` set and every location's signed balance plus on order below it. It ignores `do_not_reorder` and archive state, which the reorder list also excludes, and its on-hand can differ from the row's `on_hand` (positive locations only) when a location is below zero.
+- `below_reorder_min` is the reorder list's stock condition (`infrastructure/db/reorder.rs`): `reorder_min` set and every location's signed balance plus on order below it. It ignores `do_not_reorder` and archive state, which the reorder list also excludes, and its on-hand can differ from the row's `on_hand` (positive locations only) when a location is below zero.
 - Figures are fetched in one bulk query each per page, or once for all candidates when a filter or the sort uses them; costs stay null without `stock.cost.view`.
 
 **Other SKU-creating paths** follow the V2-S8 rules: the PO line create-SKU (`POST /purchase-orders/{id}/lines/{line_id}/sku`, `PoLineSkuCreate` gains the classification fields, `fabric` optional) and document intake (the LLM category hint is matched to an existing category, returned as `category` + `category_id`, or both null).
@@ -512,18 +513,18 @@ Include only `status=received` with both `ordered_at` and `received_at`. Calenda
 
 ## F8 SKU ABC / Pareto criticality
 
-Revenue-based ABC on ex-VAT sales (`InvoiceLine.ex_vat`). **No Alembic.** Credit notes are **not** netted (#545 parity). Any authenticated — no `stock.cost.view`.
+Revenue-based ABC on ex-VAT sales (`InvoiceLine.ex_vat`). Credit notes are **not** netted (#545 parity). Any authenticated — no `stock.cost.view`.
 
 - `GET /api/v1/reports/sku-criticality?from=&to=` + `/csv` — optional `from`/`to` (same aliases as sales-by-sku); default last 12 calendar months through today inclusive.
-- **A class** = cumulative value share ≤ 80% (value band, not top 20% of SKU count). **B** ≤ 95%, else **C**. `hits_50pct_band` marks the first SKU crossing 50% cumulative share. Header: `sku_count_for_50pct`, `sku_count_for_80pct`, `top_sku_share_pct`. Category rollup uses `Sku.category` (`null` → `Uncategorised`). Pure rank logic in `app/services/abc.py`.
+- **A class** = cumulative value share ≤ 80% (value band, not top 20% of SKU count). **B** ≤ 95%, else **C**. `hits_50pct_band` marks the first SKU crossing 50% cumulative share. Header: `sku_count_for_50pct`, `sku_count_for_80pct`, `top_sku_share_pct`. Category rollup uses `Sku.category` (`null` → `Uncategorised`). Pure rank logic in `domain/abc.rs`.
 
 ## F9 multi-location kit pick
 
 Location-scoped (not bin). No email. Reuse `stock.transfer` / `till.sell` / `sales.deliveries` — do **not** invent `picks.mutate`.
 
-**Settings** (`team_settings`, Alembic `036_picks` revises `035_po_lead_timestamps`): `always_prefer_warehouse` (bool, default true), `pick_priority` (JSONB list of location UUID strings, default `[]` = derive). PATCH uses existing `settings.mutate`.
+**Settings** (`team_settings`): `always_prefer_warehouse` (bool, default true), `pick_priority` (JSONB list of location UUID strings, default `[]` = derive). PATCH uses existing `settings.mutate`.
 
-**Allocator** (`app/services/pick_allocator.py`, pure, no DB): walk `pick_priority` if set (skip missing/archived); else warehouse then showroom, `name` ASC within type. `always_prefer_warehouse` drains **all warehouse-type** locations first (not the name “Kramerville”). Never allocate more than on-hand or need. In-transit is already off `on_hand` (F2 dispatch) — no second ATP. Non-warehouse qty while warehouse has leftover the user skipped, or any non-warehouse qty while warehouse is short → `needs_confirm`. Shortfall is `qty_short`.
+**Allocator** (`allocate` in `domain/picks.rs`, pure, no DB): walk `pick_priority` if set (skip missing/archived); else warehouse then showroom, `name` ASC within type. `always_prefer_warehouse` drains **all warehouse-type** locations first (not the name “Kramerville”). Never allocate more than on-hand or need. In-transit is already off `on_hand` (F2 dispatch) — no second ATP. Non-warehouse qty while warehouse has leftover the user skipped, or any non-warehouse qty while warehouse is short → `needs_confirm`. Shortfall is `qty_short`.
 
 **Documents:** `picks` numbered `PCK-0001`; status `draft | confirmed | picking | staged | cancelled`; source `invoice | layby | till | sales_order`. `kit_sku_id` / `kit_qty` nullable (required for BOM parents). Optional `sales_order_line_id` (one active pick per SO line). Lines + allocations. `transfers.pick_id` SET NULL.
 
@@ -693,8 +694,8 @@ Read APIs (any authenticated user; cost fields are null without `stock.cost.view
 | Frontend | https://firstout.co.za |
 
 - **Capacity:** verify live replicas, region, and limits in Railway before changing them.
-- **Deploy blocks:** `apps/firstout/{backend,frontend}/project.json` name the services, health paths and the migration command (`app.commands.release_migrate`, run by Railway before each Release). Both services run CI-built images; Railway does not build from the repo.
-- **Images:** the backend Dockerfile `COPY`s `libs/backend/{core,db,storage}`; build context is the repo root.
+- **Deploy blocks:** `apps/firstout/{backend,frontend}/project.json` name the services, health paths and the migration command (`/app/release`, run by Railway before each Release; [how migrations work](backend/db/README.md)). Both services run CI-built images; Railway does not build from the repo.
+- **Images:** build context is the repo root. The backend image holds the programs `firstout-backend` (its `CMD`), `release` and `operator`. The deploy block has no `startCommand`: a rollback would send it to the previous image.
 - **Auth bootstrap:** on first deploy with empty `users`, seeds owner from `SEED_OWNER_EMAIL` / `SEED_OWNER_PASSWORD` (defaults `owner@example.com` / `change-me-owner`). `SEED_BOOT_FIXTURES` defaults false; set true only to also seed `till@` / `books@` / `warehouse@` / `buyer@example.com`, the storefront system user, and the Walk-in customer. Leave it false on the live API. These records require verified Clerk links and memberships before staff can sign in.
 - **Playground dataset:** use `SEED_PLAYGROUND=true` only with a disposable local database for catalogue / PO / till / books demos. Keep it off in production. See [Playground seed](#playground-seed-disposable-local-demos).
 - **Object storage:** committed notes name the dedicated `firstout-dev` bucket in this project. Verify its current provider binding before any rename; never reuse Marrow `photos` / `photos-dev` or Marrow project buckets. On `firstout-api`: `BUCKET_NAME` / `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` reference `${{firstout-dev.*}}`; `AWS_ENDPOINT_URL_S3` uses the bucket provider’s configured S3 endpoint; `AWS_REGION=auto`. Keep `DATABASE_URL`, the Clerk configuration, and `COOKIE_SECURE` for historical-cookie cleanup. When those AWS vars are unset (local), uploads use `STORAGE_DIR`. Verify the live bucket binding before changing storage configuration.
@@ -776,9 +777,19 @@ Staff can download tax invoices, credit notes and laybys from their document scr
 
 Still out of scope: Marrow, auto-email repeating invoices, Gmail OAuth, unofficial WhatsApp, PSP charges, SARS eFiling, raising replicas above hobby 1.
 
-## Python
+## Rust
 
-`uv --project apps/firstout/backend`. **Never** create a root `uv.lock`. Python 3.11 (`from __future__ import annotations`; `Union[]` / `Optional[]`, not `X | Y`).
+Toolchain: `rust-toolchain.toml`. The crate links libpq and libheif (1.19 or newer): `brew install libpq libheif pkgconf` on macOS, `libpq-dev libheif-dev pkg-config` with the plugins `libheif-plugin-libde265` and `libheif-plugin-dav1d` on Debian or Ubuntu.
+
+```bash
+npx nx run-many -t format-check,lint,test,build -p firstout-backend,firstout-schema
+npx nx run firstout-backend:openapi      # after an API change, then `npm run codegen:api` in frontend/
+npx nx run firstout-backend:image        # builds, migrates and starts the image
+```
+
+- The tests start a PostgreSQL 18 container, `firstout-rs-test-pg`, and keep it. `FIRSTOUT_TEST_DATABASE_URL` names another disposable server instead.
+- `openapi.json` here and in `frontend/` is generated. `tests/it/contract.rs` fails when it is out of date, and compares the API with the last contract of the Python API, a frozen file.
+- Migrations: [`backend/db/README.md`](backend/db/README.md). Commands an operator runs by hand: `operator --help` (`cargo run --bin operator`, or `/app/operator` in the image).
 
 ## PRs
 

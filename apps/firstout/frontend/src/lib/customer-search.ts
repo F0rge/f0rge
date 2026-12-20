@@ -1,6 +1,6 @@
 import type { CustomerCrm } from "@/lib/api";
 
-/** Mirrors apps/firstout/backend/app/services/customer_match.py */
+/** Mirrors apps/firstout/backend/src/domain/customer_match.rs */
 export const CUSTOMER_SEARCH_PLACEHOLDER = "Search by name, email or cell";
 
 const NON_DIGIT = /\D+/g;

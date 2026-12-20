@@ -22,7 +22,7 @@ import { rowOptions } from "@/lib/record-workspace";
 const labelled = (labels: Record<string, string>): WorkspaceOption[] =>
   Object.entries(labels).map(([value, label]) => ({ value, label }));
 
-/** `_bucket_label` in backend/app/services/reports.py. */
+/** The bucket labels of backend/src/domain/reports.rs. */
 const AGED_BUCKET_LABELS: Record<string, string> = {
   current: "Current",
   "1-30": "1–30 days",

@@ -95,7 +95,7 @@ unpriced member stays off the shop, as before. If a group's qualifying members
 map to different shop categories, the group takes the category of its first
 qualifying member by SKU code, so every variant of one product shares one
 category. The mapping lives in Firstout (`SHOP_CATEGORIES` in
-`apps/firstout/backend/app/crud/ops_commerce.py`), and Firstout's database
+`apps/firstout/backend/src/domain/shop_categories.rs`), and Firstout's database
 matches the category against it.
 
 Each product carries `shop_category`. The sync puts the product in that Medusa

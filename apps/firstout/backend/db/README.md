@@ -1,7 +1,7 @@
 # Firstout database migrations (Diesel)
 
 `migrations/00000000000000_baseline/up.sql` creates an empty Firstout database that is identical to
-what the Python release (`app/commands/release_migrate.py`) built at Alembic head `153_home_page`:
+what the last Python release (tag `firstout-last-python`) built at Alembic head `153_home_page`:
 tables, constraints, indexes, the `citext` and `pg_trgm` extensions, three trigger functions and
 their triggers, the `organisation_isolation` policies, and the reference rows the Alembic chain
 inserts (home team, locations and floor bins, chart of accounts, category maps, SKU categories,
@@ -69,7 +69,10 @@ without an operator. Never edit a released migration. A new table goes into `GRA
 `src/infrastructure/db/migrations.rs`.
 
 **Going back.** Until the first migration after the baseline, the last Python image works on a
-handed-over database unchanged. After it, go back to an earlier Rust image only: Python's release does
+handed-over database unchanged. By hand: stop `firstout-api` on Railway, because two versions must not
+write at once, then run the tag's own workflow, which knows the Python image's commands:
+`gh workflow run cd.yml --ref firstout-last-python -f app=firstout -f commit=<full sha of the tag>`.
+From `main` it fails and Rust stays, because `main` sends `/app/release` to an image without it. After it, go back to an earlier Rust image only: Python's release does
 not look at Diesel's table, so it answers `ok` on a schema it does not know. While Python serves, add
 no Alembic revision. If one was needed, the next section is the way out.
 
@@ -78,9 +81,7 @@ RLS is already active on the other tables, enable and force it too.
 
 ## If Alembic gained a revision
 
-There are two cases, with one recipe. Before the cutover, the test
-`the_baseline_stands_for_the_last_alembic_revision` fails. After a fallback to Python that added a
-revision, every Rust release answers `"Alembic changed this database after the handoff"`. The database
+This happens only after a fallback to Python that added a revision. Every Rust release then answers `"Alembic changed this database after the handoff"`. The database
 is undamaged and Python keeps serving. Do not edit either version table and do not drop Diesel's: the
 release then refuses for another reason. Bring the baseline up to that revision instead.
 
@@ -100,6 +101,8 @@ Run everything in one shell, from `apps/firstout/backend`, with PostgreSQL 18's 
 
    It must print exactly `diesel|00000000000000` and `alembic|154_example`. **Stop if there is another
    Diesel version**: Python then changed a schema it did not know, and this recipe does not cover that.
+   If it prints `alembic|153_home_page`, Python never released the revision: release that Python commit
+   first, or leave the revision out of the new baseline.
 
 2. Let the Python that has the revision build the reference, and print the revision's SQL:
 
@@ -127,14 +130,19 @@ Run everything in one shell, from `apps/firstout/backend`, with PostgreSQL 18's 
      `shasum -a 256 db/migrations/00000000000000_baseline/up.sql`;
    - `src/infrastructure/db/migrations.rs`: a new table goes into `GRANTED_TABLES`.
 
-4. Build the new baseline, rewrite `schema.rs` and compare. The comparison must print nothing. If the
-   revision also writes rows, compare those tables by hand.
+4. Build the new baseline, rewrite `schema.rs` and compare. Both comparisons must print nothing. The
+   second finds a missing row. It does not see a link to the wrong row, because all IDs look alike.
 
    ```bash
    DATABASE_URL=$SCRATCH/firstout_baseline diesel migration run
    schema() { pg_dump --schema-only --no-owner --no-privileges --exclude-table=public.alembic_version \
      --exclude-table=public.__diesel_schema_migrations "$SCRATCH/$1" | grep -vE '^\\(un)?restrict '; }
    diff <(schema firstout_cd_test_reference) <(schema firstout_baseline)
+   rows() { pg_dump --data-only --column-inserts --exclude-table=public.alembic_version \
+     --exclude-table=public.__diesel_schema_migrations --exclude-table=public.release_migration_receipts \
+     "$SCRATCH/$1" 2>/dev/null | grep '^INSERT' |
+     sed -E "s/'[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9:.]+(\+00)?'/TIME/g; s/'[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}'/ID/g" | LC_ALL=C sort; }
+   diff <(rows firstout_cd_test_reference) <(rows firstout_baseline)
    ```
 
 5. Run `cargo test`, clean up, and merge. The release prints `"adopted_revision":null`,
