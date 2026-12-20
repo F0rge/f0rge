@@ -332,3 +332,66 @@ async fn test_catalogue_fails_closed() {
             .await;
     }
 }
+
+#[actix_web::test]
+async fn cancel_checks_token_team_even_when_the_draft_is_visible() {
+    use firstout_backend::{
+        application::{mcp_domains, transfers},
+        domain::error::{Error, Kind},
+    };
+
+    let shop = Warehouse::new().await;
+    let team = shop.app.team_id();
+    let user = owner_id(&shop.app).parse().unwrap();
+    let mismatched = shop.app.add_team("mcp-token-other-team");
+    let plain = shop.staff_draft(1).await;
+    let linked = shop.staff_draft(1).await;
+    shop.link_to_a_pick(&linked);
+    let large = shop.staff_draft(51).await;
+    let inventory = shop.on_hand(&shop.source);
+    let plain_id = plain.parse().unwrap();
+    let assert_refusal = |error: Error, expected, message: &str| {
+        let Error::Refused(error) = error else {
+            panic!("expected a typed MCP domain refusal");
+        };
+        assert_eq!(error.kind, expected);
+        assert_eq!(error.detail, message);
+    };
+
+    shop.app.tx(|tx| {
+        // This transaction can see the target even though the token disagrees with it.
+        assert_eq!(transfers::get(tx, plain_id, user)?.id, plain_id);
+        for (error, kind, message) in [
+            (
+                mcp_domains::cancel_draft(tx, mismatched, plain_id).unwrap_err(),
+                Kind::NotFound,
+                "Transfer not found",
+            ),
+            (
+                mcp_domains::dispatch(tx, team, user, linked.parse().unwrap()).unwrap_err(),
+                Kind::Conflict,
+                "Complete transfers linked to a pick in the warehouse",
+            ),
+            (
+                mcp_domains::dispatch(tx, team, user, large.parse().unwrap()).unwrap_err(),
+                Kind::Validation,
+                "Process transfers with more than 50 lines in the warehouse",
+            ),
+        ] {
+            assert_refusal(error, kind, message);
+        }
+        Ok(())
+    });
+    assert_eq!(shop.status(&plain), "draft");
+    assert_eq!(shop.status(&linked), "draft");
+    assert_eq!(shop.status(&large), "draft");
+    assert_eq!(shop.on_hand(&shop.source), inventory);
+
+    let cancelled = shop
+        .app
+        .tx(|tx| mcp_domains::cancel_draft(tx, team, plain_id));
+    assert_eq!(cancelled["transfer_id"], plain);
+    assert_eq!(cancelled["status"], "cancelled");
+    assert_eq!(shop.status(&plain), "cancelled");
+    assert_eq!(shop.on_hand(&shop.source), inventory);
+}

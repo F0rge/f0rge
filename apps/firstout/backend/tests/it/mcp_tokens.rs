@@ -459,3 +459,220 @@ async fn test_discovery_paging_and_runners_follow_current_membership() {
     assert_eq!(history[0]["action_name"], name);
     assert_eq!(history[0]["result"], "denied");
 }
+
+#[actix_web::test]
+async fn streamable_http_reaches_both_protocols_through_a_loopback_socket() {
+    use std::{net::TcpListener, time::Duration};
+
+    let (app, businesses) = fixture().await;
+    let staff = businesses.staff(&app, 0, 0);
+    let issued = issue(&staff, "Loopback fixture", 30).await.expect(201);
+    let secret = text(&issued["secret"]);
+    let state = app.state().clone();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let endpoint = format!("http://{}/mcp", listener.local_addr().unwrap());
+    let server = HttpServer::new(move || firstout_backend::app::create(state.clone()))
+        .workers(1)
+        .listen(listener)
+        .unwrap()
+        .run();
+    let handle = server.handle();
+    let worker = actix_web::rt::spawn(server);
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(8))
+        .build()
+        .unwrap();
+    let request = |method| {
+        client
+            .request(method, &endpoint)
+            .header("Host", "localhost:8003")
+            .bearer_auth(secret)
+    };
+    let post = || request(reqwest::Method::POST).header("Accept", "application/json");
+    let rpc = |method: &str, params: Value| json!({"jsonrpc":"2.0","id":9,"method":method,"params":params});
+
+    let hello = post().json(&rpc("initialize", json!({
+        "protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"fixture","version":"1"},
+    }))).send().await.unwrap();
+    assert_eq!(hello.status(), 200);
+    assert!(hello.headers().get("mcp-session-id").is_none());
+    assert_eq!(hello.headers()["content-type"], "application/json");
+    let hello: Value = hello.json().await.unwrap();
+    assert_eq!(hello["result"]["protocolVersion"], "2025-11-25");
+    assert_eq!(
+        hello["result"]["serverInfo"],
+        json!({"name":"Firstout","version":""})
+    );
+    let modern_discover = || {
+        post()
+            .header("Mcp-Protocol-Version", MODERN)
+            .header("Mcp-Method", "server/discover")
+    };
+    let incomplete = modern_discover()
+        .json(&rpc(
+            "server/discover",
+            json!({"_meta":{"io.modelcontextprotocol/protocolVersion":MODERN}}),
+        ))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(incomplete.status(), 400);
+    let discovered = modern_discover()
+        .json(&rpc("server/discover", json!({"_meta":mcp::modern_meta()})))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(discovered.status(), 200);
+    let discovered: Value = discovered.json().await.unwrap();
+    assert_eq!(discovered["result"]["supportedVersions"], json!([MODERN]));
+
+    let tools: Value = post()
+        .json(&rpc("tools/list", json!({})))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(tools["result"]["tools"].as_array().unwrap().len(), 4);
+    let unknown: Value = post()
+        .json(&rpc("nope/nope", json!({})))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(unknown["error"]["code"], -32601);
+
+    let call = rpc(
+        "tools/call",
+        json!({"name":"run_read","arguments":{"action":"home_summary","arguments":{}}}),
+    );
+    let summary: Value = post()
+        .json(&call)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(summary["result"]["isError"], false);
+    assert!(
+        summary["result"]["structuredContent"]
+            .get("on_hand_qty")
+            .is_some()
+    );
+    let refused = rpc(
+        "tools/call",
+        json!({"name":"run_read","arguments":{"action":"create_token","arguments":{}}}),
+    );
+    let denied: Value = post()
+        .json(&refused)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(denied["result"]["isError"], true);
+    assert!(text(&denied["result"]["content"][0]["text"]).contains("unavailable"));
+
+    let malformed = rpc(
+        "tools/call",
+        json!({
+            "name":"run_write", "arguments":{"action":"create_supplier","arguments":{},"request_id":"x"},
+        }),
+    );
+    let malformed: Value = post()
+        .json(&malformed)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let message = text(&malformed["result"]["content"][0]["text"]);
+    assert_eq!(malformed["result"]["isError"], true);
+    assert!(message.starts_with(
+        "Error executing tool run_write: 1 validation error for run_writeArguments\nrequest_id\n"
+    ));
+    assert!(message.contains("[type=uuid_parsing, input_value='x', input_type=str]"));
+
+    let invalid = client
+        .post(&endpoint)
+        .header("Host", "localhost:8003")
+        .bearer_auth("invalid-fixture")
+        .json(&call)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(invalid.status(), 401);
+    assert_eq!(
+        invalid.headers()["www-authenticate"],
+        r#"Bearer error="invalid_token", error_description="Authentication required""#
+    );
+    let foreign_host = client
+        .post(&endpoint)
+        .header("Host", "example.org")
+        .bearer_auth(secret)
+        .json(&call)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(foreign_host.status(), 421);
+    let foreign_origin = post()
+        .header("Origin", "https://example.org")
+        .json(&call)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(foreign_origin.status(), 403);
+    let too_large = post()
+        .header("Content-Type", "application/json")
+        .body("x".repeat(65_537))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(too_large.status(), 413);
+    let deleted = request(reqwest::Method::DELETE).send().await.unwrap();
+    assert_eq!(deleted.status(), 405);
+    let deleted: Value = deleted.json().await.unwrap();
+    assert_eq!(
+        deleted["error"]["message"],
+        "Method Not Allowed: Session termination not supported"
+    );
+    let notified = post()
+        .json(&json!({"jsonrpc":"2.0","method":"notifications/initialized"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(notified.status(), 202);
+    let mut stream = request(reqwest::Method::GET)
+        .header("Accept", "text/event-stream")
+        .timeout(Duration::from_secs(19))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(stream.status(), 200);
+    assert!(
+        stream.headers()["content-type"]
+            .to_str()
+            .unwrap()
+            .starts_with("text/event-stream")
+    );
+    assert_eq!(stream.headers()["cache-control"], "no-cache, no-transform");
+    let keep_alive = stream.chunk().await.unwrap().unwrap();
+    assert!(keep_alive.starts_with(b": ping"));
+    drop(stream);
+    let modern_get = request(reqwest::Method::GET)
+        .header("Accept", "text/event-stream")
+        .header("Mcp-Protocol-Version", MODERN)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(modern_get.status(), 405);
+    assert_eq!(modern_get.headers()["allow"], "POST");
+    handle.stop(false).await;
+    worker.await.unwrap().unwrap();
+}
