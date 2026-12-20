@@ -321,6 +321,17 @@ export async function firstoutTransition({
           throw new Error(`${record.service.name}: frontend changed after confirming removal of ${beforeId}`);
       }
 
+      // A retry can fail while the original frontend is still serving the
+      // requested image. An identical patch would never create a new ID.
+      const latest = now.deployment ?? record.candidate;
+      if (restore && record === web && record.candidate?.id === beforeId &&
+          FAILED.includes(latest.status) && record.current === commit &&
+          record.target.digests.includes(record.observed) && record.target.digests.includes(latest.meta?.imageDigest) &&
+          sameConfig(record.config, expected) && sameConfig(deploymentConfig(latest), expected) && originalActive(record, now)) {
+        log(`${record.service.name}: verified original deployment ${record.deployment.id} after failed retry ${beforeId}`);
+        return;
+      }
+
       // Patching identical settings does not start a deployment. Retry only a
       // proven failed rolling target, or the exact original with migrations off.
       const retryFailed = !restore && !crossing && now.image === image && SETTLED.includes(now.deployment?.status);
@@ -414,7 +425,7 @@ export async function firstoutTransition({
       if (record === web) frontendUncertain = false;
       if (!crossing && record.current === commit && record.target.digests.includes(record.observed) &&
           record.state.deployment.id === record.deployment.id) {
-        log(`${record.service.name}: verified previous deployment ${record.deployment.id} already on ${record.target.image}`);
+        log(`${record.service.name}: verified ${record.target.image} against serving digest ${record.observed}, configured source ${record.state.image}`);
         continue;
       }
       touched.push(record);

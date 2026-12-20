@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { isDeepStrictEqual } from 'node:util';
 import { deploy } from './deploy.mjs';
 import { mainRevisions, manifestDigests } from './firstout-transition.mjs';
 
@@ -25,7 +26,7 @@ function rehearsal({
   fault = () => undefined, outcome = () => 'SUCCESS', missing, ready = {}, activeMismatch,
   approved = PY, apiReplicas = 1, pinnedFrom = false, priorMigrations = [], legacyPolicy = BASELINE,
   digestMismatch, noTransitionApproval, forbidActive, attempt = '1', retiredCandidate = false,
-  latestAttempt, wrongRegistryCommit, webFrom = from, noOpPatch = false, head = to,
+  latestAttempt, latestService = 'api', wrongRegistryCommit, webFrom = from, noOpPatch = false, head = to,
   retirementProof = 'exact', reportDigest = digest, indexed = [], tagsUnavailable = false,
 } = {}) {
   const traces = [];
@@ -50,7 +51,7 @@ function rehearsal({
     const service = services[id];
     const commit = config.source.image.match(/:([a-f0-9]{40})(?:@|$)/)[1];
     if (kind === 'patch' && noOpPatch && service.source.image === config.source.image &&
-        JSON.stringify(service.deploy) === JSON.stringify(config.deploy)) return service.latestDeployment;
+        isDeepStrictEqual(service.deploy, config.deploy)) return service.latestDeployment;
     const status = outcome(id, commit, kind);
     const deployment = {
       id: `${id}-${++next}`, status, deploymentStopped: false,
@@ -79,14 +80,17 @@ function rehearsal({
   let retireOnRead;
   let retiredId;
   if (latestAttempt) {
-    const deploy = noOpPatch ? { preDeployCommand: ['/app/release'], startCommand: null, healthcheckPath: '/api/v1/ready' } : services.api.deploy;
+    const service = services[latestService];
+    const deploy = noOpPatch && latestService === 'api'
+      ? { preDeployCommand: ['/app/release'], startCommand: null, healthcheckPath: '/api/v1/ready' }
+      : service.deploy;
     const deployment = {
-      id: 'api-terminal', status: latestAttempt, deploymentStopped: false,
-      meta: { imageDigest: reportDigest('api', NEXT), serviceManifest: { deploy } },
+      id: `${latestService}-terminal`, status: latestAttempt, deploymentStopped: false,
+      meta: { imageDigest: reportDigest(latestService, NEXT), serviceManifest: { deploy } },
     };
-    services.api.deploy = deploy;
-    services.api.source.image = ref('api', NEXT);
-    services.api.latestDeployment = deployment;
+    service.deploy = deploy;
+    service.source.image = ref(latestService, NEXT);
+    service.latestDeployment = deployment;
     records.set(deployment.id, deployment);
   }
   if (activeMismatch) services.api.activeDeployments[0] = { ...services.api.latestDeployment, id: 'foreign-active' };
@@ -433,6 +437,44 @@ test('rolling: a failed frontend after deliberate retry restores both snapshots 
   assert.deepEqual(sim.traces.findLast(patch('web', RUST)).deploy.preDeployCommand, []);
   assert.deepEqual(sim.running('api'), [digest('api', RUST)]);
   assert.deepEqual(sim.running('web'), [digest('web', RUST)]);
+});
+
+test('rolling: a failed frontend retry restores the API even if the original already serves the target', async () => {
+  for (const webFrom of [NEXT, RUST]) {
+    const sim = rehearsal({
+      from: RUST, webFrom, to: NEXT, latestAttempt: 'FAILED', latestService: 'web',
+      pinnedFrom: true, noOpPatch: true, priorMigrations: ['/app/release'],
+      outcome: (id, _, kind) => id === 'web' && kind === 'redeploy' ? 'FAILED' : 'SUCCESS',
+    });
+    await assert.rejects(sim.result, /previous deployments verified/);
+    assert.deepEqual(sim.traces[1], { kind: 'redeploy', id: 'web-terminal' });
+    assert.equal(sim.traces.filter((m) => m.kind === 'patch' && m.id === 'web').length, webFrom === NEXT ? 0 : 1);
+    assert.deepEqual(sim.traces.findLast(patch('api', RUST)).deploy.preDeployCommand, []);
+    assert.deepEqual(sim.running('api'), [digest('api', RUST)]);
+    assert.deepEqual(sim.running('web'), [digest('web', webFrom)]);
+  }
+});
+
+test('rolling: an unresolved same-image frontend retry keeps the new API in place', async () => {
+  for (const status of ['DEPLOYING', 'CRASHED']) {
+    const sim = rehearsal({
+      from: RUST, webFrom: NEXT, to: NEXT, latestAttempt: 'FAILED', latestService: 'web',
+      pinnedFrom: true, noOpPatch: true,
+      outcome: (id) => id === 'web' ? status : 'SUCCESS',
+    });
+    await assert.rejects(sim.result, /recovery incomplete/);
+    assert.equal(sim.traces.filter(patch('api', RUST)).length, 0);
+    assert.deepEqual(sim.running('api'), [digest('api', NEXT)]);
+  }
+});
+
+test('rolling: a verified serving child does not imply the configured tag is pinned', async () => {
+  const sim = rehearsal({ from: RUST, to: RUST, indexed: [RUST], reportDigest: child });
+  await sim.result;
+  assert.deepEqual(sim.traces, []);
+  for (const id of ['api', 'web']) {
+    assert.ok(sim.logs.some((line) => line.includes(child(id, RUST)) && line.endsWith(`source ${image(id, RUST)}`)));
+  }
 });
 
 test('rolling: unbound retry does not repeat the redeploy or claim the old pair was restored', async () => {
