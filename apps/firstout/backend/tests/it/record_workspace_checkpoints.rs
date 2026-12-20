@@ -266,6 +266,8 @@ async fn workspace_precommit_refusal_rolls_back_one_item_and_replays_both_outcom
     assert_eq!(result["succeeded"], json!([accepted]));
     assert_eq!(result["failed"].as_array().unwrap().len(), 1);
     assert_eq!(result["failed"][0]["id"], refused);
+    let reason = "Record is linked to other data or violates a constraint";
+    assert_eq!(result["failed"][0]["reason"], reason);
     assert_eq!(result["replayed"], false);
     assert_eq!(column(&app, "customers", "is_archived", &refused), "false");
     assert_eq!(column(&app, "customers", "is_archived", &accepted), "true");
@@ -280,6 +282,22 @@ async fn workspace_precommit_refusal_rolls_back_one_item_and_replays_both_outcom
     assert_eq!(replay["replayed"], true);
     assert_eq!(replay["succeeded"], result["succeeded"]);
     assert_eq!(replay["failed"], result["failed"]);
+    assert_eq!(replay["failed"][0]["reason"], reason);
+
+    // Direct edits translate integrity errors. Archiving leaves that to its caller.
+    let customer = format!("/api/v1/customers/{refused}");
+    let archive = owner
+        .patch(&format!("{customer}/archive"), json!({"is_archived": true}))
+        .await;
+    assert_eq!(archive.status(), 500);
+    let edit = owner
+        .patch(&customer, json!({"name":"Refused new name"}))
+        .await
+        .expect(409);
+    assert_eq!(edit["detail"], "Customer could not be updated");
+    let stored = owner.get(&customer).await.expect(200);
+    assert_eq!(stored["name"], "Reject write before commit");
+    assert_eq!(stored["is_archived"], false);
 }
 
 #[actix_web::test]
@@ -327,4 +345,58 @@ async fn nested_customer_and_price_list_mutations_keep_the_callers_rollback() {
         assert_eq!(column(&app, table, "name", record), "Checkpoint original");
         assert_eq!(column(&app, table, "is_archived", record), "false");
     }
+}
+
+#[actix_web::test]
+async fn workspace_customer_archive_succeeds_when_the_committed_customer_becomes_invisible() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let record = insert(
+        &app,
+        "customers",
+        json!({"name":"Workspace committed response failure"}),
+    );
+    let review = prepare(
+        &owner,
+        "customers",
+        json!({"ids":[record], "action":"archive"}),
+    )
+    .await;
+    assert_eq!(review["eligible_count"], 1);
+
+    // Keep the write and its RETURNING row visible. The next transaction's reload sees
+    // "Customer not found", a domain refusal, after the success is already durable.
+    app.admin()
+        .batch_execute(
+            "CREATE TABLE workspace_test_archived (customer_id uuid PRIMARY KEY);
+             GRANT SELECT ON workspace_test_archived TO fo_test_app;
+             CREATE FUNCTION workspace_test_mark_archived() RETURNS trigger LANGUAGE plpgsql
+             SECURITY DEFINER SET search_path = pg_catalog, public AS $$
+             BEGIN INSERT INTO workspace_test_archived VALUES (NEW.id); RETURN NEW; END $$;
+             CREATE TRIGGER workspace_test_mark_archived AFTER UPDATE ON customers
+                 FOR EACH ROW WHEN (NEW.is_archived) EXECUTE FUNCTION workspace_test_mark_archived();
+             CREATE POLICY workspace_test_hide_archived ON customers AS RESTRICTIVE
+                 FOR SELECT TO fo_test_app USING (
+                     NOT EXISTS (SELECT FROM workspace_test_archived WHERE customer_id = customers.id)
+                 );",
+        )
+        .unwrap();
+
+    let request = Uuid::new_v4();
+    let body = json!({"preflight_token":review["preflight_token"], "request_id":request});
+    let path = format!("{WORKSPACES}/customers/execute");
+    let result = owner.post(&path, body.clone()).await.expect(200);
+    assert_eq!(result["replayed"], false);
+    assert_eq!(result["succeeded"], json!([record]));
+    assert_eq!(result["failed"], json!([]));
+    let customer = format!("/api/v1/customers/{record}");
+    assert_eq!(owner.get(&customer).await.status(), 404);
+    app.admin()
+        .batch_execute("DROP POLICY workspace_test_hide_archived ON customers")
+        .unwrap();
+    assert_eq!(owner.get(&customer).await.expect(200)["is_archived"], true);
+    let replay = owner.post(&path, body).await.expect(200);
+    assert_eq!(replay["replayed"], true);
+    assert_eq!(replay["succeeded"], result["succeeded"]);
+    assert_eq!(replay["failed"], json!([]));
 }

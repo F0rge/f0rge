@@ -128,11 +128,16 @@ pub fn require_change_permissions(tx: &Tx<'_>, change: &CustomerChange) -> Resul
 
 pub fn set_archived(tx: &mut Tx<'_>, id: Uuid, is_archived: bool) -> Result<CustomerAccount> {
     let before = find(tx, id)?;
-    let customer = Customer {
-        is_archived,
-        ..before.clone()
-    };
-    save(tx, &before, customer)?;
+    if before.is_archived != is_archived {
+        // Only profile edits translate constraint failures to customer conflicts.
+        // Leave the original archive error for the workspace's per-record receipt.
+        let customer = Customer {
+            is_archived,
+            ..before.clone()
+        };
+        let now = tx.now();
+        customers::save(tx, &before, &customer, now)?;
+    }
     tx.checkpoint()?;
     get(tx, id)
 }
