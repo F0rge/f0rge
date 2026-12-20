@@ -51,7 +51,7 @@ gh workflow run cd.yml --ref main -f app=<app> -f commit=<sha>
 
 Use it for Marrow, DasKasas or Environment Monitor. `<sha>` is a full commit that CI built on `main`; the run fails if any of the App's Artifacts is missing at that commit. Check that the commit's `merge-gate` passed: the run does not. The App's GitHub environment holds its tokens and shows its deploy history.
 
-Firstout manual Rust releases also require `api_digest` and `frontend_digest` for the reviewed image pair. Automatic Firstout releases use the digests from the same CI attempt. Firstout resolves active deployments and target Artifacts by immutable registry digest. For cutover and Python recovery, follow [the database runbook](../../apps/firstout/backend/db/README.md#going-back-to-python).
+Firstout manual Rust releases also require `api_digest` and `frontend_digest` for the reviewed image pair. Automatic Firstout releases use the digests recorded by both image pushes in the same CI attempt. A failed-jobs-only rerun can lack those receipts and stop before provider access. An ordinary Rust full rerun rebuilds both images and records its own pair. Firstout resolves active deployments and target Artifacts by immutable registry digest. That Firstout-only departure from P-046 is pending review. For cutover and Python recovery, follow [the database runbook](../../apps/firstout/backend/db/README.md#firstout-cutover).
 
 An ordinary manual release of an older image runs the older image's migrations against the newer schema. If that fails, the Release fails and each service is put back on the image it ran before.
 
