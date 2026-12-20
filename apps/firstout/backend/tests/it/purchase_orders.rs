@@ -287,6 +287,17 @@ async fn landing_rounds_once_on_the_way_to_storage() {
     }
 }
 
+const PURCHASE_ORDER_ROUTE: &str = "/api/v1/purchase-orders/{po_id}";
+const LAND_PURCHASE_ORDER_ROUTE: &str = "/api/v1/purchase-orders/{po_id}/land";
+
+fn record_response_decimal(method: &str, path: &str, status: u16, pointer: &str, body: &Value) {
+    let value = body.pointer(pointer).unwrap();
+    eprintln!(
+        "response-money-sample {}",
+        json!({"method":method, "path":path, "status":status, "pointer":pointer, "value":value})
+    );
+}
+
 #[actix_web::test]
 async fn purchase_order_create_and_edit_keep_legacy_price_spelling() {
     let app = TestApp::new().await;
@@ -319,6 +330,11 @@ async fn purchase_order_create_and_edit_keep_legacy_price_spelling() {
     assert_eq!(single["lines"][0]["factory_unit_amount"], "2E+2");
     let stored = owner.get(&order_path(&single)).await.expect(200);
     assert_eq!(stored["lines"][0]["factory_unit_amount"], "200.0000");
+    assert_eq!(single["lines"][0]["unit_cost_zar"], Value::Null);
+    let price = "/lines/0/factory_unit_amount";
+    record_response_decimal("post", path, 201, price, &single);
+    record_response_decimal("post", path, 201, "/lines/0/unit_cost_zar", &single);
+    record_response_decimal("get", PURCHASE_ORDER_ROUTE, 200, price, &stored);
 
     let lines = json!([
         order_line(&first, 2, "10.00"),
@@ -1197,6 +1213,9 @@ async fn landing_fx_reply_preserves_the_bill_amount_exponents() {
         let line = &fresh["lines"][0];
         assert_eq!(landed["lines"][0]["unit_cost_zar"], expected, "{amount}");
         assert_eq!(line["unit_cost_zar"], "3000000.0000");
+        let cost = "/lines/0/unit_cost_zar";
+        record_response_decimal("post", LAND_PURCHASE_ORDER_ROUTE, 200, cost, &landed);
+        record_response_decimal("get", PURCHASE_ORDER_ROUTE, 200, cost, &fresh);
         for bill in list(&fresh["bills"]) {
             assert_eq!(bill["amount"], "1000000.0000");
         }
@@ -1484,14 +1503,10 @@ async fn check_wide_landing_form(case: WideLandingFormCase) {
         row(&read["bills"], "invoice_number", "WIDTH-FORM-FACTORY")["amount"],
         case.stored_factory,
     );
-    eprintln!(
-        "multipart POST fx={} cost={} GET fx={} cost={} factory={}",
-        reply["fx_to_zar"],
-        reply["lines"][0]["unit_cost_zar"],
-        read["fx_to_zar"],
-        read["lines"][0]["unit_cost_zar"],
-        case.stored_factory,
-    );
+    for pointer in ["/fx_to_zar", "/lines/0/unit_cost_zar"] {
+        record_response_decimal("post", LAND_PURCHASE_ORDER_ROUTE, 200, pointer, &reply);
+        record_response_decimal("get", PURCHASE_ORDER_ROUTE, 200, pointer, &read);
+    }
     assert_linked_cost_audit(&app, &order, &read["lines"][0], "land", case.stored_cost);
     let location = app.location_id(&owner, "Kramerville").await;
     receive_order(&owner, &order, &location).await.expect(200);

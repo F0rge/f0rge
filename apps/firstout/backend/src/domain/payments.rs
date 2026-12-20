@@ -339,7 +339,7 @@ pub struct PaymentResponse {
     pub bank_account_code: Option<String>,
     pub party_id: Option<Uuid>,
     pub allocations: Vec<PaymentAllocationResponse>,
-    #[schema(value_type = crate::domain::money::DecimalText, inline)]
+    #[schema(value_type = String, pattern = r"^(?!^[-+.]*$)[+-]?0*\d*\.?\d*$", default = "0")]
     pub amount_on_account: Decimal,
     pub party_name: Option<String>,
     pub document_number: Option<String>,

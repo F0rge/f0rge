@@ -87,9 +87,9 @@ pub struct BalanceSheetReport {
     pub total_liabilities_zar: Decimal,
     pub equity: Vec<BalanceSheetLine>,
     pub financial_year_start: Option<NaiveDate>,
-    #[schema(value_type = crate::domain::money::DecimalText, inline)]
+    #[schema(value_type = String, pattern = r"^(?!^[-+.]*$)[+-]?0*\d*\.?\d*$", default = "0")]
     pub profit_this_year_zar: Decimal,
-    #[schema(value_type = crate::domain::money::DecimalText, inline)]
+    #[schema(value_type = String, pattern = r"^(?!^[-+.]*$)[+-]?0*\d*\.?\d*$", default = "0")]
     pub profit_earlier_years_zar: Decimal,
 }
 

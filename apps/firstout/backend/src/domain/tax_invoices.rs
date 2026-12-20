@@ -359,7 +359,7 @@ pub struct InvoiceListItem {
     pub amount_paid: Decimal,
     /// Credit notes against the invoice. The balance is the total less what was paid and
     /// credited, and negative when the customer is in credit.
-    #[schema(value_type = String, pattern = r"^(?!^[-+.]*$)[+-]?0*\d*\.?\d*$")]
+    #[schema(value_type = String, pattern = r"^(?!^[-+.]*$)[+-]?0*\d*\.?\d*$", default = "0")]
     pub amount_credited: Decimal,
     #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub balance: Decimal,
@@ -460,7 +460,7 @@ pub struct InvoiceResponse {
     pub amount_paid: Decimal,
     /// Credit notes against the invoice. The balance is the total less what was paid and
     /// credited, and negative when the customer is in credit.
-    #[schema(value_type = String, pattern = r"^(?!^[-+.]*$)[+-]?0*\d*\.?\d*$")]
+    #[schema(value_type = String, pattern = r"^(?!^[-+.]*$)[+-]?0*\d*\.?\d*$", default = "0")]
     pub amount_credited: Decimal,
     #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub balance: Decimal,

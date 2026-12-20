@@ -110,7 +110,7 @@ pub struct VatControl {
     #[schema(value_type = crate::domain::money::DecimalText, inline)]
     pub sales_difference: Decimal,
     #[serde(default = "zero_vat")]
-    #[schema(value_type = crate::domain::money::DecimalText, inline)]
+    #[schema(value_type = String, pattern = r"^(?!^[-+.]*$)[+-]?0*\d*\.?\d*$", default = "0.00")]
     pub timing: Decimal,
     pub purchases: Vec<VatControlEntry>,
     #[serde(default)]
