@@ -760,3 +760,105 @@ async fn selected_lines_are_checked_in_the_order_of_the_request() {
     }
     assert_eq!(count_rows(&paid.app, "ops_commerce_refunds"), 0);
 }
+
+#[actix_web::test]
+async fn later_refund_delivery_finishes_release_when_the_original_worker_has_not() {
+    use super::ops_commerce_orders::StorefrontPause;
+
+    let paid = Paid::mixed().await;
+    let partial = paid
+        .ask(&paid.owner, json!({"amount_minor": 30_000}))
+        .await
+        .expect(200);
+    let partial_event = provider_event(
+        "first-partial-refund",
+        CAPTURE,
+        30_000,
+        Some(&partial["id"]),
+        None,
+    );
+    assert_eq!(paid.report(&partial_event).await["status"], "succeeded");
+    assert_eq!(paid.sales_order()["amount_paid"], "2000.00");
+    assert_eq!(paid.chairs(), 1.0);
+
+    let cancellation = paid
+        .ask(
+            &paid.owner,
+            json!({"amount_minor": 200_000, "cancel_order": true}),
+        )
+        .await
+        .expect(200);
+    let request_id = &cancellation["id"];
+    let event = provider_event(
+        "remaining-cancellation-refund",
+        CAPTURE,
+        200_000,
+        Some(request_id),
+        None,
+    );
+    let (pause, delayed) = StorefrontPause::arm(
+        &paid.app,
+        "CREATE POLICY fixture_pause_cancellation ON ops_commerce_orders AS RESTRICTIVE FOR SELECT
+         USING (CASE WHEN current_setting('application_name') = 'storefront-checkpoint-fixture'
+                      AND cancelled_at IS NULL AND EXISTS (
+                          SELECT 1 FROM ops_commerce_refunds r
+                          WHERE r.handoff_id = ops_commerce_orders.id AND r.cancel_order
+                              AND r.status = 'succeeded' AND r.financial_journal_id IS NOT NULL
+                      )
+                     THEN fixture_pause_storefront() ELSE true END)",
+    )
+    .await;
+    let first = spawn({
+        let event = event.clone();
+        async move { delayed.post(EVENTS, event).await }
+    });
+    pause.blocked(&paid.app).await;
+
+    // The application role is now waiting before the physical release. Fresh reads see the
+    // committed financial stage, including the zero deposit and the single refund journal.
+    let settled = paid.refund(request_id);
+    assert_eq!(settled["status"], "succeeded");
+    assert_eq!(settled["sales_order_balance_adjusted"], true);
+    assert_ne!(settled["financial_journal_id"], Value::Null);
+    assert_eq!(paid.journals_of(request_id), 1);
+    assert_eq!(paid.sales_order()["amount_paid"], "0.00");
+    assert_ne!(paid.sales_order()["status"], "cancelled");
+    assert_eq!(paid.stored_handoff()["cancelled_at"], Value::Null);
+    assert_eq!(paid.chairs(), 1.0);
+
+    let duplicate = paid.report(&event).await;
+    assert_eq!(duplicate["duplicate"], true);
+    assert_eq!(duplicate["status"], "succeeded");
+    assert_eq!(paid.chairs(), 1.0);
+    assert_eq!(paid.stored_handoff()["cancelled_at"], Value::Null);
+
+    // An independently observed delivery of the same provider refund can resume cancellation.
+    let mut later = provider_event(
+        "remaining-cancellation-refund",
+        CAPTURE,
+        200_000,
+        Some(request_id),
+        Some("distinct verified delivery"),
+    );
+    later["event_source"] = json!("webhook");
+    later["webhook_id"] = json!("fixture-later-cancellation-webhook");
+    let completed = paid.report(&later).await;
+    assert_eq!(completed["duplicate"], false);
+    assert_eq!(completed["status"], "succeeded");
+    assert_eq!(paid.chairs(), 2.0);
+    assert_eq!(paid.sales_order()["status"], "cancelled");
+    assert_eq!(paid.stored_handoff()["fulfillment_revision"], 1);
+
+    pause.release();
+    let original = first.await.unwrap().expect(200);
+    assert_eq!(original["status"], "succeeded");
+    for replay in [&event, &later, &partial_event] {
+        assert_eq!(paid.report(replay).await["duplicate"], true);
+    }
+    assert_eq!(paid.chairs(), 2.0);
+    assert_eq!(paid.journals_of(request_id), 1);
+    assert_eq!(paid.journals_of(&partial["id"]), 1);
+    assert_eq!(paid.stored_handoff()["fulfillment_revision"], 1);
+    assert_eq!(count_rows(&paid.app, "ops_commerce_fulfillment_events"), 1);
+    assert_eq!(count_rows(&paid.app, "ops_commerce_refund_events"), 3);
+}

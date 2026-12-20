@@ -279,7 +279,7 @@ fn attempt_import(
     id: Uuid,
     requested_by: Option<Uuid>,
 ) -> Result<CommerceOrder> {
-    let (handoff, claimed) = state.tx(Some(company), |tx| {
+    let (handoff, attempt) = state.tx(Some(company), |tx| {
         let row = find(tx, id, company, true)?;
         let now = tx.now();
         if row.status == "imported"
@@ -288,45 +288,60 @@ fn attempt_import(
                     .last_attempt_at
                     .is_some_and(|last| *last > *now - TimeDelta::minutes(2)))
         {
-            return Ok((row, false));
+            return Ok((row, None));
         }
         db::claim(tx, &row, now)?;
-        Ok((row, true))
+        // The row is locked and claim has advanced this count in the database.
+        let attempt = row.attempt_count + 1;
+        Ok((row, Some(attempt)))
     })?;
-    if !claimed {
+    let Some(attempt) = attempt else {
         return Ok(handoff);
-    }
+    };
 
     let payload =
         StorefrontPaidOrder::from_payload(handoff.payload.clone()).map_err(Error::internal)?;
     let selected = state.tx(Some(company), |tx| {
-        let Some(location) = available_location(tx, &payload)? else {
-            return Ok(Err(("stock_conflict", "stock_unavailable")));
+        // Stock is a hint. Recheck the claim before locking or writing the order.
+        let location = available_location(tx, &payload)?;
+        let Some(current) = current_claim(tx, company, id, attempt)? else {
+            return Ok(Selection::Superseded);
         };
-        let Some(before) = orders::by_id(tx, handoff.sales_order_id, false)? else {
-            return Ok(Err(("failed", "sales_order_missing")));
+        let Some(location) = location else {
+            return Ok(Selection::Failed("stock_conflict", "stock_unavailable"));
+        };
+        let Some(before) = orders::by_id(tx, current.sales_order_id, true)? else {
+            return Ok(Selection::Failed("failed", "sales_order_missing"));
         };
         let mut order = before.clone();
         order.location_id = Some(location);
         order.awaiting_stock = true;
         let now = tx.now();
         orders::save(tx, &before, &order, now)?;
-        Ok(Ok(location))
+        Ok(Selection::Location(location))
     })?;
     let location = match selected {
-        Ok(location) => location,
-        Err((status, code)) => return finish_failed(state, company, id, status, code),
+        Selection::Superseded => return state.tx(Some(company), |tx| find(tx, id, company, false)),
+        Selection::Location(location) => location,
+        Selection::Failed(status, code) => {
+            return finish_failed(state, company, id, attempt, status, code);
+        }
     };
 
     let actor = state.tx(Some(company), |tx| {
-        users::ensure_storefront_actor(tx, Some(company))
+        if current_claim(tx, company, id, attempt)?.is_none() {
+            return Ok(None);
+        }
+        users::ensure_storefront_actor(tx, Some(company)).map(Some)
     })?;
+    let Some(actor) = actor else {
+        return state.tx(Some(company), |tx| find(tx, id, company, false));
+    };
     let actor = requested_by.unwrap_or(actor);
     let result = state.tx(Some(company), |tx| {
-        let current = find(tx, id, company, true)?;
-        if current.status == "imported" {
+        let Some(current) = current_claim(tx, company, id, attempt)? else {
             return Ok(());
-        }
+        };
         if has_made_to_order(&payload) {
             hold_stocked_lines(tx, &current, &payload, location, actor)?;
             record_acknowledgements(tx, &current, &payload)
@@ -355,9 +370,27 @@ fn attempt_import(
         } else {
             ("failed", "handoff_processing_failed")
         };
-        return finish_failed(state, company, id, status, code);
+        return finish_failed(state, company, id, attempt, status, code);
     }
     state.tx(Some(company), |tx| find(tx, id, company, false))
+}
+
+enum Selection {
+    Superseded,
+    Location(Uuid),
+    Failed(&'static str, &'static str),
+}
+
+/// A replacement advances the attempt count under the same handoff lock.
+/// Hold that lock until the writes for this attempt commit.
+fn current_claim(
+    tx: &mut Tx<'_>,
+    company: Uuid,
+    id: Uuid,
+    attempt: i32,
+) -> Result<Option<CommerceOrder>> {
+    let current = find(tx, id, company, true)?;
+    Ok((current.status == "processing" && current.attempt_count == attempt).then_some(current))
 }
 
 fn hold_stocked_lines(
@@ -432,12 +465,15 @@ fn finish_failed(
     state: &AppState,
     company: Uuid,
     id: Uuid,
+    attempt: i32,
     status: &str,
     code: &str,
 ) -> Result<CommerceOrder> {
     state.tx(Some(company), |tx| {
-        let now = tx.now();
-        db::fail(tx, id, status, code, now)?;
+        if current_claim(tx, company, id, attempt)?.is_some() {
+            let now = tx.now();
+            db::fail(tx, id, status, code, now)?;
+        }
         Ok(())
     })?;
     state.tx(Some(company), |tx| find(tx, id, company, false))
