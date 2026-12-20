@@ -4,6 +4,9 @@
 pub mod accounts;
 pub mod audit;
 pub mod auth;
+pub mod bank_imports;
+pub mod bank_match;
+pub mod bank_rules;
 pub mod bills;
 pub mod books_events;
 pub mod books_periods;
@@ -41,6 +44,7 @@ pub mod record_tokens;
 pub mod records;
 pub mod release;
 pub mod reorder;
+pub mod repeating_invoices;
 pub mod reports;
 pub mod roles;
 pub mod sale_line_pricing;

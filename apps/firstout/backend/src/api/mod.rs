@@ -29,6 +29,8 @@ use input::REQUEST_MODEL;
 pub mod accounts;
 pub mod audit;
 pub mod auth;
+pub mod bank_imports;
+pub mod bank_rules;
 pub mod bills;
 pub mod books_events;
 pub mod books_periods;
@@ -53,6 +55,7 @@ pub mod proformas;
 pub mod purchase_orders;
 pub mod records;
 pub mod reorder;
+pub mod repeating_invoices;
 pub mod reports;
 pub mod roles;
 pub mod sales_staff;
@@ -74,6 +77,8 @@ pub fn configure(cfg: &mut ServiceConfig<'_>) {
     cfg.configure(accounts::configure)
         .configure(audit::configure)
         .configure(auth::configure)
+        .configure(bank_imports::configure)
+        .configure(bank_rules::configure)
         .configure(bills::configure)
         .configure(books_events::configure)
         .configure(books_periods::configure)
@@ -98,6 +103,7 @@ pub fn configure(cfg: &mut ServiceConfig<'_>) {
         .configure(purchase_orders::configure)
         .configure(records::configure)
         .configure(reorder::configure)
+        .configure(repeating_invoices::configure)
         .configure(reports::configure)
         .configure(roles::configure)
         .configure(sales_staff::configure)
@@ -136,6 +142,7 @@ pub fn openapi_base() -> OpenApi {
 /// model is required, because the server always sends it; request models keep their optional
 /// fields. And an operation ID is the function name, the path and the method.
 pub fn finish_document(mut document: OpenApi) -> OpenApi {
+    repeating_invoices::document_run_body(&mut document);
     vat201::document_request_constraints(&mut document);
     let validation_response: RefOr<_> = ResponseBuilder::new()
         .description("Validation Error")

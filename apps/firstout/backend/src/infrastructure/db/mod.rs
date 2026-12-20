@@ -11,6 +11,9 @@ pub mod types;
 // Repositories. One line per module, sorted.
 pub mod accounts;
 pub mod audit;
+pub mod bank_imports;
+pub mod bank_match;
+pub mod bank_rules;
 pub mod bills;
 pub mod books_events;
 pub mod books_periods;
@@ -38,6 +41,7 @@ pub mod proformas;
 pub mod purchase_orders;
 pub mod records;
 pub mod reorder;
+pub mod repeating_invoices;
 pub mod reports;
 pub mod roles;
 pub mod sales_staff;

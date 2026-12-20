@@ -3,12 +3,10 @@
 //! `FIRSTOUT_CONTRACT_REPORT=1 cargo test --test it contract -- --nocapture` prints what is
 //! missing and passes. Without it, anything missing fails.
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use firstout_backend::app;
-use serde_json::Map;
-use serde_json::Value;
-use serde_json::json;
-use std::collections::BTreeMap;
-use std::collections::BTreeSet;
+use serde_json::{Map, Value, json};
 
 /// Schemas FastAPI generates itself, and names that only differ between the generators.
 const NOT_OURS: [&str; 2] = ["HTTPValidationError", "ValidationError"];
@@ -659,4 +657,22 @@ fn vat_operation_schemas_preserve_body_presence_and_the_late_items_union() {
             "#/components/schemas/LateVatPurchase"
         ])
     );
+}
+
+#[test]
+fn repeating_run_accepts_nullable_json_in_the_contract() {
+    const POINTER: &str =
+        "/paths/~1api~1v1~1repeating-invoices~1{schedule_id}~1run/post/requestBody";
+    for document in [legacy(), rust()] {
+        let body = document.pointer(POINTER).unwrap();
+        assert_ne!(body["required"], true);
+        let schema = &body["content"]["application/json"]["schema"];
+        let choices = schema["anyOf"].as_array().expect("nullable JSON schema");
+        assert!(choices.iter().any(|choice| choice["type"] == "null"));
+        assert!(
+            choices
+                .iter()
+                .any(|choice| choice["$ref"] == "#/components/schemas/RepeatingInvoiceRun")
+        );
+    }
 }

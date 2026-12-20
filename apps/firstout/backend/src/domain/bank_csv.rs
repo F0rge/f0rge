@@ -1,5 +1,8 @@
 //! Bank statements exported as CSV by South African banks.
 
+use std::num::NonZeroU64;
+
+use bigdecimal::{BigDecimal, RoundingMode, Zero};
 use chrono::NaiveDate;
 use rust_decimal::Decimal;
 
@@ -21,6 +24,9 @@ const AMOUNT_HEADERS: [&str; 3] = ["amount", "transaction amount", "signed amoun
 const DEBIT_HEADERS: [&str; 3] = ["debit", "debit amount", "money out"];
 const CREDIT_HEADERS: [&str; 3] = ["credit", "credit amount", "money in"];
 
+/// The decimals a PostgreSQL `numeric` can have.
+const POSTGRES_DECIMALS: i64 = 16_383;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BankCsvLine {
     pub transaction_date: NaiveDate,
@@ -30,40 +36,66 @@ pub struct BankCsvLine {
     pub amount_zar: Decimal,
 }
 
-/// `2026-12-31`, `31/12/2026`, `31-12-2026` or `2026/12/31`; a leading zero may be missing.
+/// The four legacy CSV layouts accept an unpadded month or day, and a single
+/// space before a one-digit day. CPython's year and some day digits may be Unicode.
 pub fn parse_date(value: &str) -> Result<NaiveDate> {
+    use super::bank_python_chars::decimal_digit;
+
     let text = strip(value);
     ['-', '/']
         .into_iter()
         .find_map(|separator| {
-            let parts: Vec<&str> = text.split(separator).collect();
-            let &[first, month, last] = parts.as_slice() else {
+            let mut parts = text.split(separator);
+            let (first, month, last) = (parts.next()?, parts.next()?, parts.next()?);
+            if parts.next().is_some() {
                 return None;
-            };
-            let (year, day) = if first.len() == 4 {
+            }
+            let (year, day) = if first.chars().count() == 4 {
                 (first, last)
             } else {
                 (last, first)
             };
-            // Four digits of year; one or two of month and day.
-            let number = |text: &str, most: usize| -> Option<u32> {
-                (is_digits(text) && text.len() <= most)
-                    .then(|| text.parse().ok())
-                    .flatten()
+            if year.chars().count() != 4 || !(1..=2).contains(&month.len()) || !is_digits(month) {
+                return None;
+            }
+            let year = year.chars().try_fold(0, |acc, digit| {
+                Some(10 * acc + decimal_digit(digit)? as i32)
+            })?;
+            let mut digits = day.chars();
+            let day = match (digits.next(), digits.next(), digits.next()) {
+                (Some(' ' | '0'), Some(digit @ '1'..='9'), None)
+                | (Some(digit @ '1'..='9'), None, None) => digit.to_digit(10)?,
+                (Some(tens @ '1'..='2'), Some(units), None) => {
+                    10 * tens.to_digit(10)? + decimal_digit(units)?
+                }
+                (Some('3'), Some(digit @ '0'..='1'), None) => 30 + digit.to_digit(10)?,
+                _ => return None,
             };
-            let year = number(year, 4).filter(|number| year.len() == 4 && *number > 0)?;
-            NaiveDate::from_ymd_opt(
-                i32::try_from(year).ok()?,
-                number(month, 2)?,
-                number(day, 2)?,
-            )
+            (year > 0)
+                .then(|| NaiveDate::from_ymd_opt(year, month.parse().ok()?, day))
+                .flatten()
         })
         .ok_or_else(|| Error::validation(format!("Unrecognised date format: {value}")))
 }
 
 /// An amount as people and banks write it: `1 000,50`, `1,000.50`, `R 12`, `-5`, `(5.00)`.
-/// `None` when the separators make no sense.
+/// Rounded to cents, halves to even. `None` when the separators make no sense.
 pub fn parse_amount(value: &str) -> Option<Decimal> {
+    let literal = amount_literal(value)?;
+    let mut amount = cents(&literal.parse().ok()?, RoundingMode::HalfEven);
+    // Python keeps the sign of a zero, and the journal preview shows it.
+    amount.set_sign_negative(literal.starts_with('-'));
+    Some(amount)
+}
+
+/// Rounds every digit once: a `Decimal` would first round what is past its 28 places. The
+/// largest `Decimal` stands for an amount past it, which no column holds.
+fn cents(amount: &BigDecimal, rounding: RoundingMode) -> Decimal {
+    Decimal::from_str_exact(&amount.with_scale_round(2, rounding).to_plain_string())
+        .unwrap_or(Decimal::MAX)
+}
+
+fn amount_literal(value: &str) -> Option<String> {
     let text = strip(value).replace(['\u{a0}', '\u{202f}'], " ");
     let in_brackets = text
         .strip_prefix('(')
@@ -84,8 +116,11 @@ pub fn parse_amount(value: &str) -> Option<Decimal> {
         .strip_prefix('R')
         .unwrap_or(text)
         .trim_start_matches(is_space);
-    let amount: Decimal = plain_number(text)?.parse().ok()?;
-    Some(if negative { -amount } else { amount })
+    let mut amount = plain_number(text)?;
+    if negative {
+        amount.insert(0, '-');
+    }
+    Some(amount)
 }
 
 /// The digits with a decimal point, when the text is a number with a point or else one with a
@@ -123,10 +158,24 @@ fn is_grouped(text: &str, separator: char) -> bool {
         && rest.all(|group| is_digits(group) && group.len() == 3)
 }
 
-fn row_amount(value: &str, row: usize) -> Result<Decimal> {
-    parse_amount(value).ok_or_else(|| {
-        Error::validation(format!("Row {row}: invalid amount {}", python_repr(value)))
-    })
+fn row_amount(value: &str, row: usize) -> Result<BigDecimal> {
+    amount_literal(value)
+        .and_then(|literal| literal.parse().ok())
+        .ok_or_else(|| {
+            Error::validation(format!("Row {row}: invalid amount {}", python_repr(value)))
+        })
+}
+
+// Python constructs the operands exactly. Only the subtraction rounds to the
+// 28-significant-digit context. A signed Amount column bypasses this step.
+fn statement_net(credit: BigDecimal, debit: BigDecimal) -> BigDecimal {
+    const PRECISION: NonZeroU64 = NonZeroU64::new(28).unwrap();
+    let net = credit - debit;
+    if net.digits() > PRECISION.get() {
+        net.with_precision_round(PRECISION, RoundingMode::HalfEven)
+    } else {
+        net
+    }
 }
 
 /// Text in quotes as Python's `repr` shows it.
@@ -236,18 +285,18 @@ pub fn parse_bank_csv(content: &[u8]) -> Result<Vec<BankCsvLine>> {
             .filter(|text| !text.is_empty());
         let side = |column: Option<usize>| match column.map(cell) {
             Some(text) if !strip(text).is_empty() => row_amount(text, number),
-            _ => Ok(Decimal::ZERO),
+            _ => Ok(BigDecimal::zero()),
         };
         let amount_zar = match amount {
             Some(column) => row_amount(cell(column), number)?,
             None => {
                 let (debit, credit) = (side(debit)?, side(credit)?);
-                if debit > Decimal::ZERO && credit > Decimal::ZERO {
+                if debit > BigDecimal::zero() && credit > BigDecimal::zero() {
                     return Err(Error::validation(format!(
                         "Row {number}: both debit and credit are set"
                     )));
                 }
-                credit - debit
+                statement_net(credit, debit)
             }
         };
         if amount_zar.is_zero() {
@@ -255,6 +304,16 @@ pub fn parse_bank_csv(content: &[u8]) -> Result<Vec<BankCsvLine>> {
                 "Row {number}: amount must be non-zero"
             )));
         }
+        // Python fails to save such an amount: its database driver cannot send it.
+        if amount_zar.fractional_digit_count() > POSTGRES_DECIMALS {
+            return Err(Error::validation(format!(
+                "Row {number}: the amount has too many decimals"
+            )));
+        }
+        // The replay key and the numeric(14,2) column both round halves up. An amount too
+        // large stays too large for the column: as in Python, the rows after it are read
+        // first and then saving the statement fails.
+        let amount_zar = cents(&amount_zar, RoundingMode::HalfUp);
         lines.push(BankCsvLine {
             transaction_date,
             description: description.to_owned(),
@@ -293,7 +352,8 @@ mod tests {
             ("1 000.50", "1000.50"),
             ("1,000", "1000"),
         ] {
-            let expected: Decimal = amount.parse().unwrap();
+            let expected: BigDecimal = amount.parse().unwrap();
+            assert_eq!(parse_amount(text), amount.parse().ok(), "{text:?}");
             assert_eq!(row_amount(text, 2).unwrap(), expected, "{text:?}");
         }
     }
@@ -335,9 +395,33 @@ mod tests {
             shown,
             [
                 r#"BankCsvLine { transaction_date: 2026-12-01, description: "Rent", reference: None, amount_zar: -1200.00 }"#,
-                r#"BankCsvLine { transaction_date: 2026-12-03, description: "Deposit", reference: Some("INV-1"), amount_zar: 50 }"#,
+                r#"BankCsvLine { transaction_date: 2026-12-03, description: "Deposit", reference: Some("INV-1"), amount_zar: 50.00 }"#,
             ]
         );
+    }
+
+    /// Python answers 500 from 16 384 decimals on, for a difference after rounding it to 28 digits.
+    #[test]
+    fn decimals_postgres_cannot_keep_are_refused() {
+        let parse = |csv: String| parse_bank_csv(csv.as_bytes()).map(|lines| lines[0].amount_zar);
+        let signed = |cell: &str| parse(format!("Date,Details,Amount\n2026-12-01,Fee,{cell}\n"));
+        let sides = |cell: &str| {
+            parse(format!(
+                "Date,Details,Debit,Credit\n2026-12-01,Fee,,{cell}\n"
+            ))
+        };
+        let one = |places: usize| format!("1.{}", "0".repeat(places));
+        assert_eq!(signed(&one(16_383)).unwrap(), Decimal::ONE);
+        assert_eq!(sides(&one(16_384)).unwrap(), Decimal::ONE);
+        for refused in [
+            signed(&one(16_384)),
+            sides(&format!("0.{}1", "0".repeat(16_383))),
+        ] {
+            assert_eq!(
+                refused.unwrap_err().to_string(),
+                "Row 2: the amount has too many decimals"
+            );
+        }
     }
 
     #[test]
