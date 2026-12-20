@@ -974,6 +974,114 @@ async fn test_sku_colour_clear_replays_blank_and_null_as_the_same_receipt() {
 }
 
 #[actix_web::test]
+async fn test_python_whitespace_clears_the_stored_sku_colour_and_swatch() {
+    let it = connection().await;
+    let path = format!("/api/v1/skus/{}", it.sku_id);
+    let seeded = it
+        .staff
+        .patch(
+            &path,
+            json!({
+                "colour_name": "Indigo", "swatch_hex": "#1a2b3c",
+            }),
+        )
+        .await
+        .expect(200);
+    assert_eq!(seeded["colour_name"], "Indigo");
+    assert_eq!(seeded["swatch_hex"], "#1a2b3c");
+    let mut change = write(
+        "update_sku",
+        json!({
+            "sku_id": it.sku_id, "body": {"colour_name": "\u{1c}\u{1f}", "swatch_hex": "\u{1e}\u{1d}"},
+        }),
+    );
+    let mut first = it.mcp.write(&change).await;
+    assert_eq!(first["status"], "completed");
+    let answer = response(&mut first);
+    let row = it.staff.get(&path).await.expect(200);
+    for field in ["colour_name", "swatch_hex"] {
+        assert_eq!(answer.get(field), Some(&Value::Null));
+        assert_eq!(row.get(field), Some(&Value::Null));
+    }
+    it.app.take_statements();
+    change["arguments"]["body"] = json!({"colour_name":null,"swatch_hex":null});
+    assert_eq!(it.mcp.write(&change).await, first);
+    for body in [
+        json!({"swatch_hex":null}),
+        json!({"colour_name":"Indigo","swatch_hex":null}),
+    ] {
+        change["arguments"]["body"] = body;
+        it.mcp
+            .write_refused(&change, "already used for a different change")
+            .await;
+    }
+    assert!(
+        !it.app
+            .take_statements()
+            .iter()
+            .any(|sql| sql.replace('"', "").contains("UPDATE skus"))
+    );
+}
+
+#[actix_web::test]
+async fn test_mcp_rejects_unknown_fields_under_either_spelling_of_a_uuid_key() {
+    let it = connection().await;
+    let lowercase = "abcdef01-abcd-4030-8000-0123456789ab";
+    let uppercase = lowercase.to_uppercase();
+    let reference = Uuid::nil();
+    for (action, field, root, entry) in [
+        (
+            "create_reorder_draft_po",
+            "factory_unit_amounts",
+            json!({"sku_ids":[lowercase]}),
+            json!({"supplier_id":reference,"amount":"10.50"}),
+        ),
+        (
+            "confirm_auto_match",
+            "expected_targets",
+            json!({"line_ids":[lowercase]}),
+            json!({"kind":"invoice","document_id":reference}),
+        ),
+    ] {
+        for keys in [[lowercase, &uppercase], [&uppercase, lowercase]] {
+            for invalid in keys {
+                let mut body = root.clone();
+                let mut map = serde_json::Map::new();
+                for key in keys {
+                    let mut value = entry.clone();
+                    if key == invalid {
+                        value["unknown_field"] = json!("fixture-private-extra-value");
+                    }
+                    map.insert(key.into(), value);
+                }
+                body[field] = Value::Object(map);
+                let change = write(action, json!({"body":body}));
+                it.app.take_statements();
+                let error = it.mcp.write_refused(&change, &format!(
+                    "Invalid arguments: body.{field}.{invalid}.unknown_field (extra_forbidden)"
+                )).await;
+                assert!(!error.contains("fixture-private-extra-value"));
+                let statements = it.app.take_statements();
+                assert!(
+                    !statements.iter().any(|sql| {
+                        let sql = sql.replace('"', "");
+                        [
+                            "INSERT INTO mcp_operations",
+                            "purchase_orders",
+                            "bank_import_lines",
+                        ]
+                        .iter()
+                        .any(|table| sql.contains(table))
+                    }),
+                    "route or receipt was reached for {action}"
+                );
+                assert_eq!(it.operation(&change), Value::Null);
+            }
+        }
+    }
+}
+
+#[actix_web::test]
 async fn test_slow_generated_route_logs_template_and_redacts_client_data() {
     use crate::support::factories::concurrency::RowLock;
     use std::{

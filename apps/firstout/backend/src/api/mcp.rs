@@ -1127,6 +1127,51 @@ mod tests {
     }
 
     #[test]
+    fn valid_uuid_aliases_match_route_order_and_distinct_keys_can_be_reordered() {
+        use crate::domain::mcp_operations::route_arguments;
+
+        let action = registry()
+            .unwrap()
+            .actions
+            .get("create_reorder_draft_po")
+            .unwrap();
+        let lower = "abcdef01-abcd-4030-8000-0123456789ab";
+        let upper = lower.to_uppercase();
+        let other = "00000000-0000-4000-8000-000000000001";
+        let project = |values: [(&str, i32); 2]| {
+            let properties: serde_json::Map<_, _> = values
+                .into_iter()
+                .map(|(key, price)| (key.to_owned(), json!({"supplier_id":other,"amount":price})))
+                .collect();
+            action
+                .validate(&json!({"body":{
+                    "sku_ids":[lower],"factory_unit_amounts": properties,
+                }}))
+                .unwrap()
+        };
+        let last_ten = project([(&upper, 20), (lower, 10)]);
+        let last_twenty = project([(lower, 10), (&upper, 20)]);
+        assert_eq!(
+            last_ten["body"]["factory_unit_amounts"][lower]["amount"],
+            "10"
+        );
+        assert_eq!(
+            last_twenty["body"]["factory_unit_amounts"][lower]["amount"],
+            "20"
+        );
+        assert_ne!(
+            route_arguments(&last_ten, &[]),
+            route_arguments(&last_twenty, &[])
+        );
+        let first = project([(lower, 10), (other, 20)]);
+        let reordered = project([(other, 20), (lower, 10)]);
+        assert_eq!(
+            route_arguments(&first, &[]),
+            route_arguments(&reordered, &[])
+        );
+    }
+
+    #[test]
     fn delivery_docs_keep_nonnullable_defaulted_body_and_nullable_run_control() {
         let document = serde_json::to_value(app::openapi()).unwrap();
         for (suffix, model) in [("pack", "DeliveryPack"), ("complete", "DeliveryComplete")] {
