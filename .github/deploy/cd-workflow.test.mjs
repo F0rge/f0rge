@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 
 const workflow = readFileSync(new URL('../workflows/cd.yml', import.meta.url), 'utf8');
+const ci = readFileSync(new URL('../workflows/ci.yml', import.meta.url), 'utf8');
 const inputCheck = workflow.match(/name: Validate release inputs\n[^]*?\s+run: \|\n((?: {10}.+\n)+)/)[1];
 const check = (env) => spawnSync('bash', ['--noprofile', '--norc', '-eo', 'pipefail', '-c', inputCheck], {
   env: {
@@ -44,7 +45,6 @@ test('CD verifies recovery through immutable controller inputs and isolates Firs
 });
 
 test('automatic Firstout CD selects image digests from the current CI attempt', () => {
-  const ci = readFileSync(new URL('../workflows/ci.yml', import.meta.url), 'utf8');
   assert.match(ci, /name: firstout-images-\$\{\{ github.run_attempt \}\}/);
   assert.match(workflow, /name: firstout-images-\$\{\{ github.run_attempt \}\}/);
   assert.doesNotMatch(workflow, /run-id:/);
@@ -59,16 +59,28 @@ test('Firstout CD exports only the recorded CI digest pair', (t) => {
   mkdirSync(files);
   const api = 'sha256:' + 'd'.repeat(64);
   const frontend = 'sha256:' + 'e'.repeat(64);
-  writeFileSync(join(files, 'firstout-backend'), api + '\n');
-  writeFileSync(join(files, 'firstout-frontend'), frontend + '\n');
   const script = workflow.match(/name: Select Firstout Rust image digests\n[^]*?\s+run: \|\n((?: {10}.+\n)+)/)[1];
   const output = join(dir, 'github-env');
   const run = () => spawnSync('bash', ['--noprofile', '--norc', '-eo', 'pipefail', '-c', script], {
     cwd: dir, env: { PATH: process.env.PATH, GITHUB_EVENT_NAME: 'push', GITHUB_ENV: output },
   }).status;
+  // A partial rerun has no downloaded pair for the new attempt.
+  assert.equal(run(), 1);
+  assert.throws(() => readFileSync(output, 'utf8'), /ENOENT/);
+  writeFileSync(join(files, 'firstout-backend'), api + '\n');
+  assert.equal(run(), 1);
+  assert.throws(() => readFileSync(output, 'utf8'), /ENOENT/);
+  // A full rerun has both fresh receipts and exports precisely that pair.
+  writeFileSync(join(files, 'firstout-frontend'), frontend + '\n');
   assert.equal(run(), 0);
   assert.equal(readFileSync(output, 'utf8'), `FIRSTOUT_API_DIGEST=${api}\nFIRSTOUT_FRONTEND_DIGEST=${frontend}\n`);
   writeFileSync(join(files, 'firstout-frontend'), frontend + '\nFIRSTOUT_API_DIGEST=arbitrary\n');
   assert.equal(run(), 1);
   assert.equal(readFileSync(output, 'utf8'), `FIRSTOUT_API_DIGEST=${api}\nFIRSTOUT_FRONTEND_DIGEST=${frontend}\n`);
+});
+
+test('CI and CD keep their existing concurrency groups without canceling an in-progress main release', () => {
+  assert.match(ci, /concurrency:\n\s+group: ci-\$\{\{ github.ref \}\}\n\s+cancel-in-progress: \$\{\{ github.event_name == 'pull_request' \}\}/);
+  assert.match(workflow, /concurrency:\n\s+group: release-\$\{\{ matrix.app \}\}\n\s+cancel-in-progress: false/);
+  assert.doesNotMatch(ci + workflow, /^\s+queue:/m);
 });
