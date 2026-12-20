@@ -364,3 +364,47 @@ async fn search_and_csv_text_lose_every_blank_that_python_strips() {
         assert_eq!(refused["detail"], "CSV file is empty", "{blank:?}");
     }
 }
+
+#[actix_web::test]
+async fn one_item_too_many_is_the_only_fault_of_a_list() {
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let path = sku_path(&sku("LISTS").create(&owner).await);
+    let bad = |count: usize| vec!["x"; count];
+
+    let patched = async |count: usize| {
+        let body = json!({"other_material_ids": bad(count)});
+        owner.patch(&path, body).await
+    };
+    let prices = async |count: usize| {
+        let path = format!("{path}/supplier-prices");
+        owner.put(&path, json!({"rows": bad(count)})).await
+    };
+    let notes = async |count: usize| {
+        let ids = vec![("invoice_id", "x"); count];
+        let request = owner.request(Method::GET, "/api/v1/credit-notes");
+        request.query(&ids).send().await
+    };
+    for (answer, place, most) in [
+        (patched(21).await, json!(["body", "other_material_ids"]), 20),
+        (prices(51).await, json!(["body", "rows"]), 50),
+        (notes(101).await, json!(["query", "invoice_id"]), 100),
+    ] {
+        let (kind, found, message) = only_fault(&answer, "too many");
+        assert_eq!((kind, &found), (json!("too_long"), &place));
+        let length = most + 1;
+        assert_eq!(
+            message,
+            format!("List should have at most {most} items after validation, not {length}")
+        );
+        let fault = &answer.json()["detail"][0];
+        let told = json!({"field_type": "List", "max_length": most, "actual_length": length});
+        assert_eq!(fault["ctx"], told);
+        assert_eq!(list(&fault["input"]).len(), length);
+    }
+    // Up to the limit every item is judged.
+    for answer in [patched(20).await, prices(50).await, notes(100).await] {
+        let body = answer.expect(422);
+        assert!(list(&body["detail"]).len() >= 20, "{body}");
+    }
+}

@@ -118,6 +118,28 @@ impl Reader {
         }
     }
 
+    /// Pydantic counts a list before it looks at the items: one too many is the only fault.
+    /// Too few is found after them, by the rule. A field read by hand with `max_length` asks
+    /// this first; `input!` does.
+    pub fn has_too_many<T: FromInput>(
+        &mut self,
+        parent: &Value,
+        name: &str,
+        most: Option<usize>,
+    ) -> bool {
+        let name = name.strip_prefix("r#").unwrap_or(name);
+        let (true, Some(most), Some(list)) = (T::MANY, most, parent.get(name)) else {
+            return false;
+        };
+        let length = list.as_array().map_or(0, Vec::len);
+        if length > most {
+            self.within(name, |reader| {
+                reader.refuse(list, too_many_items(most, length))
+            });
+        }
+        length > most
+    }
+
     /// Pydantic's `extra="forbid"`.
     pub fn forbid_extra(&mut self, parent: &Map<String, Value>, known: &[&str]) {
         for (name, value) in parent {
@@ -248,6 +270,7 @@ impl<T: FromInput> FromInput for Option<T> {
 
 impl<T: FromInput> FromInput for Patch<T> {
     type Inner = T::Inner;
+    const MANY: bool = T::MANY;
 
     fn absent() -> Option<Self> {
         Some(Self::Unset)
@@ -600,6 +623,15 @@ pub fn min_length<T: Length>(least: usize) -> impl Fn(T) -> Result<T, Fault> {
     }
 }
 
+fn too_many_items(most: usize, length: usize) -> Fault {
+    let end = if most == 1 { "" } else { "s" };
+    Fault::new(
+        "too_long",
+        format!("List should have at most {most} item{end} after validation, not {length}"),
+    )
+    .with(json!({"field_type": "List", "max_length": most, "actual_length": length}))
+}
+
 pub fn max_length<T: Length>(most: usize) -> impl Fn(T) -> Result<T, Fault> {
     move |value| {
         let length = value.length();
@@ -608,11 +640,7 @@ pub fn max_length<T: Length>(most: usize) -> impl Fn(T) -> Result<T, Fault> {
         }
         let end = if most == 1 { "" } else { "s" };
         Err(if T::IS_LIST {
-            Fault::new(
-                "too_long",
-                format!("List should have at most {most} item{end} after validation, not {length}"),
-            )
-            .with(json!({"field_type": "List", "max_length": most, "actual_length": length}))
+            too_many_items(most, length)
         } else {
             Fault::new(
                 "string_too_long",
@@ -1006,9 +1034,14 @@ macro_rules! input {
                 $(
                     let default: Option<$type> = None;
                     $(let default = default.or_else(|| Some($default));)?
-                    let $field = reader.field::<$type>(value, stringify!($field), default, &|item| {
-                        $crate::input!(@validate item $($rules)?)
-                    });
+                    let most: Option<usize> = $crate::input!(@most $($rules)?);
+                    let $field = if reader.has_too_many::<$type>(value, stringify!($field), most) {
+                        None
+                    } else {
+                        reader.field::<$type>(value, stringify!($field), default, &|item| {
+                            $crate::input!(@validate item $($rules)?)
+                        })
+                    };
                 )*
                 $crate::input!(@options reader, _fields, [$(stringify!($field)),*], $($options)*);
                 // Pydantic runs a model's own check only when every field was accepted.
@@ -1032,6 +1065,11 @@ macro_rules! input {
         $(let $item = ($rule)($item)?;)+
         Ok($item)
     }};
+    (@most) => { None };
+    (@most [$($rules:tt)*]) => { $crate::input!(@most_of $($rules)*) };
+    (@most_of) => { None };
+    (@most_of max_length($most:expr) $(, $($rest:tt)*)?) => { Some($most) };
+    (@most_of $rule:expr $(, $($rest:tt)*)?) => { $crate::input!(@most_of $($($rest)*)?) };
     (@strict strict $($rest:tt)*) => { true };
     (@strict $($rest:tt)*) => { false };
     (@field_schema $field:ident) => { $field };
@@ -1183,7 +1221,8 @@ mod tests {
             k2: Two = Two::A;
             l: Vec<i64> = vec![1, 2], [min_length(2), max_length(3)];
             l1: Vec<i64> = vec![1], [min_length(1), max_length(1)];
-            subs: Vec<Sub> = vec![];
+            ol: Option<Vec<i64>> = None, [min_length(1), max_length(2)];
+            subs: Vec<Sub> = vec![], [max_length(2)];
             sub: Option<Sub> = None;
             e: Email = Email("a@b.com".into());
             lit: XOrY = XOrY::X;
@@ -1378,6 +1417,25 @@ mod tests {
                 json!(["extra_forbidden", ["body", "y"]]),
             ]
         );
+    }
+
+    /// As the golden file has it for `l`, `ol` and `subs`.
+    #[test]
+    fn a_patched_list_is_counted_before_its_items() {
+        input! {
+            #[derive(Debug)]
+            #[allow(dead_code)]
+            struct Change {
+                ids: Patch<Vec<i64>>, [max_length(2)];
+            }
+        }
+        let kinds = |ids: Value| -> Vec<Value> {
+            let found = issues::<Change>(&json!({"ids": ids}));
+            let found = found.as_array().unwrap().iter();
+            found.map(|issue| issue["type"].clone()).collect()
+        };
+        assert_eq!(kinds(json!(["x", "y", "z"])), ["too_long"]);
+        assert_eq!(kinds(json!(["x", "y"])), ["int_parsing", "int_parsing"]);
     }
 
     #[test]
