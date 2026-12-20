@@ -123,6 +123,7 @@ mod record_workspace;
 mod record_workspace_checkpoints;
 mod record_workspace_index;
 mod record_workspace_precision;
+mod record_workspace_races;
 mod record_workspace_reports;
 mod record_workspace_snapshot;
 mod records_api;
