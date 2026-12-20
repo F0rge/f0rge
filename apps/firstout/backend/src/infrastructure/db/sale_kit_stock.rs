@@ -116,6 +116,7 @@ pub fn lines_for_picks(
 #[derive(Queryable)]
 struct TransferRow {
     id: Uuid,
+    pick_id: Option<Uuid>,
     from_location_id: Uuid,
     to_location_id: Uuid,
     status: String,
@@ -127,12 +128,29 @@ pub fn list_by_pick_id(
     id: Uuid,
     lock: bool,
 ) -> QueryResult<Vec<StagingTransfer>> {
-    let query = transfers::table.filter(transfers::pick_id.eq(id)).select((
-        transfers::id,
-        transfers::from_location_id,
-        transfers::to_location_id,
-        transfers::status,
-    ));
+    Ok(list_by_pick_ids(conn, &[id], lock)?
+        .remove(&id)
+        .unwrap_or_default())
+}
+
+/// Batch staging data for pick lists and delivery checks. Lock in transfer-ID order.
+pub fn list_by_pick_ids(
+    conn: &mut PgConnection,
+    pick_ids: &[Uuid],
+    lock: bool,
+) -> QueryResult<HashMap<Uuid, Vec<StagingTransfer>>> {
+    if pick_ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let query = transfers::table
+        .filter(transfers::pick_id.eq_any(pick_ids))
+        .select((
+            transfers::id,
+            transfers::pick_id,
+            transfers::from_location_id,
+            transfers::to_location_id,
+            transfers::status,
+        ));
     let rows = if lock {
         query
             .order(transfers::id)
@@ -162,16 +180,19 @@ pub fn list_by_pick_id(
                 qty_received,
             });
     }
-    Ok(rows
-        .into_iter()
-        .map(|row| StagingTransfer {
-            id: row.id,
-            from_location_id: row.from_location_id,
-            to_location_id: row.to_location_id,
-            status: row.status,
-            lines: by_transfer.remove(&row.id).unwrap_or_default(),
-        })
-        .collect())
+    let mut by_pick = HashMap::<_, Vec<_>>::new();
+    for row in rows {
+        if let Some(pick_id) = row.pick_id {
+            by_pick.entry(pick_id).or_default().push(StagingTransfer {
+                id: row.id,
+                from_location_id: row.from_location_id,
+                to_location_id: row.to_location_id,
+                status: row.status,
+                lines: by_transfer.remove(&row.id).unwrap_or_default(),
+            });
+        }
+    }
+    Ok(by_pick)
 }
 
 pub fn link_invoice(

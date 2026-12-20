@@ -7,10 +7,12 @@ pub mod flow;
 pub mod intake;
 pub mod laybys;
 pub mod packing_sheet;
+pub mod pick_sheet;
 pub mod placeholder;
 pub mod purchase_order;
 #[cfg(test)]
 mod recording;
+pub mod transfer_note;
 pub mod vat201;
 
 pub use canvas::{A4, Canvas, Colour, Font, Image, MM, split_lines, string_width};

@@ -55,6 +55,7 @@ mod document_numbering;
 mod document_template;
 mod foundation;
 mod fractional_inventory;
+mod fulfilment_live;
 mod health;
 mod held_sale_reservations;
 mod held_sales;

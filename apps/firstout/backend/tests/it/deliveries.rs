@@ -174,3 +174,25 @@ async fn test_unpaid_sales_order_delivery_pack_load_tracking() {
         .expect(200);
     assert_eq!(completed["status"], "delivered");
 }
+
+#[actix_web::test]
+async fn test_pack_and_complete_default_missing_or_null_bodies_and_reject_malformed_json() {
+    use actix_web::http::Method;
+
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    for action in ["pack", "complete"] {
+        let path = format!("/api/v1/deliveries/{}/{action}", uuid::Uuid::nil());
+        let absent = post_empty(&owner, &path).await.expect(404);
+        assert_eq!(absent["detail"], "Delivery not found", "{action}");
+        let null = owner.post(&path, Value::Null).await.expect(404);
+        assert_eq!(null["detail"], "Delivery not found", "{action}");
+        let malformed = owner
+            .request(Method::POST, &path)
+            .bytes("application/json", b"{")
+            .send()
+            .await
+            .expect(422);
+        assert_eq!(malformed["detail"][0]["type"], "json_invalid", "{action}");
+    }
+}

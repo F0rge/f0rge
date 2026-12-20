@@ -44,6 +44,7 @@ pub mod credit_notes;
 pub mod curated_catalogue;
 pub mod customer_portal;
 pub mod customers;
+pub mod deliveries;
 pub mod document_intake;
 pub mod health;
 pub mod home;
@@ -53,6 +54,7 @@ pub mod journals;
 pub mod laybys;
 pub mod locations;
 pub mod payments;
+pub mod picks;
 pub mod price_lists;
 pub mod proformas;
 pub mod purchase_orders;
@@ -72,6 +74,7 @@ pub mod stocktakes;
 pub mod suppliers;
 pub mod tax_invoices;
 pub mod tenant_signup;
+pub mod transfers;
 pub mod users;
 pub mod vat201;
 
@@ -97,6 +100,7 @@ pub fn configure(cfg: &mut ServiceConfig<'_>) {
         .configure(curated_catalogue::configure)
         .configure(customer_portal::configure)
         .configure(customers::configure)
+        .configure(deliveries::configure)
         .configure(document_intake::configure)
         .configure(health::configure)
         .configure(home::configure)
@@ -106,6 +110,7 @@ pub fn configure(cfg: &mut ServiceConfig<'_>) {
         .configure(laybys::configure)
         .configure(locations::configure)
         .configure(payments::configure)
+        .configure(picks::configure)
         .configure(price_lists::configure)
         .configure(proformas::configure)
         .configure(purchase_orders::configure)
@@ -125,6 +130,7 @@ pub fn configure(cfg: &mut ServiceConfig<'_>) {
         .configure(suppliers::configure)
         .configure(tax_invoices::configure)
         .configure(tenant_signup::configure)
+        .configure(transfers::configure)
         .configure(users::configure)
         .configure(vat201::configure);
 }

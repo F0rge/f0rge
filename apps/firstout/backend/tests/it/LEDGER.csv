@@ -249,7 +249,7 @@ tests/test_fractional_inventory.py,test_real_known_cost_transfer_into_unknown_ba
 tests/test_fractional_inventory.py,test_unknown_incoming_cost_marks_known_existing_balance_unknown,src/domain/stock_movements.rs::test_unknown_incoming_cost_marks_known_existing_balance_unknown,unit,
 tests/test_fractional_inventory.py,test_stock_write_apis_reject_precision_and_nonfinite_without_mutation,tests/it/fractional_inventory.rs,ported,5 cases
 tests/test_fractional_inventory.py,test_fractional_overdraw_rolls_back_and_nonnegative_count_is_enforced,tests/it/fractional_inventory.rs,ported,
-tests/test_fractional_inventory.py,test_whole_pick_allocator_does_not_combine_fractional_locations,src/domain/picks.rs,unit_pending,app.services.pick_allocator.allocate; written by i-fulfilment with the code
+tests/test_fractional_inventory.py,test_whole_pick_allocator_does_not_combine_fractional_locations,src/domain/picks_allocator_tests.rs::test_whole_pick_allocator_does_not_combine_fractional_locations,unit,
 tests/test_fractional_inventory.py,test_whole_till_sale_consumes_one_and_retains_fraction,tests/it/fractional_inventory.rs,ported,
 tests/test_fractional_inventory.py,test_fractional_purchase_history_responses_reload_without_truncation,tests/it/fractional_inventory.rs,ported,
 tests/test_fractional_inventory.py,test_service_quantity_validation_never_rounds,src/domain/quantity.rs,unit,4 cases
@@ -510,8 +510,8 @@ tests/test_permissions.py,test_custom_role_editor_delegation_policy,tests/it/per
 tests/test_permissions.py,test_custom_role_changes_respect_the_existing_permission_ceiling,tests/it/permissions.rs,ported,
 tests/test_permissions.py,test_cannot_delete_assigned_custom_role,tests/it/permissions.rs,ported,
 tests/test_permissions.py,test_warehouse_inventory_hides_unit_cost,tests/it/permissions.rs,ported,
-tests/test_picks.py,test_allocator_warehouse_first_and_flip_prefer,src/domain/picks.rs,unit_pending,app.services.pick_allocator.allocate; written by i-fulfilment with the code
-tests/test_picks.py,test_allocator_leave_behind,src/domain/picks.rs,unit_pending,app.services.pick_allocator.allocate; written by i-fulfilment with the code
+tests/test_picks.py,test_allocator_warehouse_first_and_flip_prefer,src/domain/picks_allocator_tests.rs::test_allocator_warehouse_first_and_flip_prefer,unit,
+tests/test_picks.py,test_allocator_leave_behind,src/domain/picks_allocator_tests.rs::test_allocator_leave_behind,unit,
 tests/test_picks.py,test_always_prefer_warehouse_flip_changes_preview,tests/it/picks.rs,ported,
 tests/test_picks.py,test_leave_behind_and_confirm_split,tests/it/picks.rs,ported,
 tests/test_picks.py,test_till_kit_requires_pick_does_not_drop_showroom_stock,tests/it/picks.rs,ported,
