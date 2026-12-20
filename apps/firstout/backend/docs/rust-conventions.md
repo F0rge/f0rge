@@ -302,7 +302,7 @@ Tests may be `unit` in the ledger when they call an internal function: put the p
 
 ## Known traps
 
-- `rust_decimal` holds 28 digits and drops an exponent: Python's `1E+2` prints `100`. Its division keeps 28 or 29 digits; `domain::money::divide` gives Python's 28. Below 0.1 neither holds Python's digits: where such quotients are added, ranked or compared (shares of a total), work in integers or a wider decimal.
+- `rust_decimal` stores a 96-bit coefficient and a scale from 0 to 28. Its division keeps 28 or 29 digits. Use `domain::money::divide` for Python's 28. Below 0.1 neither holds Python's digits: where such quotients are added, ranked or compared (shares of a total), work in integers or a wider decimal.
 - `Decimal::round_dp` rounds half to even, like `quantize` without a mode. `ROUND_HALF_UP` is `RoundingStrategy::MidpointAwayFromZero`.
 - Use `domain::text::strip` for Python `str.strip()` and `domain::text::words` for `str.split()` with no separator. Pydantic `StringConstraints(strip_whitespace=True)` uses `api::input::strip()`.
 - `BTreeSet<String>` and Python's `sorted()` agree on order; PostgreSQL's `ORDER BY` on text uses the locale.
@@ -315,8 +315,9 @@ Tests may be `unit` in the ledger when they call an internal function: put the p
 
 - Signed webhook JSON with `NaN`, overflowing exponents, a BOM, excessive nesting or lone surrogates can be accepted or fail differently in Python. Rust rejects these payloads.
 - Rust accepts an unpadded authentic webhook signature and the `webhook-*` header aliases alone. Python refuses the unpadded digest and requires `svix-id` after verification. Rust continues to the next candidate when a digest cannot be decoded, including padding errors that may stop the Python verifier.
-- Numbers end where the Rust types end, after the field's own bounds have answered. Python has no limit and goes on, often to a 500 from the database. An integer above 9,223,372,036,854,775,807 (or 2,147,483,647 in an `i32` field) is a 422 `int_parsing_size`. A JSON integer above 18,446,744,073,709,551,615 is read as a float, so it gets that answer before the bounds. A decimal above 79,228,162,514,264,337,593,543,950,335 is a 422 `decimal_parsing`, and one with more than 28 places is rounded, never to zero.
+- Check the field's own bounds before narrowing. An integer outside the target `i64` or `i32` range can produce a 422 `int_parsing_size` error. Very large JSON numbers may fail during decoding.
+- For fields that use `rust_decimal`, the shared reader removes trailing zeros only when needed to preserve the value exactly. A value that cannot be represented exactly, such as `1e-40`, fails with `decimal_parsing` if no earlier field rule has rejected it. The purchase-order landing form uses a wider decimal type.
 - A decimal written in digits of another script (`\u0665`, full-width) is a 422 `decimal_parsing`; Python's `Decimal` reads them. Integers and dates refuse them in both.
-- Decimals print without an exponent: Python echoes `1e1` as `1E+1`, Rust as `10`. Quantities serialize signed zero as `0.0`.
+- Decimal spelling depends on the response. A purchase-order landing can return `3.00E+6` immediately and `3000000.0000` on a fresh read. See [ADR 0011](../../docs/adr/0011-rust-backend.md#purchase-order-amounts) for the calculation and wire format. Quantities serialize signed zero as `0.0`.
 - Required JSON handles UTF-8, including a UTF-8 BOM. Python's decoder also accepts UTF-16, UTF-32 and some values outside Serde's number, string and nesting limits.
 - Rust's 64 MiB request-body cap includes form framing and epilogue bytes. Multipart uploads stay in memory within the cap. Starlette spools large files to disk.
