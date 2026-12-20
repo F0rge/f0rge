@@ -198,10 +198,11 @@ impl ExactDecimal {
         let scale = -self.exponent;
         if self.digits.is_empty() {
             // Zero still reaches the landing domain's positivity checks.
-            let scale = (0..=MAX_NUMERIC_SCALE)
-                .contains(&scale)
-                .then_some(scale)
-                .unwrap_or_default();
+            let scale = if (0..=MAX_NUMERIC_SCALE).contains(&scale) {
+                scale
+            } else {
+                0
+            };
             return Ok(BigDecimal::new(0.into(), scale));
         }
         // Check before constructing the coefficient or aligning any exponents.
