@@ -1,0 +1,5 @@
+# Keep PDF offsets and raster line endings byte-for-byte across checkouts.
+/*.pdf binary
+/legacy_photos/*.pbm binary
+/legacy_photos/*.pgm binary
+/legacy_photos/*.ppm binary
