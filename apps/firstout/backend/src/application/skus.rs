@@ -9,8 +9,8 @@ use crate::{
         cost_audit::UnitCostAuditSource,
         customers::PriceClassification,
         error::{Error, Found, Result},
-        location_stock::{priced_stock_total, sku_average_cost_text},
-        money::{cents, divide},
+        location_stock::{priced_stock_total, sku_average_cost},
+        money::cents,
         party_archive::assert_supplier_active,
         permissions::STOCK_COST_VIEW,
         pricing::resolve_classification_price,
@@ -95,11 +95,11 @@ pub fn responses(tx: &mut Tx<'_>, found: Vec<Sku>) -> Result<Vec<SkuResponse>> {
     let mut average_cost_texts = std::collections::HashMap::new();
     for (sku_id, rows) in location_stock::on_hand_cost_pairs(tx, &ids)? {
         let (quantity, value) = priced_stock_total(rows);
-        if let Some(cost) = divide(value, quantity) {
-            average_costs.insert(sku_id, cost);
-        }
-        if shows_cost && let Some(text) = sku_average_cost_text(value, quantity) {
-            average_cost_texts.insert(sku_id, text);
+        if let Some(cost) = sku_average_cost(value, quantity) {
+            average_costs.insert(sku_id, cost.amount);
+            if shows_cost {
+                average_cost_texts.insert(sku_id, cost.text());
+            }
         }
     }
     let around = SkuSurroundings {

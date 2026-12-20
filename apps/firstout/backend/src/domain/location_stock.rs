@@ -49,57 +49,111 @@ pub fn sku_level_unit_cost(
     location_stocks: impl IntoIterator<Item = (Decimal, Option<Decimal>)>,
 ) -> Option<Decimal> {
     let (quantity, value) = priced_stock_total(location_stocks);
-    divide(value, quantity)
+    sku_average_cost(value, quantity).map(|average| average.amount)
 }
 
+/// Quantity and subtotal for division. When the subtotal needs a positive
+/// exponent, scale both sides by the same power of ten to fit in Decimal.
 pub(crate) fn priced_stock_total(
     location_stocks: impl IntoIterator<Item = (Decimal, Option<Decimal>)>,
 ) -> (Decimal, Decimal) {
-    let (mut quantity, mut value) = (Decimal::ZERO, Decimal::ZERO);
+    let mut quantity = Decimal::ZERO;
+    let mut value = StockValue::default();
     for (on_hand, unit_cost) in location_stocks {
         if let Some(unit_cost) = unit_cost.filter(|_| on_hand > Decimal::ZERO) {
             quantity += on_hand;
             // Python rounds both the product and each running sum. Multiplying
             // Decimals first would drop a zero's scale and can round twice.
-            let term = stock_value(
+            let term = StockValue::rounded(
                 on_hand.mantissa() * unit_cost.mantissa(),
-                on_hand.scale() + unit_cost.scale(),
+                (on_hand.scale() + unit_cost.scale()) as i32,
             );
-            let scale = value.scale().max(term.scale());
-            let aligned = |n: Decimal| n.mantissa() * 10_i128.pow(scale - n.scale());
-            value = stock_value(aligned(value) + aligned(term), scale);
+            value = value.plus(term);
         }
     }
-    (quantity, value)
+    let shift = (-value.scale).max(0);
+    (
+        Decimal::from_i128_with_scale(quantity.mantissa(), quantity.scale() + shift as u32),
+        Decimal::from_i128_with_scale(value.coefficient, (value.scale + shift) as u32),
+    )
 }
 
 /// Stored quantities are numeric(14,4) and costs numeric(18,4). Their exact
-/// product fits in i128, even when it exceeds Decimal's 96-bit coefficient.
-/// Round once to the 28 significant digits of the legacy half-even context.
-fn stock_value(coefficient: i128, scale: u32) -> Decimal {
-    let magnitude = coefficient.unsigned_abs();
-    let digits = magnitude.checked_ilog10().map_or(1, |log| log + 1);
-    let drop = digits.saturating_sub(28).min(scale);
-    if drop == 0 {
-        return Decimal::from_i128_with_scale(coefficient, scale);
+/// product fits in i128. A running sum can exceed Decimal's integral range
+/// even though the final average fits.
+#[derive(Default)]
+struct StockValue {
+    coefficient: i128,
+    scale: i32,
+}
+
+impl StockValue {
+    fn plus(self, term: Self) -> Self {
+        // A product has at most eight fractional places. Only a subtotal
+        // above 10^30 can put the two scales more than ten places apart.
+        // Leave ten guard digits and keep a nonzero tail to break ties.
+        let scale = term.scale.max(self.scale).min(self.scale + 10);
+        let left = self.coefficient * 10_i128.pow((scale - self.scale) as u32);
+        let right = if term.scale <= scale {
+            term.coefficient * 10_i128.pow((scale - term.scale) as u32)
+        } else {
+            let divisor = 10_i128.pow((term.scale - scale) as u32);
+            let kept = term.coefficient / divisor;
+            if kept % 10 == 0 && term.coefficient % divisor != 0 {
+                kept + term.coefficient.signum()
+            } else {
+                kept
+            }
+        };
+        Self::rounded(left + right, scale)
     }
-    let factor = 10_i128.pow(drop);
-    let mut rounded = coefficient / factor;
-    let twice_remainder = (coefficient % factor).abs() * 2;
-    if twice_remainder > factor || (twice_remainder == factor && rounded % 2 != 0) {
-        rounded += coefficient.signum();
+
+    /// The legacy context rounds half-even to 28 significant digits.
+    fn rounded(coefficient: i128, scale: i32) -> Self {
+        let magnitude = coefficient.unsigned_abs();
+        let digits = magnitude.checked_ilog10().map_or(1, |log| log + 1);
+        let drop = digits.saturating_sub(28);
+        if drop == 0 {
+            return Self { coefficient, scale };
+        }
+        let factor = 10_i128.pow(drop);
+        let mut rounded = coefficient / factor;
+        let twice_remainder = (coefficient % factor).abs() * 2;
+        if twice_remainder > factor || (twice_remainder == factor && rounded % 2 != 0) {
+            rounded += coefficient.signum();
+        }
+        let mut places = scale - drop as i32;
+        if rounded.unsigned_abs() == 10_u128.pow(28) {
+            rounded /= 10;
+            places -= 1;
+        }
+        Self {
+            coefficient: rounded,
+            scale: places,
+        }
     }
-    let mut places = scale - drop;
-    if places > 0 && rounded.unsigned_abs() == 10_u128.pow(28) {
-        rounded /= 10;
-        places -= 1;
-    }
-    Decimal::from_i128_with_scale(rounded, places)
 }
 
 /// The SKU responses use Python Decimal's 28 significant digits, even when the fractional
 /// part has more than 28 places. Keep that representation at the wire boundary.
+pub(crate) struct AverageCost {
+    pub amount: Decimal,
+    coefficient: u128,
+    exponent: i32,
+    negative: bool,
+}
+
+impl AverageCost {
+    pub fn text(&self) -> String {
+        decimal_text(&self.coefficient.to_string(), self.exponent, self.negative)
+    }
+}
+
 pub(crate) fn sku_average_cost_text(value: Decimal, quantity: Decimal) -> Option<String> {
+    sku_average_cost(value, quantity).map(|average| average.text())
+}
+
+pub(crate) fn sku_average_cost(value: Decimal, quantity: Decimal) -> Option<AverageCost> {
     let mut numerator = value.mantissa().unsigned_abs();
     let mut denominator = quantity.mantissa().unsigned_abs();
     if denominator == 0 {
@@ -107,7 +161,12 @@ pub(crate) fn sku_average_cost_text(value: Decimal, quantity: Decimal) -> Option
     }
     let preferred = quantity.scale() as i32 - value.scale() as i32;
     if numerator == 0 {
-        return Some(decimal_text("0", preferred, false));
+        return Some(AverageCost {
+            amount: Decimal::from_i128_with_scale(0, (-preferred).max(0) as u32),
+            coefficient: 0,
+            exponent: preferred,
+            negative: false,
+        });
     }
 
     // Normalize the quotient to [1, 10). Decimal mantissas have at most 96 bits, so
@@ -143,11 +202,27 @@ pub(crate) fn sku_average_cost_text(value: Decimal, quantity: Decimal) -> Option
         numerator = remainder * 10;
         exponent -= 1;
     }
-    Some(decimal_text(
-        &coefficient.to_string(),
+    let negative = value.is_sign_negative() != quantity.is_sign_negative();
+    // Construct the numeric cost directly from the same rounded digits.
+    // Dividing to 29 digits and then rounding again can change a cent.
+    let amount = if (-28..=0).contains(&exponent) {
+        let signed = if negative {
+            -(coefficient as i128)
+        } else {
+            coefficient as i128
+        };
+        Decimal::from_i128_with_scale(signed, (-exponent) as u32)
+    } else {
+        // Positive exponents here denote exact integers. For sub-cent values
+        // requiring more than 28 places, retain Decimal's precision limit.
+        divide(value, quantity)?
+    };
+    Some(AverageCost {
+        amount,
+        coefficient,
         exponent,
-        value.is_sign_negative() != quantity.is_sign_negative(),
-    ))
+        negative,
+    })
 }
 
 fn decimal_text(digits: &str, exponent: i32, negative: bool) -> String {
@@ -220,6 +295,83 @@ mod tests {
             ]),
             "83349999999992.22990000000065"
         );
+    }
+
+    #[test]
+    fn stock_warnings_use_the_same_unrounded_ratio_as_the_sku() {
+        let common = (d("9000000000.0000"), Some(d("20000000000000.0050")));
+        let last = (d("600.0000"), Some(d("19999999999999.9983")));
+        let rows = std::iter::repeat_n(common, 62_000).chain([last]);
+        let (quantity, value) = priced_stock_total(rows.clone());
+        let expected = "20000000000000.00499999999999";
+        assert_eq!(
+            sku_average_cost_text(value, quantity).as_deref(),
+            Some(expected)
+        );
+        let average = sku_level_unit_cost(rows).unwrap();
+        assert_eq!(average, d(expected));
+        assert_eq!(
+            average.round_dp_with_strategy(2, rust_decimal::RoundingStrategy::MidpointAwayFromZero),
+            d("20000000000000.00")
+        );
+    }
+
+    #[test]
+    fn large_subtotals_keep_their_exponent_until_division() {
+        let largest = (d("9999999999.9999"), Some(d("99999999999999.9999")));
+        let last = (d("2.0000"), Some(d("99999999999999.0000")));
+        let rows = std::iter::repeat_n(largest, 10_000).chain([last]);
+        for (quantity, value) in [
+            priced_stock_total(rows),
+            priced_stock_total(std::iter::repeat_n(largest, 79_229)),
+        ] {
+            assert_eq!(
+                sku_average_cost_text(value, quantity).as_deref(),
+                Some("99999999999999.99990000000000")
+            );
+            assert_eq!(
+                sku_average_cost(value, quantity).map(|cost| cost.amount),
+                largest.1
+            );
+        }
+    }
+
+    #[test]
+    fn small_terms_break_ties_even_when_their_last_place_would_overflow() {
+        // At 10^30 a unit in the last place is 1,000. Keep the 0.00000001
+        // above and below the halfway point without aligning to 39 digits.
+        for (term, expected) in [
+            (50_000_000_000, 0),
+            (50_000_000_001, 1),
+            (-50_000_000_001, -1),
+        ] {
+            let large = StockValue::rounded(2 * 10_i128.pow(27), -3);
+            let result = large.plus(StockValue::rounded(term, 8));
+            assert_eq!(result.scale, -3);
+            assert_eq!(result.coefficient, 2 * 10_i128.pow(27) + expected);
+        }
+    }
+
+    #[test]
+    fn cancellation_keeps_the_legacy_order_of_rounding() {
+        let quantity = d("9999999999.9999");
+        let cost = d("99999999999999.9999");
+        let positive = (quantity, Some(cost));
+        let negative = (quantity, Some(-cost));
+        let tiny = (d("0.0001"), Some(d("0.0001")));
+        for (rows, expected) in [
+            (
+                [positive, negative, tiny],
+                "5.000000000000025000000000000E-19",
+            ),
+            ([positive, tiny, negative], "0"),
+        ] {
+            let (quantity, value) = priced_stock_total(rows);
+            assert_eq!(
+                sku_average_cost_text(value, quantity).as_deref(),
+                Some(expected)
+            );
+        }
     }
 
     #[test]

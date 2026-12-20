@@ -190,3 +190,81 @@ async fn test_till_sale_warns_and_still_completes() {
     assert_eq!(decimal(&sale["lines"][0]["unit_ex_vat"]), dec("0.87"));
     assert_eq!(warning(&sale), RESTRICTED);
 }
+
+#[actix_web::test]
+async fn test_weighted_cost_flags_and_warnings_turn_exactly_at_the_half_cent() {
+    use crate::support::factories::{skus::sku, stock::put_on_hand};
+
+    let app = TestApp::new().await;
+    let owner = app.owner().await;
+    let till = app.sign_in("till@example.com").await;
+    let customer_id = customer_of(&owner, "Half-cent customer", "Stockist").await;
+    let list = owner
+        .post("/api/v1/price-lists", json!({"name": "Half cent"}))
+        .await
+        .expect(201);
+    let items = format!("/api/v1/price-lists/{}/items", list["id"].as_str().unwrap());
+
+    for (reference, low, high, text, below) in [
+        (
+            "BELOW-HALF",
+            "9500000000.0001",
+            "9500000000",
+            "1000000000.004999999999999999",
+            false,
+        ),
+        (
+            "AT-HALF",
+            "9500000000",
+            "9500000000",
+            "1000000000.0050",
+            true,
+        ),
+        (
+            "ABOVE-HALF",
+            "9500000000",
+            "9500000000.0001",
+            "1000000000.005000000000000001",
+            true,
+        ),
+    ] {
+        let item = sku(reference).create(&owner).await;
+        let sku_id = item["id"].as_str().unwrap();
+        let path = format!("/api/v1/skus/{sku_id}");
+        let tiers = ["stockist", "wholesale", "decorator", "retail"];
+        let mut prices = json!({});
+        for tier in tiers {
+            prices[format!("{tier}_ex_vat")] = json!("1000000000.00");
+        }
+        owner.patch(&path, prices).await.expect(200);
+        put_on_hand(&app, sku_id, "Kramerville", low, "1000000000.0049");
+        put_on_hand(&app, sku_id, "Bedfordview", high, "1000000000.0051");
+
+        let seen = owner.get(&path).await.expect(200);
+        assert_eq!(seen["average_unit_cost_zar"], text);
+        let masked = till.get(&path).await.expect(200);
+        assert_eq!(masked["average_unit_cost_zar"], Value::Null);
+        for tier in tiers {
+            let flag = format!("{tier}_below_cost");
+            assert_eq!(seen[&flag], below, "{text} owner {flag}");
+            assert_eq!(masked[&flag], below, "{text} till {flag}");
+        }
+        let stock = owner.get(&format!("{path}/overview")).await.expect(200);
+        assert_eq!(stock["stock"]["unit_cost_zar"], text);
+
+        let item = json!({"sku_id": sku_id, "unit_ex_vat": "1000000000.00"});
+        let list = owner.put(&items, item).await.expect(200);
+        let row = crate::support::row(&list["items"], "sku_id", sku_id);
+        assert_eq!(row["below_average_cost"], below, "{text}");
+
+        let preview = owner.post(
+            "/api/v1/invoices/preview",
+            json!({"customer_id": customer_id, "lines": [{"sku_id": sku_id, "qty": 1, "description": reference}]}),
+        ).await.expect(200);
+        let message = preview["lines"][0]["suspect_price_warning"].as_str();
+        let expected = below.then_some(
+            "Unit price R1000000000.00 excl. VAT is below average cost R1000000000.01 excl. VAT.",
+        );
+        assert_eq!(message, expected, "{text}");
+    }
+}
