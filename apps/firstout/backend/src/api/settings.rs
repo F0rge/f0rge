@@ -13,7 +13,9 @@ use super::{
     quotes::BinaryPdf,
     reply::{Reply, ok, pdf},
     session::{Staff, app_state, blocking},
-    stored_files::{StoredImage, admit_photo_read, photo_form, stored_image_admitted},
+    stored_files::{
+        StoredImage, admit_photo_read, photo_decoder, photo_form, stored_image_admitted,
+    },
 };
 use crate::{
     application::settings::{self, Company},
@@ -274,43 +276,72 @@ async fn upload_logo(
     request: HttpRequest,
     payload: actix_web::web::Payload,
 ) -> Reply {
-    let (decoder, form) = photo_form::<LogoForm>(&request, payload, Require::SETTINGS).await?;
-    let (data, decoder, original_rate) = staff
+    let (upload, form) = photo_form::<LogoForm>(&request, payload, Require::SETTINGS).await?;
+    let (data, upload, original_rate, tenant) = staff
         .run(Require::SETTINGS, form, move |tx, (_, mut files)| {
             let (content_type, data) = files.take("logo").map_or_else(Default::default, |file| {
                 (file.content_type.unwrap_or_default(), file.data)
             });
             let original_rate = settings::check_logo_upload(tx, &content_type, &data)?;
-            Ok((data, decoder, original_rate))
+            Ok((data, upload, original_rate, tx.team_id()?))
         })
         .await?;
-    let (jpeg, decoder) = blocking(move || {
+    let decoder = photo_decoder(&request).await?;
+    let (jpeg, upload) = blocking(move || {
         let jpeg = decoder
-            .resize(&data, UPLOAD_LONGEST_EDGE)
+            .resize_with_reserve(&data, UPLOAD_LONGEST_EDGE, data.capacity() - data.len())
             .map_err(Error::internal)?;
-        Ok((jpeg, decoder))
+        Ok((jpeg, upload))
     })
     .await?;
-    let staff = Staff::extract(&request).await?;
-    let (company, replaced) = staff
-        .run_photo_write(
-            Require::SETTINGS,
-            settings::lock_logo_write,
-            move |tx, ()| {
-                let _admitted = decoder;
-                settings::replace_logo(tx, &jpeg, original_rate)
-            },
-        )
-        .await?;
-    if let Some(key) = replaced {
-        let storage = app_state(&request)?.ports().storage.clone();
-        let tenant = company.0.team_id;
-        blocking(move || {
-            settings::delete_logo(&*storage, tenant, &key);
-            Ok(())
-        })
-        .await?;
-    }
+    let before = Staff::extract(&request).await?;
+    let after = Staff::extract(&request).await?;
+    let state = app_state(&request)?;
+    let company = blocking(move || {
+        let _admitted = upload;
+        let lock = |tx: &mut crate::application::Tx<'_>| {
+            if tx.team_id()? != tenant {
+                return Err(Error::unauthorized("Invalid membership"));
+            }
+            settings::lock_logo_write(tx)
+        };
+        before.write_photo(Require::SETTINGS, lock, |_, _| Ok(()))?;
+        let storage = &*state.ports().storage;
+        let key = settings::stage_logo(storage, tenant, &jpeg)?;
+        drop(jpeg);
+        let mut installed = false;
+        let result = after.write_photo(Require::SETTINGS, lock, |tx, _| {
+            let company = settings::replace_logo(tx, &key, original_rate)?;
+            installed = true;
+            Ok(company)
+        });
+        match result {
+            Ok((company, replaced)) => {
+                if let Some(old) = replaced.filter(|old| *old != key) {
+                    settings::delete_logo(storage, tenant, &old);
+                }
+                Ok(company)
+            }
+            Err(error) => {
+                // A failed commit acknowledgement can leave the row pointing at the new
+                // logo. Check under the same team lock before deleting a possibly live file.
+                let unused = !installed
+                    || state
+                        .tx(Some(tenant), |tx| {
+                            settings::lock_logo_write(tx)?;
+                            Ok(settings::logo_key(tx)?.as_deref() != Some(key.as_str()))
+                        })
+                        .unwrap_or(false);
+                if unused {
+                    settings::delete_logo(storage, tenant, &key);
+                } else {
+                    tracing::warn!("retaining staged logo after uncertain settings write");
+                }
+                Err(error)
+            }
+        }
+    })
+    .await?;
     ok(SettingsResponse::try_from(company)?)
 }
 

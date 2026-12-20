@@ -126,16 +126,25 @@ pub fn lock_logo_write(tx: &mut Tx<'_>) -> Result<()> {
     Ok(directory::lock_team(tx, team_id)?)
 }
 
-/// Stores the prepared JPEG under a new reference. Delete the old logo after commit.
+/// A fresh name is owned by this upload alone, including after an interrupted storage write.
+pub fn stage_logo(storage: &dyn Storage, tenant: Uuid, image: &[u8]) -> Result<String> {
+    let path = format!("company/logo-{}.jpg", Uuid::new_v4());
+    let key = storage.reference(tenant, &path)?;
+    if let Err(cause) = storage.overwrite(tenant, &key, image) {
+        delete_logo(storage, tenant, &key);
+        return Err(cause);
+    }
+    Ok(key)
+}
+
+/// Installs a staged reference. Delete the replaced logo after commit.
 pub fn replace_logo(
     tx: &mut Tx<'_>,
-    image: &[u8],
+    key: &str,
     original_rate: Decimal,
 ) -> Result<(Company, Option<String>)> {
     let before = team_settings::find(tx)?.found("Settings not found")?;
     numbering::ensure_sequences(tx)?;
-    let path = format!("company/logo-{}.jpg", Uuid::new_v4());
-    let key = tx.ports().storage.save(before.team_id, &path, image)?;
     let settings = TeamSettings {
         // Preserve the fresh default's Python spelling without overwriting a concurrent change.
         vat_rate: if before.vat_rate == original_rate {
@@ -143,7 +152,7 @@ pub fn replace_logo(
         } else {
             before.vat_rate
         },
-        logo_storage_key: Some(key),
+        logo_storage_key: Some(key.to_owned()),
         ..before.clone()
     };
     let now = tx.now();
@@ -156,7 +165,7 @@ pub fn delete_logo(storage: &dyn Storage, tenant: Uuid, key: &str) {
     if !key.is_empty()
         && let Err(cause) = storage.delete(tenant, key)
     {
-        tracing::warn!(error = %cause, "could not delete the previous logo");
+        tracing::warn!(error = %cause, "could not delete the unused logo");
     }
 }
 

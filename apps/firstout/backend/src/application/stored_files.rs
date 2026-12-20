@@ -15,7 +15,15 @@ pub enum Copy {
     Missing,
     /// The original is there and is not a readable image.
     Unreadable,
+    /// The original needs more memory than is available alongside an upload.
+    Busy,
 }
+
+// An upload can keep 64 MiB of file data and briefly copy up to another 64 MiB
+// during collection. Allow 4 MiB for capacity slack, parser buffers and metadata.
+const UPLOAD_RESERVE: usize = 2 * MAX_PHOTO_INPUT_BYTES + 4 * 1024 * 1024;
+// Alongside an upload, the cold read's largest growth keeps 32 + 48 MiB live.
+const OVERLAP_SOURCE_LIMIT: usize = 48 * 1024 * 1024;
 
 /// The copy made earlier. `None` also when an interrupted write left half of one.
 pub fn existing_copy(
@@ -38,18 +46,30 @@ pub fn make_copy(
     tenant: Uuid,
     storage_key: &str,
     size: ImageSize,
+    upload_active: bool,
 ) -> Result<Copy> {
-    let original = match storage.read_bounded(tenant, storage_key, MAX_PHOTO_INPUT_BYTES)? {
+    let (source_limit, reserve) = if upload_active {
+        (OVERLAP_SOURCE_LIMIT, UPLOAD_RESERVE)
+    } else {
+        (MAX_PHOTO_INPUT_BYTES, 0)
+    };
+    let original = match storage.read_bounded(tenant, storage_key, source_limit)? {
         BoundedFile::Missing => return Ok(Copy::Missing),
+        BoundedFile::TooLarge if upload_active => return Ok(Copy::Busy),
         BoundedFile::TooLarge => return Ok(Copy::Unreadable),
         BoundedFile::Bytes(bytes) => bytes,
     };
-    let resized = decoder.resize(&original, size.longest_edge());
+    let resized = decoder.resize_with_reserve(
+        &original,
+        size.longest_edge(),
+        reserve + original.capacity() - original.len(),
+    );
     drop(original);
     // A slow cache write must not hold the decoder while another cold copy can be made.
     drop(decoder);
     let small = match resized {
         Ok(small) => small,
+        Err(_) if upload_active => return Ok(Copy::Busy),
         Err(cause) => {
             tracing::warn!(error = %cause, "could not resize stored photo");
             return Ok(Copy::Unreadable);

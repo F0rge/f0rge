@@ -84,8 +84,7 @@ pub trait Storage: Send + Sync {
 }
 
 pub trait ImageProcessor: Send + Sync {
-    /// Reserves a decode slot immediately. The caller holds it from before acquiring image
-    /// bytes until the request no longer needs it.
+    /// Reserves a decode slot immediately.
     fn try_start(&self) -> Option<Box<dyn ImageJob>>;
     /// Queued cold copies call this only after taking a bounded request slot and releasing
     /// the database. A waiting copy does not own its source bytes.
@@ -93,8 +92,21 @@ pub trait ImageProcessor: Send + Sync {
 }
 
 pub trait ImageJob: Send {
-    fn resize(&self, image: &[u8], longest_edge: u32)
-    -> std::result::Result<Vec<u8>, ImageFailure>;
+    fn resize(
+        &self,
+        image: &[u8],
+        longest_edge: u32,
+    ) -> std::result::Result<Vec<u8>, ImageFailure> {
+        self.resize_with_reserve(image, longest_edge, 0)
+    }
+
+    /// Charge live buffers outside the image slice against the decode budget.
+    fn resize_with_reserve(
+        &self,
+        image: &[u8],
+        longest_edge: u32,
+        reserved: usize,
+    ) -> std::result::Result<Vec<u8>, ImageFailure>;
 }
 
 #[derive(Debug, thiserror::Error)]

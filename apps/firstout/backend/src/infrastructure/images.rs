@@ -32,6 +32,8 @@ const MAX_EDGE: u32 = 16_384;
 const JPEG_SCRATCH: u64 = 2 * MIB;
 const HEIF_BLOCK: u64 = 64 * MIB;
 const JPEG_ROW_SCRATCH: u64 = 16 * MIB;
+const PNG_INTERNAL_LIMIT: u64 = 4 * MIB;
+const MAX_PNG_TEXT_CHUNKS: usize = 256;
 /// The wider acceptance applies only to sequential interleaved JPEGs within the same budget.
 const LEGACY_JPEG_PIXELS: u64 = 24_000_000;
 pub(super) const TIFF_SCRATCH: u64 = 32 * MIB;
@@ -114,8 +116,13 @@ impl ImageProcessor for JpegImageProcessor {
 }
 
 impl ImageJob for AdmittedImage {
-    fn resize(&self, image: &[u8], longest_edge: u32) -> Result<Vec<u8>, ImageFailure> {
-        resize_image(image, longest_edge).map_err(|error| {
+    fn resize_with_reserve(
+        &self,
+        image: &[u8],
+        longest_edge: u32,
+        reserved: usize,
+    ) -> Result<Vec<u8>, ImageFailure> {
+        resize_with_reserve(image, longest_edge, reserved).map_err(|error| {
             let category = match error {
                 ImageError::Limits(_) => "limit",
                 ImageError::Unsupported(_) => "unsupported",
@@ -144,11 +151,27 @@ impl ImageJob for AdmittedImage {
 }
 
 /// The photo upright as a JPEG, no side longer than `longest_edge`. Never enlarges.
+#[cfg(test)]
 fn resize_image(bytes: &[u8], longest_edge: u32) -> Result<Vec<u8>, ImageError> {
+    resize_with_reserve(bytes, longest_edge, 0)
+}
+
+fn resize_with_reserve(
+    bytes: &[u8],
+    longest_edge: u32,
+    reserved: usize,
+) -> Result<Vec<u8>, ImageError> {
     if bytes.len() > MAX_PHOTO_INPUT_BYTES || !(1..=UPLOAD_LONGEST_EDGE).contains(&longest_edge) {
         return Err(limit_memory());
     }
-    decode_image(bytes, longest_edge, DEFAULT_BUDGET)
+    decode_image(
+        bytes,
+        longest_edge,
+        DecodeBudget {
+            bytes: DEFAULT_BUDGET.remaining(reserved as u64)?,
+            ..DEFAULT_BUDGET
+        },
+    )
 }
 
 fn decode_image(
@@ -284,7 +307,13 @@ fn read_standard_image(bytes: &[u8], mut budget: DecodeBudget) -> Result<RgbImag
         let width = u32::from_be_bytes(header[..4].try_into().map_err(|_| limit_memory())?);
         let height = u32::from_be_bytes(header[4..8].try_into().map_err(|_| limit_memory())?);
         let components = if header[8] == 16 { 8 } else { 4 };
-        initial_limit = budget.remaining(budget.pixels(width, height)? * components)?;
+        // The inner PNG limit also governs compressed profiles and text. Count text
+        // records separately because even a short chunk can grow a vector of structs.
+        let text_overhead = png_text_chunks(&bytes)? as u64 * 512;
+        let row_scratch = u64::from(width) * components * 32;
+        let after_frame = budget
+            .remaining(budget.pixels(width, height)? * components + text_overhead + row_scratch)?;
+        initial_limit = (after_frame / 4).min(PNG_INTERNAL_LIMIT);
     }
     reader.limits(DecodeBudget::image_limits(initial_limit));
     let mut decoder = reader.into_decoder()?;
@@ -322,6 +351,29 @@ fn read_standard_image(bytes: &[u8], mut budget: DecodeBudget) -> Result<RgbImag
     let mut photo = DynamicImage::from_decoder(decoder)?;
     photo.apply_orientation(orientation);
     Ok(photo.into_rgb8())
+}
+
+fn png_text_chunks(bytes: &[u8]) -> Result<usize, ImageError> {
+    let mut chunks = &bytes[8..];
+    let mut text = 0;
+    while let Some(header) = chunks.get(..8) {
+        let (length, kind) = header.split_at(4);
+        if kind == b"IEND" {
+            break;
+        }
+        if matches!(kind, b"tEXt" | b"zTXt" | b"iTXt") {
+            text += 1;
+            if text > MAX_PNG_TEXT_CHUNKS {
+                return Err(limit_memory());
+            }
+        }
+        let length = u32::from_be_bytes(length.try_into().map_err(|_| limit_memory())?) as usize;
+        let Some(next) = chunks.get(12..).and_then(|tail| tail.get(length..)) else {
+            break;
+        };
+        chunks = next;
+    }
+    Ok(text)
 }
 
 /// A damaged PNG as Pillow reads it, for the strict decoder: the chunks before the image data as
@@ -677,6 +729,35 @@ mod tests {
         assert_eq!(size(&small), (160, 80));
         assert_eq!(size(&resize_image(&png(40, 20), 160).unwrap()), (40, 20));
         assert!(resize_image(b"plain text", 160).is_err());
+    }
+
+    #[test]
+    fn png_ancillary_budget_is_smaller_than_the_available_raster_budget() {
+        let source = png(20, 20);
+        let add_metadata = |text: &[u8]| {
+            let chunk = [b"Notes\0".as_slice(), text].concat();
+            let mut crc = Crc::new();
+            crc.update(b"tEXt");
+            crc.update(&chunk);
+            [
+                &source[..33],
+                &(chunk.len() as u32).to_be_bytes(),
+                b"tEXt",
+                &chunk,
+                &crc.sum().to_be_bytes(),
+                &source[33..],
+            ]
+            .concat()
+        };
+        let budget = DecodeBudget {
+            bytes: 64 * 1024,
+            ..DEFAULT_BUDGET
+        };
+        assert!(read_standard_image(&add_metadata(&[b'a'; 128]), budget).is_ok());
+        assert!(matches!(
+            read_standard_image(&add_metadata(&[b'a'; 20 * 1024]), budget),
+            Err(ImageError::Limits(_))
+        ));
     }
 
     #[test]
