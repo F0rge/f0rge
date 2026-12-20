@@ -5,7 +5,7 @@ use diesel::{
     OptionalExtension, PgConnection, QueryResult,
     dsl::{exists, select, sql},
     prelude::*,
-    sql_types::{Array, BigInt, Text, Uuid as SqlUuid},
+    sql_types::{BigInt, Jsonb, Text, Uuid as SqlUuid},
 };
 use rust_decimal::Decimal;
 use uuid::Uuid;
@@ -72,37 +72,59 @@ pub(crate) struct LandingPdf {
     pub storage_key: String,
 }
 
+#[derive(serde::Serialize)]
+pub(crate) struct BiLanding {
+    pub suffix: String,
+    pub supplier: String,
+    pub lines: Vec<(String, i64)>,
+}
+
 pub(crate) fn landing_pdfs(
     conn: &mut PgConnection,
+    team: Uuid,
     demo_supplier: &str,
     demo_proforma: &str,
-    bi_suppliers: &[&str],
-    bi_refs: &[&str],
+    fixtures: &[BiLanding],
 ) -> QueryResult<Vec<LandingPdf>> {
-    // Landing records have no seed flag. Match the base proforma and supplier, or a
-    // BI-numbered landing with a catalogue supplier and only catalogue lines.
+    // Landing records have no seed flag. Resolve the supplier as the seed does,
+    // require a complete bill set and exact lines, and skip ambiguous matches.
     diesel::sql_query(
-        "SELECT l.po_id AS order_id, l.kind, l.pdf_storage_key AS storage_key
-         FROM landing_bills l
-         JOIN purchase_orders po ON po.id = l.po_id
-         JOIN suppliers s ON s.id = po.supplier_id
-         LEFT JOIN proformas p ON p.id = po.proforma_id
-         WHERE (lower(s.name) = $1 AND p.invoice_number = $2
-                AND l.invoice_number IN ('PG-FACTORY-001', 'PG-FREIGHT-001', 'PG-CLEARANCE-001'))
-            OR (s.name = ANY($3) AND l.invoice_number ~ '^BI-(FAC|FRT|CLR)-[0-9]{3}$'
-                AND EXISTS (SELECT 1 FROM po_lines line WHERE line.po_id = po.id)
-                AND NOT EXISTS (
-                    SELECT 1 FROM po_lines line
-                    LEFT JOIN skus sku ON sku.id = line.sku_id
-                    WHERE line.po_id = po.id
-                      AND NOT COALESCE(sku.our_ref = ANY($4), false)
-                ))
-         ORDER BY l.invoice_number",
+        r#"WITH matches AS (
+            SELECT po.id, count(*) OVER (PARTITION BY f.suffix) AS candidates
+            FROM jsonb_to_recordset($4) AS f(suffix text, supplier text, lines jsonb)
+            JOIN suppliers s ON s.team_id = $1 AND lower(s.name) = f.supplier
+            JOIN purchase_orders po ON po.team_id = $1 AND po.supplier_id = s.id
+            JOIN landing_bills fac ON fac.team_id = $1 AND fac.po_id = po.id AND fac.kind = 'factory'
+            JOIN landing_bills frt ON frt.team_id = $1 AND frt.po_id = po.id AND frt.kind = 'freight'
+            JOIN landing_bills clr ON clr.team_id = $1 AND clr.po_id = po.id AND clr.kind = 'clearance'
+            WHERE po.proforma_id IS NULL
+              AND fac.invoice_number = 'BI-FAC-' || f.suffix
+              AND frt.invoice_number = 'BI-FRT-' || f.suffix
+              AND clr.invoice_number = 'BI-CLR-' || f.suffix
+              AND f.lines = (
+                  SELECT jsonb_agg(jsonb_build_array(sku.our_ref, line.qty)
+                                   ORDER BY sku.our_ref COLLATE "C", line.qty)
+                  FROM po_lines line
+                  LEFT JOIN skus sku ON sku.team_id = $1 AND sku.id = line.sku_id
+                  WHERE line.team_id = $1 AND line.po_id = po.id
+              )
+        )
+        SELECT l.po_id AS order_id, l.kind, l.pdf_storage_key AS storage_key
+        FROM landing_bills l
+        JOIN purchase_orders po ON po.id = l.po_id AND po.team_id = $1
+        JOIN suppliers s ON s.id = po.supplier_id AND s.team_id = $1
+        LEFT JOIN proformas p ON p.id = po.proforma_id AND p.team_id = $1
+        WHERE l.team_id = $1 AND (
+            (lower(s.name) = $2 AND p.invoice_number = $3
+             AND l.invoice_number IN ('PG-FACTORY-001', 'PG-FREIGHT-001', 'PG-CLEARANCE-001'))
+            OR po.id IN (SELECT id FROM matches WHERE candidates = 1)
+        )
+        ORDER BY l.invoice_number"#,
     )
+    .bind::<SqlUuid, _>(team)
     .bind::<Text, _>(demo_supplier.to_lowercase())
     .bind::<Text, _>(demo_proforma)
-    .bind::<Array<Text>, _>(bi_suppliers)
-    .bind::<Array<Text>, _>(bi_refs)
+    .bind::<Jsonb, _>(serde_json::json!(fixtures))
     .load(conn)
 }
 

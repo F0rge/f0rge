@@ -509,6 +509,67 @@ async fn playground_restart_preserves_demo_data_and_loopback_permissions() {
         .overwrite(app.team_id(), clearance_key, stub)
         .unwrap();
 
+    // The seed reuses a supplier regardless of case. Only the original wave
+    // should be eligible for a replacement PDF on restart.
+    let bi_key =
+        |number: &str| {
+            app.value(
+            "SELECT to_jsonb(pdf_storage_key) AS value FROM landing_bills WHERE invoice_number=$1",
+            &[number],
+        ).as_str().unwrap().to_owned()
+        };
+    let bi_fixture = bi_key("BI-FAC-001");
+    let other_orders = app.rows(
+        "SELECT l.invoice_number FROM landing_bills l
+         JOIN purchase_orders po ON po.id = l.po_id
+         WHERE l.invoice_number LIKE 'BI-FAC-%' AND po.supplier_id <> (
+             SELECT first_po.supplier_id FROM purchase_orders first_po
+             JOIN landing_bills first_bill ON first_bill.po_id = first_po.id
+             WHERE first_bill.invoice_number = 'BI-FAC-001'
+         ) ORDER BY l.invoice_number LIMIT 2",
+        &[],
+    );
+    let other_number = other_orders[0]["invoice_number"].as_str().unwrap();
+    let changed_number = other_orders[1]["invoice_number"].as_str().unwrap();
+    let bi_other = bi_key(other_number);
+    let bi_changed = bi_key(changed_number);
+    let bi_valid = bi_key("BI-FRT-001");
+    let bi_large = bi_key("BI-CLR-001");
+    let valid_bytes = storage.read(app.team_id(), &bi_valid).unwrap().unwrap();
+    assert!(placeholder::is_openable(&valid_bytes));
+    let large_bytes = vec![b'x'; 8 * 1024 * 1024 + 1];
+    storage
+        .overwrite(app.team_id(), &bi_large, &large_bytes)
+        .unwrap();
+    for target in [&bi_fixture, &bi_other, &bi_changed] {
+        storage.overwrite(app.team_id(), target, stub).unwrap();
+    }
+    assert_eq!(
+        app.sql(
+            "UPDATE suppliers SET name=lower(name)
+         WHERE id = (SELECT po.supplier_id FROM purchase_orders po
+                     JOIN landing_bills l ON po.id=l.po_id WHERE l.invoice_number='BI-FAC-001')",
+            &[],
+        ),
+        1
+    );
+    // Keep a plausible supplier, valid file path and known catalogue SKUs.
+    // The second order has a different bill number, the third different quantities.
+    assert_eq!(
+        app.sql(
+            "UPDATE landing_bills SET invoice_number='BI-FAC-999' WHERE invoice_number=$1",
+            &[other_number],
+        ),
+        1
+    );
+    assert!(
+        app.sql(
+            "UPDATE po_lines SET qty=qty+1
+         WHERE po_id=(SELECT po_id FROM landing_bills WHERE invoice_number=$1)",
+            &[changed_number],
+        ) > 0
+    );
+
     let persisted = |app: &TestApp| {
         [
             "skus",
@@ -545,6 +606,18 @@ async fn playground_restart_preserves_demo_data_and_loopback_permissions() {
     assert!(std::fs::symlink_metadata(landing_key).unwrap().is_symlink());
     let clearance = storage.read(app.team_id(), clearance_key).unwrap().unwrap();
     assert!(placeholder::is_openable(&clearance));
+    let read = |key: &str| storage.read(app.team_id(), key).unwrap().unwrap();
+    assert_eq!(
+        (
+            placeholder::is_openable(&read(&bi_fixture)),
+            read(&bi_other) == stub,
+            read(&bi_changed) == stub,
+            read(&bi_valid) == valid_bytes,
+            read(&bi_large) == large_bytes
+        ),
+        (true, true, true, true, true),
+        "repaired mixed-case fixture, untouched unrelated number, changed lines, valid file, oversize file"
+    );
 
     let owner = app.token_for(OWNER_EMAIL).sign();
     let server = actix_web::HttpServer::new(move || app::create(restarted.clone()))

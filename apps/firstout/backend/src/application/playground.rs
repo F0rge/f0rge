@@ -248,16 +248,9 @@ fn repair_stub_pdfs(tx: &mut Tx<'_>, pdf: &[u8]) -> Result<()> {
         repair_pdf(tx, &format!("proformas/{id}.pdf"), &key, pdf)?;
     }
 
-    let catalogue = playground::bi_skus()?;
-    let refs: Vec<_> = catalogue
-        .iter()
-        .map(|sku| sku.item.our_ref.as_str())
-        .collect();
-    let suppliers: Vec<_> = playground::BI_SUPPLIERS
-        .iter()
-        .map(|supplier| supplier.name)
-        .collect();
-    for row in db::landing_pdfs(tx, SUPPLIER, PROFORMA, &suppliers, &refs)? {
+    let team = tx.team_id()?;
+    let fixtures = bi::landing_fixtures()?;
+    for row in db::landing_pdfs(tx, team, SUPPLIER, PROFORMA, &fixtures)? {
         let Some(file_id) = row
             .storage_key
             .rsplit('/')

@@ -193,18 +193,12 @@ struct Wave {
     items: Vec<(usize, i64)>,
 }
 
-fn receive_orders(
-    tx: &mut Tx<'_>,
-    warehouse: Uuid,
-    stock: &mut [Stock],
-    suppliers: &BTreeMap<&str, Uuid>,
-    pdf: &[u8],
-) -> Result<()> {
+fn purchase_waves<'a>(items: impl Iterator<Item = &'a BiSku>) -> Vec<Wave> {
     // The Python dict keeps first occurrence order, including within a supplier's waves.
     let mut waves: Vec<Wave> = Vec::new();
-    for (index, row) in stock.iter().enumerate() {
-        let supplier = row.spec.supplier;
-        for (qty, receive_ago) in row.spec.role.purchase_waves() {
+    for (index, row) in items.enumerate() {
+        let supplier = row.supplier;
+        for (qty, receive_ago) in row.role.purchase_waves() {
             if let Some(group) = waves
                 .iter_mut()
                 .find(|wave| wave.supplier.key == supplier.key && wave.receive_ago == receive_ago)
@@ -219,6 +213,39 @@ fn receive_orders(
             }
         }
     }
+    waves
+}
+
+// Keep the bill suffix and its contents tied to the same catalogue order as the seed.
+pub(super) fn landing_fixtures() -> Result<Vec<db::BiLanding>> {
+    let catalogue = playground::bi_skus()?;
+    Ok(purchase_waves(catalogue.iter())
+        .into_iter()
+        .enumerate()
+        .map(|(index, wave)| {
+            let mut lines: Vec<_> = wave
+                .items
+                .into_iter()
+                .map(|(row, qty)| (catalogue[row].item.our_ref.clone(), qty))
+                .collect();
+            lines.sort_unstable();
+            db::BiLanding {
+                suffix: format!("{:03}", index + 1),
+                supplier: wave.supplier.name.to_lowercase(),
+                lines,
+            }
+        })
+        .collect())
+}
+
+fn receive_orders(
+    tx: &mut Tx<'_>,
+    warehouse: Uuid,
+    stock: &mut [Stock],
+    suppliers: &BTreeMap<&str, Uuid>,
+    pdf: &[u8],
+) -> Result<()> {
+    let waves = purchase_waves(stock.iter().map(|row| &row.spec));
     for (index, wave) in waves.into_iter().enumerate() {
         let number = index + 1;
         let currency = wave.supplier.currency;
