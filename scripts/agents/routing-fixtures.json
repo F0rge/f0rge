@@ -417,6 +417,63 @@
     ]
   },
   {
+    "path": "apps/firstout/backend/src/application/staff_access.rs",
+    "owner": "f0rge-backend",
+    "reviewers": [
+      "f0rge-quality-testing",
+      "f0rge-security"
+    ]
+  },
+  {
+    "path": "apps/firstout/backend/src/application/portal_identity.rs",
+    "owner": "f0rge-backend",
+    "reviewers": [
+      "f0rge-quality-testing",
+      "f0rge-security"
+    ]
+  },
+  {
+    "path": "apps/firstout/backend/src/domain/identity.rs",
+    "owner": "f0rge-backend",
+    "reviewers": [
+      "f0rge-quality-testing",
+      "f0rge-security"
+    ]
+  },
+  {
+    "path": "apps/firstout/backend/src/infrastructure/passwords.rs",
+    "owner": "f0rge-backend",
+    "reviewers": [
+      "f0rge-quality-testing",
+      "f0rge-security"
+    ]
+  },
+  {
+    "path": "apps/firstout/backend/src/state.rs",
+    "owner": "f0rge-backend",
+    "reviewers": [
+      "f0rge-quality-testing",
+      "f0rge-security"
+    ]
+  },
+  {
+    "path": "apps/firstout/backend/src/config.rs",
+    "owner": "f0rge-backend",
+    "reviewers": [
+      "f0rge-quality-testing",
+      "f0rge-security"
+    ]
+  },
+  {
+    "path": "apps/firstout/backend/src/infrastructure/db/tx.rs",
+    "owner": "f0rge-backend",
+    "reviewers": [
+      "f0rge-quality-testing",
+      "f0rge-security",
+      "f0rge-data"
+    ]
+  },
+  {
     "path": "apps/storefront/commerce/src/modules/permissions/check.ts",
     "owner": "f0rge-backend",
     "reviewers": [
