@@ -1,5 +1,6 @@
 //! Adapters: the database and everything else outside the process.
 
+pub mod catalogue_webhook;
 pub mod clerk;
 pub mod clock;
 pub mod curated_catalogue;

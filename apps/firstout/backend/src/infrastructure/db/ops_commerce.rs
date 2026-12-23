@@ -9,7 +9,32 @@ use crate::domain::{
     time::UtcTimestamp,
 };
 
-use super::schema::{storefront_stock_request_reports as reports, teams};
+use super::schema::{
+    storefront_catalogue_events as events, storefront_stock_request_reports as reports, teams,
+};
+
+pub fn catalogue_event(conn: &mut PgConnection, company: Uuid) -> QueryResult<Option<Uuid>> {
+    events::table
+        .find(company)
+        .select(events::event_id)
+        .first(conn)
+        .optional()
+}
+
+/// A newer event can commit while the shop reads the feed. Keep it for the next delivery.
+pub fn acknowledge_catalogue_event(
+    conn: &mut PgConnection,
+    company: Uuid,
+    event: Uuid,
+) -> QueryResult<()> {
+    diesel::delete(
+        events::table
+            .find(company)
+            .filter(events::event_id.eq(event)),
+    )
+    .execute(conn)?;
+    Ok(())
+}
 
 pub fn active_company(conn: &mut PgConnection, id: Uuid) -> QueryResult<bool> {
     diesel::select(diesel::dsl::exists(

@@ -1,8 +1,8 @@
 //! Actual PostgreSQL release sequencing, denial and durable acknowledgement.
 //!
 //! Python starts from a database at Alembic 089 and runs the later revisions. Here the last
-//! Python release left 153 and the release hands that over to Diesel, so "applied" means
-//! "handed over" below. Nothing here may be skipped without reading `db/README.md`.
+//! Python release left 153. Diesel adopts that baseline and applies the later migrations.
+//! Nothing here may be skipped without reading `db/README.md`.
 
 use std::{
     fs,
@@ -208,7 +208,7 @@ fn test_policy_has_one_head_and_no_unreviewed_automatic_history() {
         Policy::read(&policy_text(), &image("29990101000000")),
         "Unreviewed",
     );
-    let other_head = policy_text().replacen(BASELINE, "00000000000001", 1);
+    let other_head = policy_text().replacen(&policy.target_revision, "00000000000001", 1);
     refused(
         Policy::read(&other_head, &versions),
         "single image schema head",
@@ -267,7 +267,10 @@ async fn test_release_upgrade_preserves_old_reads_and_receipt_is_repeat_safe() {
     .unwrap();
     let first = run(&database).unwrap();
     assert_eq!(first.adopted_revision, Some(ALEMBIC_HEAD));
-    assert_eq!(first.applied_revisions, [""; 0]);
+    assert_eq!(
+        first.applied_revisions,
+        migrations::versions().unwrap()[1..]
+    );
     assert_eq!(first.schema_revision, policy.target_revision);
     assert_eq!(first.policy_sha256, policy.sha256);
     assert!(!first.replayed && first.migration_receipt);
@@ -418,7 +421,7 @@ fn a_commit_keeps_the_receipt_it_has() {
     );
 }
 
-const GRANTED: [&str; 19] = [
+const GRANTED: [&str; 20] = [
     "record_workspace_batches",
     "mcp_tokens",
     "mcp_token_activity",
@@ -438,7 +441,66 @@ const GRANTED: [&str; 19] = [
     "payment_allocations",
     "home_layouts",
     "storefront_stock_request_reports",
+    "storefront_catalogue_events",
 ];
+
+#[test]
+fn upgraded_tenant_catalogue_changes_commit_together_and_ignore_stale_delivery() {
+    let database = TestDatabase::at_alembic_head();
+    let mut owner = database.admin();
+    migrations::adopt_baseline(&mut owner).unwrap();
+    migrations::activate_isolation(&mut owner).unwrap();
+    run(&database).unwrap();
+    let mut runtime = PgConnection::establish(&database.app_url()).unwrap();
+    let home = ask(&mut owner, "SELECT id FROM teams WHERE slug = 'firstout'").unwrap();
+    let query = "SELECT event_id FROM storefront_catalogue_events";
+    let change = "UPDATE sku_categories SET name = name || ' updated'";
+    runtime
+        .batch_execute(&format!("SET app.tenant_id = '{home}'"))
+        .unwrap();
+    runtime
+        .batch_execute(&format!("BEGIN; {change}; SET CONSTRAINTS ALL IMMEDIATE"))
+        .unwrap();
+    assert_value(
+        &mut runtime,
+        "SELECT count(*) FROM storefront_catalogue_events",
+        "1",
+    );
+    let provisional = ask(&mut runtime, query).unwrap();
+    runtime.batch_execute(change).unwrap();
+    assert_value(&mut runtime, query, &provisional);
+    runtime.batch_execute("ROLLBACK").unwrap();
+    assert_eq!(ask(&mut runtime, query), None);
+    runtime.batch_execute(change).unwrap();
+    let first = ask(&mut runtime, query).unwrap();
+    runtime.batch_execute(change).unwrap();
+    let second = ask(&mut runtime, query).unwrap();
+    assert_ne!(first, second);
+    runtime
+        .batch_execute(&format!(
+            "DELETE FROM storefront_catalogue_events WHERE team_id = '{home}' AND event_id = '{first}'"
+        ))
+        .unwrap();
+    assert_value(&mut runtime, query, &second);
+    runtime
+        .batch_execute(&format!("SET app.tenant_id = '{}'", Uuid::new_v4()))
+        .unwrap();
+    assert_eq!(ask(&mut runtime, query), None);
+    runtime
+        .batch_execute("DELETE FROM storefront_catalogue_events")
+        .unwrap();
+    runtime
+        .batch_execute(&format!("SET app.tenant_id = '{home}'"))
+        .unwrap();
+    assert_value(&mut runtime, query, &second);
+    runtime.batch_execute("RESET app.tenant_id").unwrap();
+    assert_eq!(ask(&mut runtime, query), None);
+    assert_value(
+        &mut owner,
+        "SELECT relrowsecurity AND relforcerowsecurity FROM pg_class WHERE oid = 'storefront_catalogue_events'::regclass",
+        "true",
+    );
+}
 
 #[actix_web::test]
 async fn test_distinct_runtime_role_can_read_but_cannot_mutate_receipts() {
@@ -706,7 +768,10 @@ fn test_bootstrap_is_scoped_to_empty_named_test_database() {
 async fn test_explicit_empty_ci_database_bootstrap_reaches_ready_schema() {
     let database = TestDatabase::empty("firstout_cd_test_");
     let released = bootstrap(&database).unwrap();
-    assert_eq!(released.schema_revision, BASELINE);
+    assert_eq!(
+        released.schema_revision,
+        migrations::policy().unwrap().target_revision
+    );
     assert_eq!(released.applied_revisions, migrations::versions().unwrap());
     refused(bootstrap(&database), "empty firstout_cd_test_");
     assert!(run(&database).unwrap().replayed);
@@ -861,7 +926,8 @@ fn command(arguments: &[&str], settings: &[(&str, &str)]) -> (i32, Value) {
 #[test]
 fn the_release_program_prints_one_line_without_secrets() {
     let policy = migrations::policy().unwrap();
-    let described = json!({"policy_sha256": policy.sha256, "schema_revision": BASELINE});
+    let described =
+        json!({"policy_sha256": policy.sha256, "schema_revision": policy.target_revision});
     assert_eq!(command(&["--describe"], &[]), (0, described));
 
     let database = TestDatabase::at_alembic_head();
@@ -879,11 +945,11 @@ fn the_release_program_prints_one_line_without_secrets() {
         answer,
         json!({
             "adopted_revision": ALEMBIC_HEAD,
-            "applied_revisions": [],
+            "applied_revisions": &migrations::versions().unwrap()[1..],
             "migration_receipt": true,
             "policy_sha256": policy.sha256,
             "replayed": false,
-            "schema_revision": BASELINE,
+            "schema_revision": policy.target_revision,
             "source_commit": COMMIT,
             "status": "ok",
         })

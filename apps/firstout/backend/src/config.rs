@@ -63,6 +63,8 @@ pub struct Config {
     pub ops_commerce_token: String,
     pub ops_commerce_company_id: String,
     pub ops_commerce_allowed_host: String,
+    pub storefront_catalogue_webhook_origin: String,
+    pub firstout_catalogue_webhook_secret: String,
     pub ops_commerce_photo_tokens_enabled: bool,
     pub ops_commerce_auto_publish_enabled: bool,
     /// The commit this image was built from, for the readiness answer.
@@ -119,6 +121,8 @@ impl Default for Config {
             ops_commerce_token: String::new(),
             ops_commerce_company_id: String::new(),
             ops_commerce_allowed_host: String::new(),
+            storefront_catalogue_webhook_origin: String::new(),
+            firstout_catalogue_webhook_secret: String::new(),
             ops_commerce_photo_tokens_enabled: false,
             ops_commerce_auto_publish_enabled: false,
             source_commit: String::new(),
@@ -189,6 +193,14 @@ impl Config {
             &mut config.default_storage_user_id,
         );
         text("OPS_COMMERCE_TOKEN", &mut config.ops_commerce_token);
+        text(
+            "STOREFRONT_CATALOGUE_WEBHOOK_ORIGIN",
+            &mut config.storefront_catalogue_webhook_origin,
+        );
+        text(
+            "FIRSTOUT_CATALOGUE_WEBHOOK_SECRET",
+            &mut config.firstout_catalogue_webhook_secret,
+        );
         text(
             "OPS_COMMERCE_COMPANY_ID",
             &mut config.ops_commerce_company_id,

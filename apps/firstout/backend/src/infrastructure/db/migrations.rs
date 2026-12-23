@@ -31,7 +31,7 @@ const METADATA: [&str; 3] = [
 /// Tables newer than the operator's first grants. Every release grants them again, so that a
 /// host without default privileges cannot leave one out. A migration that adds a table adds
 /// it here.
-const GRANTED_TABLES: [&str; 19] = [
+const GRANTED_TABLES: [&str; 20] = [
     "bill_attachments",
     "books_period_events",
     "held_sale_operations",
@@ -49,6 +49,7 @@ const GRANTED_TABLES: [&str; 19] = [
     "sku_materials",
     "stock_reservation_changes",
     "stock_reservations",
+    "storefront_catalogue_events",
     "storefront_stock_request_reports",
     "till_baskets",
 ];

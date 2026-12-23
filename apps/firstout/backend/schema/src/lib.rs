@@ -1756,6 +1756,14 @@ diesel::table! {
 }
 
 diesel::table! {
+    storefront_catalogue_events (team_id) {
+        team_id -> Uuid,
+        event_id -> Uuid,
+        source_transaction -> Text,
+    }
+}
+
+diesel::table! {
     storefront_stock_request_reports (id) {
         id -> Uuid,
         team_id -> Uuid,
@@ -2256,6 +2264,7 @@ diesel::joinable!(stock_returns -> users (created_by_user_id));
 diesel::joinable!(stocktake_lines -> teams (team_id));
 diesel::joinable!(stocktakes -> teams (team_id));
 diesel::joinable!(stocktakes -> users (created_by_user_id));
+diesel::joinable!(storefront_catalogue_events -> teams (team_id));
 diesel::joinable!(storefront_stock_request_reports -> teams (team_id));
 diesel::joinable!(supplier_addresses -> teams (team_id));
 diesel::joinable!(supplier_contacts -> teams (team_id));
@@ -2373,6 +2382,7 @@ diesel::allow_tables_to_appear_in_same_query!(
     stock_returns,
     stocktake_lines,
     stocktakes,
+    storefront_catalogue_events,
     storefront_stock_request_reports,
     supplier_addresses,
     supplier_contacts,

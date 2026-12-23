@@ -238,11 +238,15 @@ impl TestDatabase {
             let mut template = Self::empty("");
             template.keep = true;
             let mut owner = template.admin();
-            migrations::run_pending(&mut owner).unwrap();
+            // Only the baseline existed at handoff. Later migrations must run in the release.
+            owner
+                .batch_execute(include_str!(
+                    "../../../db/migrations/00000000000000_baseline/up.sql"
+                ))
+                .unwrap();
             owner
                 .batch_execute(&format!(
-                    "DROP TABLE __diesel_schema_migrations;
-                     CREATE TABLE alembic_version (
+                    "CREATE TABLE alembic_version (
                          version_num varchar(32) NOT NULL CONSTRAINT alembic_version_pkc PRIMARY KEY
                      );
                      INSERT INTO alembic_version VALUES ('{ALEMBIC_HEAD}');",

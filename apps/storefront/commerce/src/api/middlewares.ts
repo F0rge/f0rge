@@ -194,6 +194,10 @@ export function blockNativePaystackWebhook(req: MedusaRequest, res: MedusaRespon
 }
 
 export default defineMiddlewares({ routes: [{
+  matcher: "/hooks/firstout/catalogue",
+  methods: ["POST"],
+  bodyParser: false,
+}, {
   matcher: "/hooks/paystack",
   methods: ["POST"],
   bodyParser: { preserveRawBody: true, sizeLimit: "64kb" },
