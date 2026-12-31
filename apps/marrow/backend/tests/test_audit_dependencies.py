@@ -131,6 +131,7 @@ def test_audit_accepts_only_the_exact_finding(tmp_path: Path, release: dict, cha
         assert (audit.audit(req) == 0) == (change == "approved")
         command = run.call_args.args[0]
         assert "--ignore-vuln" not in command
+        assert "--progress-spinner=off" in command
         assert "--strict" in command
         assert str(req) in command
         assert "other==1.0" in req.read_text()

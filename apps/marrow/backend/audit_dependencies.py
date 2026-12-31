@@ -101,7 +101,10 @@ def audit(requirements: Path) -> int:
 
     # A CLI ignore flag would also suppress the same advisory on any other package.
     # Inspect the complete report and allow only this one finding.
-    result = subprocess.run([*command, "--format=json"], stdout=subprocess.PIPE, text=True)
+    # With FORCE_COLOR in CI the spinner writes terminal controls to stdout ahead of the JSON.
+    result = subprocess.run(
+        [*command, "--format=json", "--progress-spinner=off"], stdout=subprocess.PIPE, text=True
+    )
     if result.returncode not in (0, 1) or not result.stdout:
         return result.returncode or 1
     dependencies = json.loads(result.stdout)["dependencies"]
