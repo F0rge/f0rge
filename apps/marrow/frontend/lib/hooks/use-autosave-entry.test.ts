@@ -2,26 +2,15 @@ import { QueryClient } from '@tanstack/react-query'
 import { ApiError } from '@f0rge/ui/api'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Entry, EntryCreate } from '@/lib/api/types'
-import { createEntryAutosave, recordBeaconCreateLocalState } from './use-autosave-entry'
-
-describe('recordBeaconCreateLocalState', () => {
-  it('marks the entry created and baselines serialized payload after beacon POST', () => {
-    const entryCreatedRef = { current: false }
-    const lastSerializedRef = { current: null as string | null }
-    const serialized = '{"entry_date":"2025-09-22","wellbeing":3}'
-
-    recordBeaconCreateLocalState(entryCreatedRef, lastSerializedRef, serialized)
-
-    expect(entryCreatedRef.current).toBe(true)
-    expect(lastSerializedRef.current).toBe(serialized)
-  })
-})
+import { createEntryAutosave } from './use-autosave-entry'
 
 const date = '2026-03-20'
 const key = ['entry', date]
 const baseline: EntryCreate = { date, overall: 3, sick: false, diet_risk: '', supplements: '', flare: true }
 const changed: EntryCreate = { ...baseline, overall: 4 }
 const row = { ...baseline, id: 12 } as Entry
+const legacyRow = { ...row }
+delete legacyRow.flare
 
 function deferred() {
   let resolve!: (value: Entry) => void
@@ -52,27 +41,98 @@ describe('daily autosave ordering', () => {
     vi.unstubAllGlobals()
   })
 
+  it('retries only the missing answer by PUT when an old API drops an explicit No on POST', async () => {
+    const { queue, write } = setup()
+    write.mockResolvedValueOnce({ ...legacyRow, overall: 4 })
+    const draft = { ...changed, flare: false, meals_complete: null }
+    queue.stage(draft, true, false)
+    await vi.runAllTimersAsync()
+    expect(write).toHaveBeenCalledExactlyOnceWith({ method: 'POST', data: draft })
+    expect(queue.snapshot()).toMatchObject({
+      status: 'error',
+      lastSavedAt: null,
+      conflict: false,
+      errorMessage: expect.stringMatching(/answers.*try again/i),
+    })
+
+    write.mockResolvedValueOnce({ ...row, overall: 4, flare: false })
+    queue.retry()
+    await vi.runAllTimersAsync()
+    expect(write).toHaveBeenCalledTimes(2)
+    expect(write).toHaveBeenLastCalledWith({ method: 'PUT', data: { flare: false } })
+    expect(queue.snapshot()).toMatchObject({ status: 'saved', errorMessage: null })
+  })
+
+  it('keeps a clear and a No missing from an old PUT response until each is acknowledged', async () => {
+    const { queue, write } = setup(true)
+    write.mockResolvedValueOnce({ ...legacyRow, overall: 4 })
+    const answers = { flare: null, meals_complete: false }
+    await expect(queue.forceFlush({ overall: 4, ...answers })).rejects.toThrow(/answers/)
+    expect(queue.snapshot().status).toBe('error')
+
+    write.mockResolvedValueOnce({ ...row, overall: 4, flare: null, meals_complete: true })
+    await expect(queue.forceFlush()).rejects.toThrow(/answers/)
+    expect(write).toHaveBeenLastCalledWith({ method: 'PUT', data: answers })
+
+    write.mockResolvedValueOnce({ ...row, overall: 4, ...answers })
+    await queue.forceFlush()
+    expect(write).toHaveBeenLastCalledWith({ method: 'PUT', data: { meals_complete: false } })
+    expect(queue.snapshot().status).toBe('saved')
+  })
+
+  it('stops showing Saved as soon as a recorded No is cleared and requires confirmation', async () => {
+    const { queue, write } = setup(true)
+    const answered = { ...baseline, flare: false }
+    write.mockResolvedValueOnce({ ...row, flare: false }).mockResolvedValueOnce(legacyRow)
+    await queue.forceFlush({ flare: false })
+    expect(queue.snapshot().status).toBe('saved')
+    queue.stage({ ...baseline, flare: null }, true, true)
+    expect(queue.snapshot().status).not.toBe('saved')
+    queue.stage(answered, true, true)
+    expect(queue.snapshot().status).toBe('saved')
+    queue.stage({ ...baseline, flare: null }, true, true)
+    await vi.runAllTimersAsync()
+    expect(write).toHaveBeenLastCalledWith({ method: 'PUT', data: { flare: null } })
+    expect(queue.snapshot().status).toBe('error')
+  })
+
+  it('accepts legacy responses for days without answers and for unrelated partial edits', async () => {
+    const { queue, write } = setup()
+    write.mockResolvedValue(legacyRow)
+    await queue.forceFlush({ flare: null, meals_complete: null })
+    expect(queue.snapshot().status).toBe('saved')
+
+    const existing = setup(true)
+    existing.write.mockResolvedValueOnce({ ...legacyRow, overall: 4 })
+    await existing.queue.forceFlush({ overall: 4 })
+    expect(existing.write).toHaveBeenCalledExactlyOnceWith({ method: 'PUT', data: { overall: 4 } })
+    expect(existing.queue.snapshot().status).toBe('saved')
+  })
+
   it('shares the pending POST and immediately drains a later edit exactly once before allowing uploads', async () => {
     const { queue, write } = setup()
     const first = deferred()
     const followup = deferred()
+    const statuses: string[] = []
+    queue.subscribe(() => statuses.push(queue.snapshot().status))
     write.mockReturnValueOnce(first.promise).mockReturnValueOnce(followup.promise)
     const saving = queue.forceFlush()
     const ready = queue.forceFlush()
     expect(ready).toBe(saving)
     const upload = vi.fn()
     const uploaded = ready.then(upload)
-    queue.stage(changed, true, false)
+    queue.stage({ ...changed, meals_complete: false }, true, false)
     await vi.advanceTimersByTimeAsync(15)
     expect(upload).not.toHaveBeenCalled()
     first.resolve(row)
     await vi.advanceTimersByTimeAsync(1)
     expect(upload).not.toHaveBeenCalled()
+    expect(statuses).not.toContain('saved')
     expect(write.mock.calls).toEqual([
       [{ method: 'POST', data: baseline }],
-      [{ method: 'PUT', data: { overall: 4 } }],
+      [{ method: 'PUT', data: { overall: 4, meals_complete: false } }],
     ])
-    followup.resolve({ ...row, overall: 4 })
+    followup.resolve({ ...row, overall: 4, meals_complete: false })
     await uploaded
     await vi.advanceTimersByTimeAsync(1_000)
     expect(upload).toHaveBeenCalledOnce()
@@ -129,6 +189,7 @@ describe('daily autosave ordering', () => {
     queue.flush()
     await vi.advanceTimersByTimeAsync(600)
     expect(write).not.toHaveBeenCalled()
+    write.mockResolvedValueOnce({ ...row, flare: null })
     await queue.forceFlush({ flare: null })
     expect(write).toHaveBeenCalledExactlyOnceWith({ method: 'PUT', data: { flare: null } })
   })
@@ -222,7 +283,7 @@ describe('daily autosave ordering', () => {
 
   it('sends only changed fields on pagehide and skips duplicate unmount writes', async () => {
     const { queue, write, detach } = setup(true)
-    const keepalive = vi.fn().mockResolvedValue(new Response())
+    const keepalive = vi.fn().mockResolvedValue(Response.json({ ...row, overall: 4 }))
     vi.stubGlobal('fetch', keepalive)
     queue.stage(changed, true, true)
     queue.flushBeacon()
@@ -236,6 +297,53 @@ describe('daily autosave ordering', () => {
     expect(write).not.toHaveBeenCalled()
   })
 
+  it('sends newer edits and undo on pagehide while a previous PUT is still pending', async () => {
+    const { queue, write } = setup(true)
+    const first = deferred()
+    write.mockReturnValueOnce(first.promise)
+    const keepalive = vi.fn().mockResolvedValue(Response.json(legacyRow))
+    vi.stubGlobal('fetch', keepalive)
+    const saving = queue.forceFlush({ flare: false })
+    queue.flushBeacon({ overall: 4, flare: true })
+    expect(keepalive).toHaveBeenCalledExactlyOnceWith(
+      '/api/v1/entries/' + date,
+      expect.objectContaining({
+        method: 'PUT',
+        keepalive: true,
+        body: JSON.stringify({ overall: 4, flare: true }),
+      }),
+    )
+    first.resolve({ ...row, flare: false })
+    await expect(saving).rejects.toThrow(/answers/)
+    expect(write).toHaveBeenCalledOnce()
+    expect(queue.snapshot().status).toBe('error')
+  })
+
+  it.each([
+    { existing: false, method: 'POST' },
+    { existing: true, method: 'PUT' },
+  ])('checks the pagehide $method before treating an answer as saved', async ({ existing, method }) => {
+    const { queue, write } = setup(existing)
+    const keepalive = vi.fn().mockResolvedValue(Response.json(legacyRow))
+    vi.stubGlobal('fetch', keepalive)
+    queue.stage({ ...baseline, flare: false }, true, existing)
+    queue.flushBeacon()
+    queue.flushBeacon()
+    expect(keepalive).toHaveBeenCalledExactlyOnceWith(
+      existing ? '/api/v1/entries/' + date : '/api/v1/entries',
+      expect.objectContaining({ method, keepalive: true }),
+    )
+    await expect(queue.forceFlush()).rejects.toThrow(/answers/)
+    expect(queue.snapshot().status).toBe('error')
+    expect(write).not.toHaveBeenCalled()
+
+    write.mockResolvedValueOnce({ ...row, flare: false })
+    queue.retry()
+    await vi.runAllTimersAsync()
+    expect(write).toHaveBeenCalledExactlyOnceWith({ method: 'PUT', data: { flare: false } })
+    expect(queue.snapshot().status).toBe('saved')
+  })
+
   it('cannot leave behind a late result after logout clears the cache', async () => {
     const { queue, write, client } = setup()
     const first = deferred()
@@ -245,6 +353,19 @@ describe('daily autosave ordering', () => {
     first.resolve(row)
     await expect(saving).rejects.toThrow('session changed')
     expect(client.getQueryData(key)).toBeUndefined()
+  })
+
+  it('discards a late pagehide response after another session opens the same date', async () => {
+    const { queue, write, client } = setup()
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json(legacyRow)))
+    queue.flushBeacon({ flare: false })
+    const saving = queue.forceFlush()
+    client.clear()
+    client.setQueryData(key, { id: 45 })
+    await expect(saving).rejects.toThrow('session changed')
+    await vi.runAllTimersAsync()
+    expect(client.getQueryData(key)).toEqual({ id: 45 })
+    expect(write).not.toHaveBeenCalled()
   })
 
   it('does not replace another session’s cache or send drift edits after logout', async () => {

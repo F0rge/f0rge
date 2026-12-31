@@ -38,20 +38,9 @@ const DEBOUNCE_MS = 500
 const MAX_RETRY_ATTEMPTS = 5
 const BACKOFF_BASE_MS = 1000
 
-/** Optimistic local state after a keepalive POST (same session must not POST again). */
-export function recordBeaconCreateLocalState(
-  entryCreatedRef: { current: boolean },
-  lastSerializedRef: { current: string | null },
-  serialized: string,
-): void {
-  entryCreatedRef.current = true
-  lastSerializedRef.current = serialized
-}
-
 // EntryUpdate applies only fields included in the PUT. In particular, keep explicit
 // nulls (clearing an answer) separate from missing fields (another tab's edits).
-function changedFields(payload: EntryCreate, saved: string | null): PayloadPatch {
-  const baseline: PayloadPatch = saved ? JSON.parse(saved) : {}
+function changedFields(payload: EntryCreate, baseline: PayloadPatch): PayloadPatch {
   return Object.fromEntries(
     Object.entries(payload).filter(
       ([field, value]) =>
@@ -60,7 +49,27 @@ function changedFields(payload: EntryCreate, saved: string | null): PayloadPatch
   )
 }
 
+class UnconfirmedAnswers extends Error {}
+
+// An older API can accept the rest of the day and silently ignore these fields.
+// Keep unconfirmed answers dirty without replaying the other fields on retry.
+function acknowledgedDraft(
+  payload: EntryCreate,
+  sent: PayloadPatch,
+  previous: PayloadPatch,
+  entry: Entry,
+) {
+  const confirmed = { ...payload }
+  for (const field of ['flare', 'meals_complete'] as const) {
+    // Null on a blank day is a default. Clearing an existing Yes or No needs an explicit null back.
+    if (sent[field] === undefined || (sent[field] === null && previous[field] == null)) continue
+    confirmed[field] = entry?.[field] === undefined ? previous[field] ?? null : entry[field]
+  }
+  return JSON.stringify(confirmed)
+}
+
 function retryable(error: unknown) {
+  if (error instanceof UnconfirmedAnswers) return false
   return !(error instanceof ApiError) || error.status >= 500 || error.status === 408 || error.status === 429
 }
 
@@ -75,11 +84,12 @@ export function createEntryAutosave(
   const owner = currentQuery()
   // Signing out clears the cache. A new session can have the same date and a different Query.
   const current = () => currentQuery() === owner
-  const created = { current: false }
-  const saved = { current: null as string | null }
+  let created = false
+  let saved: string | null = null
   let pending: EntryCreate | null = null
   let inFlight: Promise<void> | null = null
   let sending: string | null = null
+  let exitUpdate: { draft: string; response: Promise<Entry> } | null = null
   let conflict: ApiError | null = null
   let lastFailed: string | null = null
   let attempts = 0
@@ -112,14 +122,14 @@ export function createEntryAutosave(
   }
 
   function settleUndo() {
-    if (!lastFailed || conflict || lastFailed === saved.current) return
+    if (conflict || lastFailed === saved || (!lastFailed && state.status !== 'saving')) return
     lastFailed = null
     attempts = 0
     publish({ status: state.lastSavedAt === null ? 'idle' : 'saved', errorMessage: null })
   }
 
   function stage(payload: EntryCreate | null, enabled: boolean, existing: boolean) {
-    if (existing) created.current = true
+    if (existing) created = true
     const serialized = JSON.stringify(payload)
     const same = serialized === JSON.stringify(pending)
     pending = payload
@@ -128,11 +138,12 @@ export function createEntryAutosave(
     if (!payload || conflict) return
     // Initial hydration and defaults can be used by photo-first creation, but
     // aren't an edit. Undo may also restore the baseline before debounce expires.
-    if (!enabled) saved.current = serialized
-    if (!enabled || serialized === saved.current || inFlight) {
-      if (!inFlight && serialized === saved.current) settleUndo()
+    if (!enabled) saved = serialized
+    if (!enabled || serialized === saved || inFlight) {
+      if (!inFlight && serialized === saved) settleUndo()
       return
     }
+    if (state.status === 'saved') publish({ status: 'saving' })
     schedule(DEBOUNCE_MS)
   }
 
@@ -144,30 +155,35 @@ export function createEntryAutosave(
     if (!current()) throw new Error('Your session changed. Reload this day.')
   }
 
-  async function drain() {
+  async function drain(send: typeof write) {
     while (pending) {
       assertCurrent()
       const payload = pending
       const serialized = JSON.stringify(payload)
-      const changes = created.current ? changedFields(payload, saved.current) : null
+      const previous: PayloadPatch = created && saved ? JSON.parse(saved) : {}
+      const changes = created ? changedFields(payload, previous) : null
       if (changes && !Object.keys(changes).length) return settleUndo()
       cancelTimer()
       sending = serialized
       publish({ status: 'saving', errorMessage: null })
       try {
-        const entry = await write(
-          changes ? { method: 'PUT', data: changes } : { method: 'POST', data: payload },
-        )
+        const sent = exitUpdate
+        exitUpdate = null
+        const entry = await (sent?.draft === serialized
+          ? sent.response
+          : send(changes ? { method: 'PUT', data: changes } : { method: 'POST', data: payload }))
         assertCurrent()
-        created.current = true
-        saved.current = serialized
+        created = true
+        saved = acknowledgedDraft(payload, changes ?? payload, previous, entry)
+        if (saved !== serialized) {
+          throw new UnconfirmedAnswers('Some answers weren’t saved. Keep this day open and try again later.')
+        }
         attempts = 0
         lastFailed = null
         if (owner) client.setQueryData(key, entry)
         for (const list of ['entries', 'weather', 'enriched'])
           void client.invalidateQueries({ queryKey: [list] })
         void invalidateSignals(client)
-        publish({ status: 'saved', lastSavedAt: Date.now(), errorMessage: null })
       } catch (error) {
         if (!current()) throw error
         lastFailed = serialized
@@ -180,7 +196,7 @@ export function createEntryAutosave(
             throw error
           }
         }
-        if (!conflict && serialized !== saved.current && JSON.stringify(pending) === saved.current) {
+        if (!conflict && serialized !== saved && JSON.stringify(pending) === saved) {
           settleUndo()
           throw error
         }
@@ -190,7 +206,9 @@ export function createEntryAutosave(
           conflict: !!conflict,
           errorMessage: conflict
             ? 'This day changed elsewhere. Reload before editing again.'
-            : getErrorDetail(error, 'Could not save your check-in.'),
+            : error instanceof UnconfirmedAnswers
+              ? error.message
+              : getErrorDetail(error, 'Could not save your check-in.'),
         })
         if (again) schedule(Math.min(BACKOFF_BASE_MS * 2 ** (attempts - 1), 30_000))
         // Meal uploads must stop immediately, even when the day will retry later.
@@ -198,25 +216,29 @@ export function createEntryAutosave(
       }
       // A newer edit (including undo) arrived during the request. Drain it now,
       // with no second debounce and no window in which a meal can start early.
-      if (JSON.stringify(pending) === serialized) return
+      if (JSON.stringify(pending) === serialized) {
+        publish({ status: 'saved', lastSavedAt: Date.now(), errorMessage: null })
+        return
+      }
     }
   }
 
-  function save() {
+  function save(send = write) {
     cancelTimer()
     if (conflict) return Promise.reject(conflict)
     if (inFlight) return inFlight
-    if (current() && created.current && JSON.stringify(pending) === saved.current) return Promise.resolve()
-    inFlight = drain().finally(() => {
+    if (current() && created && JSON.stringify(pending) === saved) return Promise.resolve()
+    inFlight = drain(send).finally(() => {
       sending = null
+      exitUpdate = null
       inFlight = null
     })
     return inFlight
   }
 
-  function backgroundSave() {
+  function backgroundSave(send = write) {
     // Background errors are surfaced through the status and manual retry control.
-    void save().catch(() => {})
+    void save(send).catch(() => {})
   }
 
   function flush(patch?: PayloadPatch) {
@@ -224,7 +246,7 @@ export function createEntryAutosave(
     cancelTimer()
     if (!pending || conflict || !current() || inFlight) return
     const serialized = JSON.stringify(pending)
-    if (serialized === saved.current || (!listeners.size && serialized === lastFailed)) return
+    if (serialized === saved || (!listeners.size && serialized === lastFailed)) return
     backgroundSave()
   }
 
@@ -245,7 +267,7 @@ export function createEntryAutosave(
     // explicit confirmation, send just this tab's edits to the existing day.
     if (!conflict || !pending || !listeners.size) return
     assertCurrent()
-    created.current = true
+    created = true
     conflict = null
     lastFailed = null
     attempts = 0
@@ -254,34 +276,39 @@ export function createEntryAutosave(
     assertCurrent()
   }
 
+  // A page can resume from the back/forward cache. Keep the same acknowledgement
+  // and session checks, even when the browser sends the request on page exit.
+  async function writeOnPageHide({ method, data }: EntryWrite): Promise<Entry> {
+    const response = await fetch(method === 'POST' ? '/api/v1/entries' : '/api/v1/entries/' + date, {
+      method,
+      headers: { ...apiRequestHeaders(), 'Content-Type': 'application/json' },
+      credentials: 'include',
+      keepalive: true,
+      body: JSON.stringify(data),
+    })
+    if (!response.ok) throw new ApiError(await response.text(), response.status)
+    return response.json()
+  }
+
   function flushBeacon(patch?: PayloadPatch) {
     applyPatch(patch)
     if (!pending || conflict || !current()) return
-    const serialized = JSON.stringify(pending)
-    if (serialized === saved.current || serialized === sending) return
-    cancelTimer()
-    if (created.current) {
-      const changes = changedFields(pending, saved.current)
-      if (!Object.keys(changes).length) return
-      void fetch('/api/v1/entries/' + date, {
-        method: 'PUT',
-        headers: { ...apiRequestHeaders(), 'Content-Type': 'application/json' },
-        credentials: 'include',
-        keepalive: true,
-        body: JSON.stringify(changes),
-      }).catch(() => {})
-      saved.current = serialized
-    } else if (!inFlight) {
-      // sendBeacon cannot carry the initiating account header.
-      void fetch('/api/v1/entries', {
-        method: 'POST',
-        headers: { ...apiRequestHeaders(), 'Content-Type': 'application/json' },
-        credentials: 'include',
-        keepalive: true,
-        body: serialized,
-      }).catch(() => {})
-      recordBeaconCreateLocalState(created, saved, serialized)
+    const draft = JSON.stringify(pending)
+    if (draft === sending || draft === exitUpdate?.draft) return
+    if (!inFlight) {
+      if (draft !== saved) backgroundSave(writeOnPageHide)
+      return
     }
+    if (!created || !sending) return
+    // The browser may close before the active PUT completes. Send the newer edit
+    // now, but let the queue check its response in order if this page resumes.
+    const data = {
+      ...changedFields(pending, saved ? JSON.parse(saved) : {}),
+      ...changedFields(pending, JSON.parse(sending)), // Includes undo of the active PUT.
+    }
+    const response = writeOnPageHide({ method: 'PUT', data })
+    exitUpdate = { draft, response }
+    void response.catch(() => {}) // The earlier request can fail before the queue reaches this one.
   }
 
   return { subscribe, snapshot: () => state, stage, flush, forceFlush, retry, keepChanges, flushBeacon }
