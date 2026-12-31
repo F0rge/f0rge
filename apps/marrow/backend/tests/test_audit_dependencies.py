@@ -83,6 +83,11 @@ def test_detects_new_use_in_a_shared_module(tmp_path: Path, code: str, release: 
         "other_advisory",
         "fix_available",
         "skipped_dependency",
+        "omitted_dependency",
+        "duplicate_dependency",
+        "wrong_dependency_version",
+        "malformed_vulns",
+        "malformed_finding",
         "empty_output",
         "unexpected_exit",
     ],
@@ -105,7 +110,18 @@ def test_audit_accepts_only_the_exact_finding(tmp_path: Path, release: dict, cha
         finding["fix_versions"] = ["13.0.1"]
     elif change == "skipped_dependency":
         other["skip_reason"] = "lookup failed"
-    report = json.dumps({"dependencies": [pillow, other]})
+    elif change == "wrong_dependency_version":
+        other["version"] = "2.0"
+    elif change == "malformed_vulns":
+        other["vulns"] = {}
+    elif change == "malformed_finding":
+        other["vulns"] = [None]
+    packages = [pillow, other]
+    if change == "omitted_dependency":
+        packages.pop()
+    elif change == "duplicate_dependency":
+        packages.append(other)
+    report = json.dumps({"dependencies": packages})
     with (
         patch.object(audit, "pillow_metadata", return_value=release),
         patch.object(audit.subprocess, "run") as run,
@@ -134,3 +150,11 @@ def test_no_waiver_without_live_metadata(tmp_path: Path) -> None:
     with patch.object(audit, "pillow_metadata", side_effect=TimeoutError):
         with pytest.raises(TimeoutError):
             audit.check_exception("pillow==13.0.0", [tmp_path])
+
+
+def test_applicable_pins_respect_environment_markers() -> None:
+    assert audit.applicable_pins(
+        "# production dependencies\npillow==13.0.0\n"
+        "Other_name==1.0 ; python_version >= '3.11'\n"
+        "excluded==1.0 ; python_version < '3.11'\n"
+    ) == {("pillow", "13.0.0"): 1, ("other-name", "1.0"): 1}

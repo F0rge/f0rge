@@ -31,7 +31,7 @@
       "cache": false,
       "options": {
         "cwd": "apps/marrow/backend",
-        "command": "uv run --no-project --python 3.11 python audit_dependencies.py"
+        "command": "uv run --no-project --python 3.11 --with packaging==26.2 python audit_dependencies.py"
       }
     },
     "lock": {

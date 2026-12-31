@@ -12,7 +12,11 @@ import subprocess
 import sys
 import tempfile
 import urllib.request
+from collections import Counter
 from pathlib import Path
+
+from packaging.requirements import Requirement
+from packaging.utils import canonicalize_name
 
 BACKEND = Path(__file__).resolve().parent
 SHARED = BACKEND.parents[2] / "libs" / "backend"
@@ -62,10 +66,29 @@ def check_exception(requirements: str, sources: list[Path]) -> bool:
     return True
 
 
+def applicable_pins(requirements: str) -> Counter[tuple[str, str]]:
+    """Match the scanner's Python and platform markers without ignoring missing packages."""
+    pins: Counter[tuple[str, str]] = Counter()
+    for line in requirements.splitlines():
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        requirement = Requirement(line)
+        if requirement.marker and not requirement.marker.evaluate():
+            continue
+        (pin,) = requirement.specifier
+        if pin.operator != "==" or "*" in pin.version:
+            raise SystemExit(f"Unpinned package in frozen requirements: {requirement.name}")
+        pins[(canonicalize_name(requirement.name), pin.version)] += 1
+    return pins
+
+
 def audit(requirements: Path) -> int:
-    allow_pillow = check_exception(requirements.read_text(), SOURCES)
+    exported = requirements.read_text()
+    allow_pillow = check_exception(exported, SOURCES)
     command = [
         "uvx",
+        "--python",
+        sys.executable,
         "pip-audit",
         "-r",
         str(requirements),
@@ -82,11 +105,24 @@ def audit(requirements: Path) -> int:
     if result.returncode not in (0, 1) or not result.stdout:
         return result.returncode or 1
     dependencies = json.loads(result.stdout)["dependencies"]
+    if not isinstance(dependencies, list) or any(
+        not isinstance(package, dict)
+        or "skip_reason" in package
+        or not isinstance(package.get("name"), str)
+        or not isinstance(package.get("version"), str)
+        or not isinstance(package.get("vulns"), list)
+        or not all(isinstance(item, dict) for item in package["vulns"])
+        for package in dependencies
+    ):
+        print("Incomplete pip-audit report.", file=sys.stderr)
+        return 1
+    scanned = Counter((item["name"], item["version"]) for item in dependencies)
+    if scanned != applicable_pins(exported):
+        print("Scanned packages differ from the frozen requirements.", file=sys.stderr)
+        return 1
+
     findings = []
     for package in dependencies:
-        if "skip_reason" in package:
-            print(f"Skipped dependency: {package['name']}", file=sys.stderr)
-            return 1
         for vulnerability in package["vulns"]:
             finding = (package["name"], package["version"], vulnerability["id"])
             print(*finding, "fixes:", vulnerability["fix_versions"])
