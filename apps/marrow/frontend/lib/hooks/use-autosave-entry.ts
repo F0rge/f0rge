@@ -88,8 +88,7 @@ export function createEntryAutosave(
   let saved: string | null = null
   let pending: EntryCreate | null = null
   let inFlight: Promise<void> | null = null
-  let sending: string | null = null
-  let exitUpdate: { draft: string; response: Promise<Entry> } | null = null
+  let useKeepalive = false
   let conflict: ApiError | null = null
   let lastFailed: string | null = null
   let attempts = 0
@@ -155,7 +154,7 @@ export function createEntryAutosave(
     if (!current()) throw new Error('Your session changed. Reload this day.')
   }
 
-  async function drain(send: typeof write) {
+  async function drain() {
     while (pending) {
       assertCurrent()
       const payload = pending
@@ -164,26 +163,24 @@ export function createEntryAutosave(
       const changes = created ? changedFields(payload, previous) : null
       if (changes && !Object.keys(changes).length) return settleUndo()
       cancelTimer()
-      sending = serialized
       publish({ status: 'saving', errorMessage: null })
       try {
-        const sent = exitUpdate
-        exitUpdate = null
-        const entry = await (sent?.draft === serialized
-          ? sent.response
-          : send(changes ? { method: 'PUT', data: changes } : { method: 'POST', data: payload }))
+        const send = useKeepalive ? writeOnPageHide : write
+        const entry = await send(changes ? { method: 'PUT', data: changes } : { method: 'POST', data: payload })
         assertCurrent()
         created = true
         saved = acknowledgedDraft(payload, changes ?? payload, previous, entry)
+        // Even a partial response confirms the day exists. Cache the server's
+        // row, keeping any unconfirmed answers only in the pending draft.
+        if (owner) client.setQueryData(key, entry)
+        for (const list of ['entries', 'weather', 'enriched'])
+          void client.invalidateQueries({ queryKey: [list] })
+        void invalidateSignals(client)
         if (saved !== serialized) {
           throw new UnconfirmedAnswers('Some answers weren’t saved. Keep this day open and try again later.')
         }
         attempts = 0
         lastFailed = null
-        if (owner) client.setQueryData(key, entry)
-        for (const list of ['entries', 'weather', 'enriched'])
-          void client.invalidateQueries({ queryKey: [list] })
-        void invalidateSignals(client)
       } catch (error) {
         if (!current()) throw error
         lastFailed = serialized
@@ -223,22 +220,21 @@ export function createEntryAutosave(
     }
   }
 
-  function save(send = write) {
+  function save() {
     cancelTimer()
     if (conflict) return Promise.reject(conflict)
     if (inFlight) return inFlight
     if (current() && created && JSON.stringify(pending) === saved) return Promise.resolve()
-    inFlight = drain(send).finally(() => {
-      sending = null
-      exitUpdate = null
+    inFlight = drain().finally(() => {
+      useKeepalive = false
       inFlight = null
     })
     return inFlight
   }
 
-  function backgroundSave(send = write) {
+  function backgroundSave() {
     // Background errors are surfaced through the status and manual retry control.
-    void save(send).catch(() => {})
+    void save().catch(() => {})
   }
 
   function flush(patch?: PayloadPatch) {
@@ -293,22 +289,11 @@ export function createEntryAutosave(
   function flushBeacon(patch?: PayloadPatch) {
     applyPatch(patch)
     if (!pending || conflict || !current()) return
-    const draft = JSON.stringify(pending)
-    if (draft === sending || draft === exitUpdate?.draft) return
-    if (!inFlight) {
-      if (draft !== saved) backgroundSave(writeOnPageHide)
-      return
-    }
-    if (!created || !sending) return
-    // The browser may close before the active PUT completes. Send the newer edit
-    // now, but let the queue check its response in order if this page resumes.
-    const data = {
-      ...changedFields(pending, saved ? JSON.parse(saved) : {}),
-      ...changedFields(pending, JSON.parse(sending)), // Includes undo of the active PUT.
-    }
-    const response = writeOnPageHide({ method: 'PUT', data })
-    exitUpdate = { draft, response }
-    void response.catch(() => {}) // The earlier request can fail before the queue reaches this one.
+    if (!inFlight && JSON.stringify(pending) === saved) return
+    // Keep page-exit edits on the same queue. An overlapping PUT can finish
+    // before the earlier request and leave the server with the older answer.
+    useKeepalive = true
+    backgroundSave()
   }
 
   return { subscribe, snapshot: () => state, stage, flush, forceFlush, retry, keepChanges, flushBeacon }

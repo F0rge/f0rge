@@ -297,7 +297,7 @@ describe('daily autosave ordering', () => {
     expect(write).not.toHaveBeenCalled()
   })
 
-  it('sends newer edits and undo on pagehide while a previous PUT is still pending', async () => {
+  it('waits for the active PUT before sending pagehide edits and checking the response', async () => {
     const { queue, write } = setup(true)
     const first = deferred()
     write.mockReturnValueOnce(first.promise)
@@ -305,6 +305,9 @@ describe('daily autosave ordering', () => {
     vi.stubGlobal('fetch', keepalive)
     const saving = queue.forceFlush({ flare: false })
     queue.flushBeacon({ overall: 4, flare: true })
+    expect(keepalive).not.toHaveBeenCalled()
+    first.resolve({ ...row, flare: false })
+    await expect(saving).rejects.toThrow(/answers/)
     expect(keepalive).toHaveBeenCalledExactlyOnceWith(
       '/api/v1/entries/' + date,
       expect.objectContaining({
@@ -313,10 +316,47 @@ describe('daily autosave ordering', () => {
         body: JSON.stringify({ overall: 4, flare: true }),
       }),
     )
-    first.resolve({ ...row, flare: false })
-    await expect(saving).rejects.toThrow(/answers/)
     expect(write).toHaveBeenCalledOnce()
     expect(queue.snapshot().status).toBe('error')
+  })
+
+  it.each(['flare', 'meals_complete'] as const)('saves a pagehide clear of %s after the earlier edit', async (field) => {
+    const { queue, write, client } = setup(true)
+    const first = deferred()
+    let remote = { ...row, [field]: null }
+    queue.stage({ ...baseline, [field]: null }, false, true)
+    write.mockImplementationOnce(async () => (remote = await first.promise))
+    const keepalive = vi.fn(async (_url: string, init: RequestInit) => {
+      remote = { ...remote, ...JSON.parse(String(init.body)) }
+      return Response.json(remote)
+    })
+    vi.stubGlobal('fetch', keepalive)
+    const saving = queue.forceFlush({ [field]: false })
+    queue.flushBeacon({ [field]: null })
+    queue.flushBeacon()
+    first.resolve({ ...row, [field]: false })
+    await saving
+    expect(keepalive).toHaveBeenCalledTimes(1)
+    expect(remote[field]).toBeNull()
+    expect(client.getQueryData(key)).toEqual(remote)
+    expect(queue.snapshot().status).toBe('saved')
+  })
+
+  it('caches a partially accepted creation so undo and reopening use the existing day', async () => {
+    const { queue, client, write, detach } = setup()
+    queue.stage({ ...baseline, flare: null }, false, false)
+    write.mockResolvedValueOnce(legacyRow)
+    await expect(queue.forceFlush({ flare: false })).rejects.toThrow(/answers/)
+    expect(client.getQueryData(key)).toEqual(legacyRow)
+    queue.stage({ ...baseline, flare: null }, true, true)
+    detach()
+    queue.flush()
+
+    const reopened = createEntryAutosave(client, date, write)
+    reopened.stage({ ...baseline, flare: null }, false, !!client.getQueryData(key))
+    await reopened.forceFlush({ overall: 4 })
+    expect(write).toHaveBeenCalledTimes(2)
+    expect(write).toHaveBeenLastCalledWith({ method: 'PUT', data: { overall: 4 } })
   })
 
   it.each([
