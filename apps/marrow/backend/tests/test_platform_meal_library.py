@@ -211,3 +211,28 @@ async def test_next_filename_ignores_null_library_rows(
     entry = await get_or_create_entry(async_db, TARGET_DAY)
     name = await next_photo_filename(async_db, entry)
     assert name == f"{TARGET_DAY.isoformat()}_photo-1.jpg"
+
+
+@pytest.mark.usefixtures("memory_redis")
+async def test_library_meal_resets_a_cached_day_confirmation(
+    async_db: AsyncSession, platform_library: None, authed_client: AsyncClient
+) -> None:
+    day = f"/api/v1/entries/{TARGET_DAY}"
+    platform_id = await _platform_meal_id(async_db, "arroz-de-pato")
+    created = await authed_client.post(
+        "/api/v1/entries",
+        json={
+            "date": TARGET_DAY.isoformat(),
+            "sick": False,
+            "diet_risk": "",
+            "supplements": "",
+            "meals_complete": False,
+        },
+    )
+    assert created.status_code == 201
+    assert (await authed_client.get(day)).json()["meals_complete"] is False
+    saved = await authed_client.post(
+        f"{day}/meals/from-library", json={"platform_meal_id": platform_id}
+    )
+    assert saved.status_code == 201
+    assert (await authed_client.get(day)).json()["meals_complete"] is None

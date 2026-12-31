@@ -4,15 +4,12 @@ import { useRef, useState } from 'react'
 import { useClampedHeightBelow, useFocusScrollIntoView } from '@/hooks/keyboard-viewport'
 import { useKeyboardOpen } from '@/hooks/use-keyboard-open'
 import { Loader2, Plus, Search } from 'lucide-react'
-import { Button } from '@f0rge/ui'
-import { Input } from '@f0rge/ui'
-import { Badge } from '@f0rge/ui'
-import { useAddIngredient, useIngredientCatalog } from '@/lib/api/hooks'
+import { Badge, Button, Input, cn } from '@f0rge/ui'
+import { useAddIngredient } from '@/lib/api/hooks'
+import { useMealIngredientSearch } from '@/components/checkin/meal-ingredient-search'
 import { handleMutationError } from '@f0rge/ui/api'
-import { useDebouncedValue } from '@f0rge/ui'
 import { categoryLabel, highFodmapAxes } from '@/lib/ingredients'
 import type { DietaryIngredient } from '@/lib/api/types'
-import { cn } from '@f0rge/ui'
 
 interface IngredientEditorProps {
   photoId: number
@@ -62,15 +59,10 @@ export function IngredientEditor({ photoId, existingNames, onAdded }: Ingredient
   const searchRef = useRef<HTMLInputElement>(null)
   const onFocusScroll = useFocusScrollIntoView()
   const keyboardOpen = useKeyboardOpen()
-  const debouncedSearch = useDebouncedValue(searchInput, 300)
   const addIngredient = useAddIngredient()
 
-  const searchReady = debouncedSearch.trim().length >= 2
-  const { data: catalog = [], isLoading, isFetching } = useIngredientCatalog(
-    debouncedSearch,
-    false,
-    { limit: 20, enabled: adding && searchReady },
-  )
+  const searchReady = searchInput.trim().length >= 2
+  const { data: catalog, isLoading, isFetching, isError } = useMealIngredientSearch(searchInput, 20)
 
   const existingSet = new Set(existingNames.map(normalizeName))
   const trimmedQuery = searchInput.trim()
@@ -121,22 +113,24 @@ export function IngredientEditor({ photoId, existingNames, onAdded }: Ingredient
   }
 
   return (
-    <div className="space-y-2 rounded-lg border border-border bg-muted/30 p-2">
+    <div className="min-w-0 space-y-2">
       <div ref={searchAnchorRef} className="relative">
         <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
         <Input
           ref={searchRef}
           type="search"
+          maxLength={200}
           value={searchInput}
           onFocus={onFocusScroll}
           onChange={(e) => setSearchInput(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === 'Escape') {
+              e.stopPropagation()
               e.preventDefault()
               reset()
             }
           }}
-          placeholder="Search ingredients (e.g. cheese)…"
+          placeholder="Search or type an ingredient"
           className="min-h-[44px] pl-9"
           autoFocus
           aria-label="Search ingredients"
@@ -154,7 +148,9 @@ export function IngredientEditor({ photoId, existingNames, onAdded }: Ingredient
       )}
 
       {searchReady && !showSpinner && availableCatalog.length === 0 && (
-        <p className="px-1 text-xs text-muted-foreground">No catalog matches.</p>
+        <p className="px-1 text-xs text-muted-foreground">
+          {isError ? 'Suggestions are unavailable. You can still add the ingredient.' : 'No catalog matches.'}
+        </p>
       )}
 
       {showSuggestions && (
@@ -165,37 +161,37 @@ export function IngredientEditor({ photoId, existingNames, onAdded }: Ingredient
         >
           {availableCatalog.map((ing) => (
             <li key={ing.id}>
-              <button
+              <Button variant="ghost"
                 type="button"
                 disabled={addIngredient.isPending}
                 onClick={() => handleAdd(ing.canonical_name)}
                 className={cn(
-                  'min-h-[44px] w-full rounded-lg border border-border bg-background px-3 py-2 text-left transition-colors',
+                  'h-auto min-h-[44px] w-full flex-col items-start justify-start whitespace-normal rounded-lg border border-border bg-background px-3 py-2 text-left transition-colors',
                   'hover:bg-muted/50 disabled:opacity-50',
                 )}
               >
                 <span className="text-sm font-medium capitalize">{ing.canonical_name}</span>
                 <CatalogBadges ing={ing} />
-              </button>
+              </Button>
             </li>
           ))}
         </ul>
       )}
 
       {trimmedQuery.length > 0 && (
-        <button
+        <Button variant="ghost"
           type="button"
           disabled={addIngredient.isPending || customAlreadyExists}
           onClick={() => handleAdd(trimmedQuery)}
           className={cn(
-            'min-h-[44px] w-full rounded-lg border border-dashed border-border px-3 py-2 text-left text-sm transition-colors',
+            'h-auto min-h-[44px] w-full justify-start whitespace-normal break-all rounded-lg border border-dashed border-border px-3 py-2 text-left text-sm transition-colors',
             'hover:bg-muted/50 disabled:cursor-not-allowed disabled:opacity-50',
           )}
         >
           {customAlreadyExists
             ? `“${trimmedQuery}” is already on this meal`
             : `Add “${trimmedQuery}” as custom ingredient`}
-        </button>
+        </Button>
       )}
 
       <div className="flex justify-end">

@@ -9,6 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.cache.invalidation import invalidate_user_insights_cache
 from app.crud.meal_tags import MealTagCRUD
 from app.crud.photo_analysis import PhotoAnalysisCRUD
 from app.crud.photos import PhotoCRUD
@@ -21,7 +22,7 @@ from app.services.notifications import NotificationService
 from app.services.photo_storage import delete_photo, photo_exists, read_photo, save_photo
 from app.services.photos import next_photo_filename
 from f0rge_core.exceptions import NotFoundError
-from f0rge_db.tenant import apply_session_user_id, clear_tenant_session
+from f0rge_db.tenant import apply_session_user_id, clear_tenant_session, current_user_id
 
 
 class TagDeliveryService:
@@ -31,24 +32,110 @@ class TagDeliveryService:
     ``meal_id`` — analysis is shared, not cloned per recipient.
     """
 
+    @staticmethod
+    async def invalidate_delivered_entries(delivered: list[MealTag]) -> None:
+        """Invalidate recipients' journal entries only after the placement commit."""
+        for tag in delivered:
+            await invalidate_user_insights_cache(tag.tagged_user_id, tag.source_date)
+
+    @staticmethod
+    async def invalidate_meal_entries(db: AsyncSession, meal_id: int) -> None:
+        """Evict the editor's day and every delivered copy after a shared edit."""
+        editor = current_user_id()
+        targets = set()
+        for photo_id, source_id, tagger_id, date in await PhotoCRUD(db).meal_placements(meal_id):
+            targets.add((editor, date))
+            # The editor may be a recipient. Only follow the link on their own
+            # placement, and use the tagger context solely to find sibling tags.
+            source_owner = tagger_id if source_id is not None else editor
+            if source_owner is None:
+                continue
+            try:
+                if source_owner != editor:
+                    await apply_session_user_id(db, source_owner)
+                tags = await MealTagCRUD(db).list_for_source_photo(source_id or photo_id)
+            finally:
+                if source_owner != editor:
+                    await apply_session_user_id(db, editor)
+            for tag in tags:
+                if (
+                    tag.source_meal_id == meal_id
+                    and tag.status == "delivered"
+                    and tag.delivered_photo_id is not None
+                ):
+                    targets.add((tag.tagger_id, tag.source_date))
+                    targets.add((tag.tagged_user_id, tag.source_date))
+        for user_id, day in targets:
+            await invalidate_user_insights_cache(user_id, day)
+
+    @staticmethod
+    async def stage_manual_rename(db: AsyncSession, photo: Photo) -> list[MealTag]:
+        """Sync the owner's manual name and active shares in the caller's transaction."""
+        owner = current_user_id()
+        meal, analysis = photo.meal, photo.analysis
+        if (
+            photo.user_id != owner
+            or photo.filename is not None
+            or photo.source_photo_id is not None
+            or meal is None
+            or meal.owner_user_id != owner
+            or meal.platform_meal_id is not None
+            or meal.icon_key is not None
+            or analysis is None
+            or analysis.user_id != owner
+            or analysis.model_id is not None
+        ):
+            return []
+        meal.label = analysis.dish_name = photo.label
+        tag_crud = MealTagCRUD(db)
+        tags = await tag_crud.list_for_source_photo(photo.id)
+        delivered = []
+        for tag in tags:
+            if tag.source_meal_id != photo.meal_id:
+                continue
+            old = tag.source_label
+            tag.source_label = tag.source_dish_name = photo.label
+            if tag.status != "delivered" or tag.delivered_photo_id is None:
+                continue
+            delivered.append(tag)
+            if old is None:
+                continue
+            await tag_crud.flush()
+            try:
+                await apply_session_user_id(db, tag.tagged_user_id)
+                await PhotoCRUD(db).rename_inherited_label(
+                    copy_id=tag.delivered_photo_id,
+                    source_id=photo.id,
+                    meal_id=photo.meal_id,
+                    old=old,
+                    new=photo.label,
+                )
+            finally:
+                await apply_session_user_id(db, owner)
+        return delivered
+
     async def deliver_for_source(self, source_photo_id: int, tagger_id: uuid.UUID) -> None:
         """Entry after analysis confirm — fresh session per call."""
         async with async_session_maker() as db:
             try:
-                await self.deliver_for_source_in_transaction(db, source_photo_id, tagger_id)
+                delivered = await self.deliver_for_source_in_transaction(
+                    db, source_photo_id, tagger_id
+                )
                 await db.commit()
+                await self.invalidate_delivered_entries(delivered)
             finally:
                 await clear_tenant_session(db)
 
     async def deliver_for_source_in_transaction(
         self, db: AsyncSession, source_photo_id: int, tagger_id: uuid.UUID
-    ) -> None:
-        """Deliver pending tags using the caller's session; caller owns commit/rollback."""
+    ) -> list[MealTag]:
+        """Return delivered tags for invalidation after the caller commits."""
         await apply_session_user_id(db, tagger_id)
-        await self._deliver_pending_analysis_for_source(
+        delivered = await self._deliver_pending_analysis_for_source(
             db, tagger_id, source_photo_id, load_dish_name=True
         )
         await self._sync_dish_name_to_open_tags(db, tagger_id, source_photo_id)
+        return delivered
 
     async def _sync_dish_name_to_open_tags(
         self, db: AsyncSession, tagger_id: uuid.UUID, source_photo_id: int
@@ -75,6 +162,7 @@ class TagDeliveryService:
                     raise NotFoundError("Meal tag not found")
                 await self._deliver_tag(db, tag, notify=False)
                 await db.commit()
+                await self.invalidate_delivered_entries([tag])
             finally:
                 await clear_tenant_session(db)
 
@@ -82,17 +170,20 @@ class TagDeliveryService:
         """When analysis pipeline won't run, transition tags immediately (photo-only)."""
         async with async_session_maker() as db:
             try:
-                await self.process_photo_only_source_in_transaction(db, source_photo_id, tagger_id)
+                delivered = await self.process_photo_only_source_in_transaction(
+                    db, source_photo_id, tagger_id
+                )
                 await db.commit()
+                await self.invalidate_delivered_entries(delivered)
             finally:
                 await clear_tenant_session(db)
 
     async def process_photo_only_source_in_transaction(
         self, db: AsyncSession, source_photo_id: int, tagger_id: uuid.UUID
-    ) -> None:
-        """Photo-only tag delivery using the caller's session; caller owns commit/rollback."""
+    ) -> list[MealTag]:
+        """Return delivered tags for invalidation after the caller commits."""
         await apply_session_user_id(db, tagger_id)
-        await self._deliver_pending_analysis_for_source(
+        return await self._deliver_pending_analysis_for_source(
             db, tagger_id, source_photo_id, load_dish_name=False
         )
 
@@ -103,15 +194,17 @@ class TagDeliveryService:
         source_photo_id: int,
         *,
         load_dish_name: bool,
-    ) -> None:
+    ) -> list[MealTag]:
         crud = MealTagCRUD(db)
         tags = await crud.list_pending_analysis_for_source(source_photo_id)
         if not tags:
-            return
+            return []
         dish_name: Optional[str] = None
         if load_dish_name:
             dish_name = await self._load_dish_name(db, tagger_id, source_photo_id)
         await self._transition_pending_analysis(db, tags, dish_name)
+        await apply_session_user_id(db, tagger_id)
+        return [tag for tag in tags if tag.status == "delivered"]
 
     async def _transition_pending_analysis(
         self,
@@ -212,7 +305,7 @@ class TagDeliveryService:
         )
 
         try:
-            await photo_crud.add_and_flush(new_photo)
+            await photo_crud.add_placement(new_photo)
             if src_bytes is not None and new_filename is not None:
                 await asyncio.to_thread(
                     save_photo, src_bytes, new_filename, user_id=recipient_id_str

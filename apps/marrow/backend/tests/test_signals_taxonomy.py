@@ -122,6 +122,12 @@ def test_mirror_columns_exhaustive_lag0() -> None:
         assert resolve_class(col, lag=0) == "mirror"
 
 
+def test_day_confirmations_are_export_only() -> None:
+    for col in ("flare", "meals_complete"):
+        assert resolve_class(col, lag=0) == "not-a-feature"
+        assert resolve_class(col, lag=1) == "not-a-feature"
+
+
 def test_physiology_context_at_lag1() -> None:
     for col in (
         "hm_hrv_mean",

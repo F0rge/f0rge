@@ -1,111 +1,79 @@
 'use client'
 
 import { useState } from 'react'
-import { useQueryClient } from '@tanstack/react-query'
-import { toast } from 'sonner'
-import { Card, CardContent } from '@f0rge/ui'
+import { Button, Card, CardContent, FetchError } from '@f0rge/ui'
 import { PhotoCapture } from '@/components/checkin/photo-capture'
-import { RecentMealsStrip } from '@/components/checkin/recent-meals-strip'
 import type { Entry } from '@/lib/api/types'
-import { useDeletePhoto, useDietTagCatalog } from '@/lib/api/hooks'
-import { invalidateSignals } from '@/lib/api/hooks/signals'
-import { handleMutationError } from '@f0rge/ui/api'
+import { useDietTagCatalog } from '@/lib/api/hooks'
 import { CheckinCardHeader } from '@/components/checkin/checkin-card-header'
 import type { CheckinCardCollapseProps } from '@/components/checkin/checkin-card-collapse'
 import { DietRiskSection } from './food/diet-risk-section'
 import { MealCard } from './food/meal-card'
+import { mealsInTimeOrder, toggleMealCompletion } from '../meal-draft'
+import styles from '../meal-logging.module.css'
 
 interface FoodCardProps extends CheckinCardCollapseProps {
   date: string
   existingEntry?: Entry | null
   existingPhotos: Entry['photos']
   dietRisk: string
+  mealsComplete: boolean | null
+  onMealsCompleteChange: (value: boolean | null) => void
+  onMealAdded: (id: number) => void
   onDietToggle: (id: string) => void
-  onPhotosChange: (photos: Entry['photos']) => void
-  ensureEntryExists: () => Promise<void>
-  onEntryEnsured: () => void
+  ensureEntryExists: (requireRow: boolean) => Promise<void>
   onOpenPhotoFocus: (photoId: number) => void
 }
 
 export function FoodCard({
-  date,
-  existingEntry,
-  existingPhotos,
-  dietRisk,
-  onDietToggle,
-  onPhotosChange,
-  ensureEntryExists,
-  onEntryEnsured,
-  onOpenPhotoFocus,
-  collapsed,
-  onToggleCollapsed,
+  date, existingEntry, existingPhotos, dietRisk, mealsComplete, onMealsCompleteChange, onMealAdded,
+  onDietToggle, ensureEntryExists, onOpenPhotoFocus, collapsed, onToggleCollapsed,
 }: FoodCardProps) {
-  const deletePhotoMutation = useDeletePhoto()
-  const queryClient = useQueryClient()
-  const [deletingId, setDeletingId] = useState<number | null>(null)
-  const { data: dietCatalog = [], isLoading: dietCatalogLoading } = useDietTagCatalog(false)
-
-  const handleDeletePhoto = async (photoId: number) => {
-    setDeletingId(photoId)
-    try {
-      await deletePhotoMutation.mutateAsync(photoId)
-      onPhotosChange(existingPhotos.filter((p) => p.id !== photoId))
-      queryClient.invalidateQueries({ queryKey: ['entry', date] })
-      invalidateSignals(queryClient)
-      toast.success('Photo deleted')
-    } catch (err) {
-      handleMutationError(err, 'Failed to delete photo')
-    } finally {
-      setDeletingId(null)
-    }
-  }
+  const [all, showAll] = useState(false)
+  const catalog = useDietTagCatalog(false)
+  const photos = mealsInTimeOrder(existingPhotos)
+  const question = 'Have you logged all meals?'
 
   return (
     <Card className="h-full">
-      <CheckinCardHeader
-        title="Food & drinks"
-        tier="core"
-        collapsed={collapsed}
-        onToggleCollapsed={onToggleCollapsed}
-      />
-      {!collapsed && (
-      <CardContent className="space-y-6">
-        <DietRiskSection
-          existingEntry={existingEntry}
-          existingPhotos={existingPhotos}
-          dietRisk={dietRisk}
-          onToggle={onDietToggle}
-          catalog={dietCatalog}
-          catalogLoading={dietCatalogLoading}
-        />
-
-        {existingPhotos.length > 0 && (
-          <div className="space-y-3">
-            <label className="text-sm font-semibold">Today&apos;s meals</label>
-            <div className="grid grid-cols-2 gap-3">
-              {existingPhotos.map((photo) => (
-                <MealCard
-                  key={photo.id}
-                  photo={photo}
-                  onOpen={onOpenPhotoFocus}
-                  onDelete={handleDeletePhoto}
-                  deleting={deletingId === photo.id}
-                />
+      <CheckinCardHeader title="Food & drinks" tier="core" collapsed={collapsed}
+        onToggleCollapsed={onToggleCollapsed} />
+      <CardContent className={styles.meals} hidden={collapsed}>
+        <PhotoCapture key={date} date={date} ensureEntryExists={ensureEntryExists}
+          collapsed={collapsed} onLogged={(id) => {
+            showAll(true)
+            onMealAdded(id)
+          }}>
+          {photos.length > 0 && (
+            <div className={styles.list}>
+              {photos.slice(0, all ? undefined : 3).map((photo) => (
+                <MealCard key={photo.id} photo={photo} onOpen={onOpenPhotoFocus}
+                  tagLabel={(key) => catalog.data?.find((item) => item.key === key)?.label ?? key} />
               ))}
+              {photos.length > 3 && (
+                <Button type="button" variant="ghost" aria-expanded={all} className={styles.link}
+                  onClick={() => showAll(!all)}>
+                  {all ? 'Show less' : `Show all ${photos.length} meals`}
+                </Button>
+              )}
             </div>
+          )}
+        </PhotoCapture>
+        {catalog.isError ? <FetchError message="Couldn’t load diet tags." onRetry={() => void catalog.refetch()} /> :
+          <DietRiskSection existingEntry={existingEntry} existingPhotos={existingPhotos} dietRisk={dietRisk}
+            onToggle={onDietToggle} catalog={catalog.data ?? []} catalogLoading={catalog.isLoading} />}
+        <div role="group" aria-label={question} className={styles.complete}>
+          <span>{question}</span>
+          <div className={styles.segment}>
+            {[false, true].map((value) => (
+              <Button key={String(value)} type="button" variant="ghost" aria-pressed={mealsComplete === value}
+                onClick={() => onMealsCompleteChange(toggleMealCompletion(mealsComplete, value))}>
+                {value ? 'Yes' : 'No'}
+              </Button>
+            ))}
           </div>
-        )}
-
-        <RecentMealsStrip date={date} />
-
-        <PhotoCapture
-          date={date}
-          existingPhotos={existingPhotos}
-          ensureEntryExists={ensureEntryExists}
-          onEntryEnsured={onEntryEnsured}
-        />
+        </div>
       </CardContent>
-      )}
     </Card>
   )
 }

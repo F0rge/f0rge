@@ -1,16 +1,14 @@
 'use client'
 
-import { useEffect, useMemo, useState } from 'react'
-import Link from 'next/link'
+import { useState } from 'react'
 import { useParams, useRouter } from 'next/navigation'
-import { ArrowLeft, UsersRound } from 'lucide-react'
-import { Badge, Button, Card } from '@f0rge/ui'
+import { Badge, Button } from '@f0rge/ui'
 import { TextInput, useForm } from '@f0rge/ui/forms'
 import { FetchError } from '@f0rge/ui'
 import { ConfirmActionDialog } from '@/components/people/confirm-action-dialog'
 import { PeerAvatar } from '@/components/people/peer-avatar'
-import { PageHeader } from '@/components/layout/page-header'
-import { PageShell } from '@/components/layout/page-shell'
+import { SettingsSection } from '@/components/settings/settings-section'
+import { SettingsDetail } from '@/components/settings/settings-detail'
 import { useAccount } from '@/lib/api/hooks/account'
 import {
   useAcceptGroupInvite,
@@ -20,7 +18,7 @@ import {
   useInviteToGroup,
   useRemoveGroupMember,
   useRenameGroup,
-  useUserLookup,
+  useDeclineGroupInvite,
 } from '@/lib/api/hooks/social'
 import { getErrorDetail } from '@f0rge/ui/api'
 import { toast } from 'sonner'
@@ -41,21 +39,12 @@ export default function GroupDetailClient() {
   const acceptInvite = useAcceptGroupInvite()
   const removeMember = useRemoveGroupMember()
 
-  const [nameDirty, setNameDirty] = useState(false)
+  const declineInvite = useDeclineGroupInvite()
   const [inviteError, setInviteError] = useState<string | null>(null)
   const [confirm, setConfirm] = useState<{ action: ConfirmAction; handle?: string } | null>(null)
 
-  const renameForm = useForm({
-    mode: 'uncontrolled',
-    initialValues: { name: '' },
-    validate: {
-      name: (value) => (value.trim() ? null : 'Group name is required'),
-    },
-    onValuesChange: () => setNameDirty(true),
-  })
-
   const inviteForm = useForm({
-    mode: 'uncontrolled',
+    mode: 'controlled',
     initialValues: { handle: '' },
     validate: {
       handle: (value) => (value.length >= 3 ? null : 'Enter a handle'),
@@ -67,42 +56,19 @@ export default function GroupDetailClient() {
   const isOwner = data?.my_role === 'owner'
   const isInvited = data?.my_status === 'invited'
 
-  useEffect(() => {
-    if (data?.name && !nameDirty) {
-      renameForm.setFieldValue('name', data.name)
-    }
-  }, [data?.name, nameDirty, renameForm])
+  const inviteHandle = inviteForm.values.handle.trim().toLowerCase().replace(/^@/, '')
+  const connectedPreview = connections.data?.accepted.find((item) => item.user.handle === inviteHandle)?.user
+  const joined = data?.members.filter((member) => member.status === 'joined').length
 
-  const acceptedHandles = useMemo(
-    () => new Set(connections.data?.accepted.map((c) => c.user.handle) ?? []),
-    [connections.data?.accepted],
-  )
-  const inviteHandle = inviteForm.getValues().handle
-  const lookup = useUserLookup(inviteHandle)
-  const connectedPreview =
-    lookup.data && acceptedHandles.has(lookup.data.handle) ? lookup.data : null
-
-  const onRename = renameForm.onSubmit(async (values) => {
-    if (!data) return
-    try {
-      await renameGroup.mutateAsync({ id: data.id, name: values.name.trim() })
-      toast.success('Group renamed')
-      setNameDirty(false)
-    } catch (err) {
-      toast.error(getErrorDetail(err, 'Could not rename group'))
-    }
-  })
-
-  const onInvite = inviteForm.onSubmit(async (values) => {
+  const onInvite = inviteForm.onSubmit(async () => {
     if (!data) return
     setInviteError(null)
-    const handle = values.handle.trim().toLowerCase().replace(/^@/, '')
-    if (!acceptedHandles.has(handle)) {
+    if (!connectedPreview) {
       setInviteError('You can only invite connected people')
       return
     }
     try {
-      await inviteToGroup.mutateAsync({ id: data.id, handle })
+      await inviteToGroup.mutateAsync({ id: data.id, handle: connectedPreview.handle })
       toast.success('Invite sent')
       inviteForm.reset()
     } catch (err) {
@@ -160,32 +126,13 @@ export default function GroupDetailClient() {
   })()
 
   return (
-    <PageShell>
-      <PageHeader
-        leading={
-          <Link
-            href="/people/groups"
-            className="inline-flex items-center gap-1 text-sm text-muted-foreground transition-colors hover:text-foreground"
-          >
-            <ArrowLeft className="size-4" />
-            Back
-          </Link>
-        }
-        title={
-          <div className="flex items-center gap-2">
-            <UsersRound className="size-5 text-muted-foreground" />
-            <h1 className="text-xl font-semibold tracking-tight">{data?.name ?? 'Group'}</h1>
-          </div>
-        }
-        subtitle={data ? `${data.members.filter((m) => m.status === 'joined').length} members` : undefined}
-      />
-
+    <SettingsDetail title={data?.name ?? 'Group'} back="/people/groups" backLabel="Back to groups">
       {group.isError && (
         <FetchError message="Could not load group." onRetry={() => group.refetch()} />
       )}
 
       {data && isInvited && (
-        <Card className="mb-4 flex flex-wrap items-center gap-2 p-4">
+        <SettingsSection>
           <p className="flex-1 text-sm">You have been invited to this group.</p>
           <Button
             size="sm"
@@ -197,62 +144,72 @@ export default function GroupDetailClient() {
                 toast.error(getErrorDetail(err, 'Could not accept invite'))
               }
             }}
-            disabled={acceptInvite.isPending}
+            disabled={declineInvite.isPending || acceptInvite.isPending}
           >
             Accept
           </Button>
           <Button
             size="sm"
             variant="outline"
-            onClick={() => removeMember.mutate({ id: data.id, handle: myHandle })}
-            disabled={removeMember.isPending || !myHandle}
+            onClick={() => declineInvite.mutate(data.id, {
+              onSuccess: () => router.push('/people/groups'),
+              onError: (err) => toast.error(getErrorDetail(err, 'Could not decline invite')),
+            })}
+            disabled={declineInvite.isPending || acceptInvite.isPending}
           >
             Decline
           </Button>
-        </Card>
+        </SettingsSection>
       )}
 
       {data && isOwner && (
-        <Card className="mb-4 space-y-3 p-4">
-          <form onSubmit={onRename} className="flex gap-2">
-            <TextInput
-              key={renameForm.key('name')}
-              label="Group name"
-              maxLength={60}
-              className="flex-1"
-              {...renameForm.getInputProps('name')}
-            />
-            <Button
-              type="submit"
-              disabled={renameGroup.isPending || !nameDirty || !renameForm.getValues().name.trim()}
-              className="self-end"
-            >
-              Save
-            </Button>
-          </form>
-        </Card>
+        <SettingsSection>
+          <GroupNameForm
+            key={data.id + data.name}
+            initial={data.name}
+            pending={renameGroup.isPending}
+            save={async (name) => {
+              try {
+                await renameGroup.mutateAsync({ id: data.id, name })
+                toast.success('Group renamed')
+              } catch (err) {
+                toast.error(getErrorDetail(err, 'Could not rename group'))
+              }
+            }}
+          />
+        </SettingsSection>
       )}
 
       {data && data.my_status === 'joined' && (
-        <Card className="mb-4 space-y-3 p-4">
-          <form onSubmit={onInvite} className="flex gap-2">
+        <SettingsSection>
+          <form onSubmit={onInvite} className="grid gap-3">
             <TextInput
               key={inviteForm.key('handle')}
               label="Invite a connection"
               placeholder="their_handle"
+              autoComplete="off"
+              autoCapitalize="none"
+              spellCheck={false}
+              list="group-connections"
               className="flex-1"
               {...inviteForm.getInputProps('handle')}
             />
             <Button
               type="submit"
-              disabled={inviteToGroup.isPending || inviteHandle.length < 3}
-              className="self-end"
+              disabled={inviteToGroup.isPending || !connectedPreview}
+              className="justify-self-start"
             >
               Invite
             </Button>
           </form>
+          <datalist id="group-connections">
+            {connections.data?.accepted.map(({ user }) => <option key={user.handle} value={user.handle} />)}
+          </datalist>
+          {connections.isError && (
+            <FetchError message="Could not load connections." onRetry={() => connections.refetch()} />
+          )}
           {connectedPreview && (
-            <div className="flex items-center gap-3 rounded-lg border border-muted px-3 py-2">
+            <div className="people-row">
               <PeerAvatar
                 handle={connectedPreview.handle}
                 avatarDefaultIndex={connectedPreview.avatar_default_index}
@@ -266,27 +223,26 @@ export default function GroupDetailClient() {
               </div>
             </div>
           )}
-          {inviteHandle.length >= 3 && lookup.data && !connectedPreview && (
+          {inviteHandle.length >= 3 && connections.data && !connectedPreview && (
             <p className="text-xs text-muted-foreground">Only connected people can be invited.</p>
           )}
-          {inviteError && <p className="text-sm text-destructive">{inviteError}</p>}
-        </Card>
+          {inviteError && <p role="alert" className="text-sm text-destructive">{inviteError}</p>}
+        </SettingsSection>
       )}
 
-      <section className="space-y-3">
-        <h2 className="text-sm font-semibold">Members</h2>
-        <Card className="space-y-2 p-3">
-          {group.isLoading && <p className="text-sm text-muted-foreground">Loading members...</p>}
+      <SettingsSection title={joined === undefined ? 'Members' : `Members (${joined})`}>
+        <div>
+          {group.isLoading && <p className="text-sm text-muted-foreground">Loading members…</p>}
           {data?.members.map((member) => (
             <MemberRow
               key={member.handle}
               member={member}
-              canRemove={isOwner && member.handle !== myHandle}
+              canRemove={isOwner && !!myHandle && member.handle !== myHandle && member.role !== 'owner'}
               onRemove={() => setConfirm({ action: 'remove', handle: member.handle })}
             />
           ))}
-        </Card>
-      </section>
+        </div>
+      </SettingsSection>
 
       {data && data.my_status === 'joined' && !isOwner && (
         <div className="mt-6">
@@ -327,7 +283,7 @@ export default function GroupDetailClient() {
           onConfirm={runConfirm}
         />
       )}
-    </PageShell>
+    </SettingsDetail>
   )
 }
 
@@ -341,7 +297,7 @@ function MemberRow({
   onRemove: () => void
 }) {
   return (
-    <div className="flex items-center gap-3 rounded-lg border border-muted px-3 py-2">
+    <div className="people-row">
       <PeerAvatar
         handle={member.handle}
         avatarDefaultIndex={member.avatar_default_index}
@@ -371,5 +327,24 @@ function MemberRow({
         </Button>
       )}
     </div>
+  )
+}
+
+
+function GroupNameForm({ initial, save, pending }: {
+  initial: string
+  save: (name: string) => Promise<void>
+  pending: boolean
+}) {
+  const form = useForm({ initialValues: { name: initial } })
+  const name = form.values.name.trim()
+  const disabled = pending || !name || name === initial
+  return (
+    <form onSubmit={form.onSubmit(() => { if (!disabled) return save(name) })} className="grid gap-3">
+      <TextInput label="Group name" maxLength={60} {...form.getInputProps('name')} />
+      <Button type="submit" disabled={disabled} className="justify-self-start">
+        {pending ? 'Saving…' : 'Save name'}
+      </Button>
+    </form>
   )
 }

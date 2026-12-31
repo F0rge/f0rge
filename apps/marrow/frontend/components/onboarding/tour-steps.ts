@@ -86,9 +86,8 @@ export const TOUR_STEPS: TourStepDefinition[] = [
     target: '[data-tour="bottom-nav"]',
     title: 'Main navigation',
     content:
-      'Six tabs at the bottom: Today, History, Treatments, Labs, Signals, and Profile. You will visit each in this tour.',
-    placement: 'top',
-    isFixed: true,
+      'Move between Today, History, Signals, Treatments and Labs. On a phone, the tabs sit at the bottom.',
+    placement: 'auto',
   },
   {
     id: 'wellbeing',
@@ -96,7 +95,7 @@ export const TOUR_STEPS: TourStepDefinition[] = [
     target: '[data-tour="checkin-wellbeing"]',
     title: 'Wellbeing scales',
     content:
-      'Rate overall wellbeing, sleep, and stress. Tap a segment to set today\'s value.',
+      'Choose a horizon to rate your day. Add sleep, stress and whether you had a flare.',
     placement: 'bottom',
   },
   {
@@ -141,7 +140,7 @@ export const TOUR_STEPS: TourStepDefinition[] = [
     target: '[data-tour="checkin-header"]',
     title: 'Autosave',
     content:
-      'Edits save automatically as you go. If saving fails, you will see a toast with a retry option. Scroll down and a compact capsule keeps the date pinned at the top.',
+      'Edits save automatically. The check-in header stays in view as you scroll and lets you retry a failed save.',
     placement: 'bottom',
   },
   {
@@ -150,7 +149,7 @@ export const TOUR_STEPS: TourStepDefinition[] = [
     target: '[data-tour="profile-tab"]',
     title: 'Your profile',
     content:
-      'The Profile tab shows your check-in streak, this week at a glance, how your metrics are trending, and your meal log. Its ☰ menu opens Settings and activity — account, connections, customize, and log out all live there.',
+      'Open your profile to see your recent check-ins and meals. Use the gear beside it for Settings, your account and sharing.',
     placement: 'top',
   },
   {
@@ -195,7 +194,7 @@ export const TOUR_STEPS: TourStepDefinition[] = [
     target: '[data-tour="signals-insufficient"], [data-tour="signals-header"]',
     title: 'Signals',
     content:
-      'See what drives your outcomes — today\'s prediction, ranked drivers, and trends. Unlocks after a few weeks of check-ins.',
+      'Explore a single day, compare patterns and follow trends. These are associations, so other factors may explain them.',
     placement: 'bottom',
   },
   {
@@ -214,8 +213,7 @@ export const TOUR_STEPS: TourStepDefinition[] = [
     title: 'You are all set',
     content:
       'Start today\'s check-in whenever you are ready. Replay this tour anytime from Settings → Help.',
-    placement: 'top',
-    isFixed: true,
+    placement: 'auto',
   },
 ]
 

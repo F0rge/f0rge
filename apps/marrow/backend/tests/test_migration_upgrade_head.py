@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Iterator
 
 import pytest
-from sqlalchemy import create_engine, text
+from sqlalchemy import Boolean, create_engine, inspect, text
 from testcontainers.postgres import PostgresContainer
 
 _BACKEND_ROOT = Path(__file__).resolve().parents[1]
@@ -58,6 +58,8 @@ def test_alembic_upgrade_head(migration_postgres_container: PostgresContainer) -
 
     env = os.environ.copy()
     env["DATABASE_URL"] = async_url
+    # Alembic prefers DIRECT_DATABASE_URL, including a value loaded from .env.
+    env["DIRECT_DATABASE_URL"] = async_url
     env.setdefault("JWT_SECRET", "migration-test-jwt-secret-32-chars")
     env.setdefault("HEALTHTRACKER_RO_PASSWORD", "test-ro")
     env.setdefault("HEALTHTRACKER_APP_PASSWORD", "test-app")
@@ -71,7 +73,13 @@ def test_alembic_upgrade_head(migration_postgres_container: PostgresContainer) -
 
     with engine.connect() as conn:
         version = conn.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
-        assert version == "057", "expected head revision 057 after upgrade head"
+        assert version == "058", "expected head revision 058 after upgrade head"
+
+        columns = {column["name"]: column for column in inspect(conn).get_columns("entries")}
+        for name in ("flare", "meals_complete"):
+            assert isinstance(columns[name]["type"], Boolean)
+            assert columns[name]["nullable"]
+            assert columns[name]["default"] is None
 
         has_tokens = conn.execute(
             text(

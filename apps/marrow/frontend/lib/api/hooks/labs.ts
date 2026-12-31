@@ -1,8 +1,14 @@
 'use client'
 
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { type QueryClient, useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { apiGet, apiPost, apiPut, apiDelete, apiPostForm } from '@f0rge/ui/api'
 import type { Lab, LabCreate, LabUpdate, LabMarkerCatalog, MarkerHistoryPoint, ExtractionResult } from '../types'
+
+function refreshReports(client: QueryClient) {
+  return Promise.all(['labs', 'lab', 'marker-history', 'marker-catalog'].map(key =>
+    client.invalidateQueries({ queryKey: [key] }),
+  ))
+}
 
 export function labAttachmentSrc(labId: number, download = false): string {
   const base = `/api/v1/labs/${labId}/attachment`
@@ -32,10 +38,8 @@ export function useLab(id: number | null) {
 export function useCreateLab() {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: (data: LabCreate) => apiPost('/labs', data),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['labs'] })
-    },
+    mutationFn: (data: LabCreate) => apiPost('/labs', data) as Promise<Lab>,
+    onSuccess: () => refreshReports(queryClient),
   })
 }
 
@@ -43,11 +47,8 @@ export function useUpdateLab() {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: ({ id, data }: { id: number; data: LabUpdate }) =>
-      apiPut(`/labs/${id}`, data),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['labs'] })
-      queryClient.invalidateQueries({ queryKey: ['lab'] })
-    },
+      apiPut(`/labs/${id}`, data) as Promise<Lab>,
+    onSuccess: () => refreshReports(queryClient),
   })
 }
 
@@ -55,10 +56,7 @@ export function useDeleteLab() {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: (id: number) => apiDelete(`/labs/${id}`),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['labs'] })
-      queryClient.invalidateQueries({ queryKey: ['lab'] })
-    },
+    onSuccess: () => refreshReports(queryClient),
   })
 }
 
@@ -121,10 +119,8 @@ export function useImportLabText() {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: ({ text, sourcePath, force }: { text: string; sourcePath?: string; force?: boolean }) =>
-      apiPost('/labs/import', { document_text: text, source_path: sourcePath, force }),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['labs'] })
-    },
+      apiPost('/labs/import', { document_text: text, source_path: sourcePath, force }) as Promise<Lab>,
+    onSuccess: () => refreshReports(queryClient),
   })
 }
 
@@ -134,11 +130,8 @@ export function useImportLabUpload() {
     mutationFn: ({ file, force }: { file: File; force?: boolean }) => {
       const formData = new FormData()
       formData.append('file', file)
-      if (force) formData.append('force', 'true')
-      return apiPostForm('/labs/import-upload', formData)
+      return apiPostForm(force ? '/labs/import-upload?force=true' : '/labs/import-upload', formData) as Promise<Lab>
     },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['labs'] })
-    },
+    onSuccess: () => refreshReports(queryClient),
   })
 }

@@ -5,6 +5,8 @@ import { usePathname, useRouter } from 'next/navigation'
 import { Loader2 } from 'lucide-react'
 import { AppWarmup } from '@/components/auth/app-warmup'
 import { resolvePostLoginRedirect } from '@/lib/auth/safe-redirect'
+import { useQueryClient } from '@tanstack/react-query'
+import { SESSION_CHANGE } from '@/lib/api/hooks/auth'
 import { useAuth } from '@/lib/api/hooks'
 
 const PUBLIC_ROUTES = ['/login', '/signup']
@@ -23,6 +25,17 @@ function SessionLoading() {
 }
 
 export function SessionGuard({ children }: { children: React.ReactNode }) {
+  const client = useQueryClient()
+  useEffect(() => {
+    function otherTab(event: StorageEvent) {
+      if (event.key !== SESSION_CHANGE) return
+      // Invalidate queued writes before navigation triggers pagehide.
+      client.clear()
+      window.location.reload()
+    }
+    window.addEventListener('storage', otherTab)
+    return () => window.removeEventListener('storage', otherTab)
+  }, [client])
   const pathname = usePathname()
   const router = useRouter()
   const { data, isLoading, isError } = useAuth()

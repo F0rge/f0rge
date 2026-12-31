@@ -1,5 +1,6 @@
 'use client'
 
+import { Button } from '@f0rge/ui'
 import type { Entry } from '@/lib/api/types'
 import { useSymptomCatalog } from '@/lib/api/hooks'
 import { getOverallBadgeClass, getScaleLabel } from '@/lib/checkin/scale-labels'
@@ -40,7 +41,7 @@ function getSummary(entry: Entry, symptomLabels: Map<string, string>): string {
 
   if (entry.sick) parts.push('sick')
   if (entry.hot_shower) parts.push('hot shower')
-  if (parts.length === 0) return 'Baseline day'
+  if (parts.length === 0) return ''
   return parts.join(', ')
 }
 
@@ -49,18 +50,18 @@ export function EntryCard({ entry, onClick }: EntryCardProps) {
   const symptomLabels = new Map(catalog.map((item) => [item.key, item.label]))
 
   return (
-    <button
+    <Button variant="ghost"
       type="button"
       onClick={onClick}
-      className="w-full rounded-[var(--radius)] border border-border bg-card p-5 text-left transition-colors hover:bg-muted/40"
+      className="h-auto w-full flex-col items-stretch gap-1 whitespace-normal rounded-none border-x-0 border-b-0 border-t border-border py-3 text-left"
     >
-      <div className="flex items-center justify-between gap-2">
+      <span className="flex items-center justify-between gap-2">
         <span className="text-sm font-medium text-foreground">{formatDate(entry.date)}</span>
         <span className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${getOverallBadgeClass(entry.overall, entry.schema_version)}`}>
           {getScaleLabel('overall', entry.overall, entry.schema_version)}
         </span>
-      </div>
-      <p className="mt-1.5 text-sm text-muted-foreground">{getSummary(entry, symptomLabels)}</p>
-    </button>
+      </span>
+      <span className="text-sm font-normal text-muted-foreground">{getSummary(entry, symptomLabels)}</span>
+    </Button>
   )
 }

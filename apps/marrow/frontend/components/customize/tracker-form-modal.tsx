@@ -4,7 +4,6 @@
  * TrackerFormModal — create or edit a custom tracker.
  */
 
-import { useEffect } from 'react'
 import { toast } from 'sonner'
 import {
   Dialog,
@@ -39,7 +38,7 @@ export function TrackerFormModal({
   const isPending = createTracker.isPending || updateTracker.isPending
 
   const form = useForm({
-    mode: 'uncontrolled',
+    mode: 'controlled',
     initialValues: {
       name: tracker?.name ?? '',
       kind: (tracker?.kind ?? 'counter') as TrackerKind,
@@ -50,17 +49,6 @@ export function TrackerFormModal({
       name: (value) => (value.trim() ? null : 'Name is required'),
     },
   })
-
-  useEffect(() => {
-    if (!open) return
-    form.setValues({
-      name: tracker?.name ?? '',
-      kind: tracker?.kind ?? 'counter',
-      icon: tracker?.icon ?? '',
-      unit: tracker?.unit ?? '',
-    })
-    // form object identity changes after setValues in Mantine 8
-  }, [open, tracker])
 
   function handleClose() {
     onOpenChange(false)
@@ -98,11 +86,11 @@ export function TrackerFormModal({
     }
   })
 
-  const effectiveKind = isEdit ? tracker.kind : form.getValues().kind
+  const effectiveKind = isEdit ? tracker.kind : form.values.kind
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-sm" showCloseButton={false}>
+      <DialogContent className="customize-dialog max-w-sm" showCloseButton={false}>
         <DialogHeader>
           <DialogTitle>{isEdit ? 'Edit tracker' : 'Add tracker'}</DialogTitle>
           <DialogDescription>
@@ -123,22 +111,24 @@ export function TrackerFormModal({
           <div className="space-y-1.5">
             <p className="text-xs text-muted-foreground">Type</p>
             {isEdit ? (
-              <p className="text-sm text-muted-foreground capitalize">{tracker.kind}</p>
+              <p className="text-sm text-muted-foreground capitalize">{tracker.kind === 'counter' ? 'Counter' : 'Yes or no'}</p>
             ) : (
               <div className="grid grid-cols-2 gap-1 rounded-md bg-muted p-1">
                 {(['counter', 'binary'] as TrackerKind[]).map((k) => (
-                  <button
+                  <Button
+                    variant="ghost"
+                    aria-pressed={form.values.kind === k}
                     key={k}
                     type="button"
                     onClick={() => form.setFieldValue('kind', k)}
-                    className={`rounded py-1.5 text-xs font-medium transition-all ${
-                      form.getValues().kind === k
-                        ? 'bg-card text-foreground shadow-sm'
+                    className={`min-h-11 rounded-lg py-1.5 text-sm font-medium transition-colors ${
+                      form.values.kind === k
+                        ? 'bg-primary text-primary-foreground hover:bg-primary hover:text-primary-foreground'
                         : 'text-muted-foreground hover:text-foreground'
                     }`}
                   >
-                    {k === 'counter' ? 'Counter' : 'Binary'}
-                  </button>
+                    {k === 'counter' ? 'Counter' : 'Yes or no'}
+                  </Button>
                 ))}
               </div>
             )}
@@ -147,7 +137,7 @@ export function TrackerFormModal({
           <div className="space-y-1.5">
             <p className="text-xs text-muted-foreground">Icon</p>
             <IconPicker
-              value={form.getValues().icon || null}
+              value={form.values.icon || null}
               onChange={(icon) => form.setFieldValue('icon', icon ?? '')}
             />
           </div>

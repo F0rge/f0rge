@@ -1,24 +1,27 @@
 import type { Metadata, Viewport } from 'next'
-import { Plus_Jakarta_Sans } from 'next/font/google'
+import localFont from 'next/font/local'
 import { Toaster } from 'sonner'
 import { AppShell } from '@/components/layout/app-shell'
 import { Providers } from '@/components/providers'
 import './globals.css'
 
-const plusJakarta = Plus_Jakarta_Sans({
+const sans = localFont({
+  src: './fonts/sans.woff2',
   variable: '--font-sans',
-  subsets: ['latin'],
+  weight: '400 800',
+  display: 'swap',
+})
+const newsreader = localFont({
+  src: './fonts/display.woff2',
+  variable: '--font-newsreader',
+  weight: '400 600',
+  display: 'swap',
 })
 
 export const metadata: Metadata = {
+  metadataBase: new URL('https://marrow-health.com'),
   title: 'Marrow',
   description: 'Daily symptom check-in and health tracking.',
-  // ICO + PNG only — SVG favicons break on dark browser chrome (Clay stroke invisible).
-  icons: {
-    icon: [{ url: '/favicon.ico', sizes: 'any' }],
-    shortcut: '/favicon.ico',
-    apple: '/apple-icon.png',
-  },
   appleWebApp: {
     capable: true,
     statusBarStyle: 'default',
@@ -41,8 +44,8 @@ export const viewport: Viewport = {
   width: 'device-width',
   initialScale: 1,
   themeColor: [
-    { media: '(prefers-color-scheme: light)', color: '#F6F4F0' },
-    { media: '(prefers-color-scheme: dark)', color: '#121110' },
+    { media: '(prefers-color-scheme: light)', color: '#FBFAF6' },
+    { media: '(prefers-color-scheme: dark)', color: '#171716' },
   ],
 }
 
@@ -52,7 +55,7 @@ export default function RootLayout({
   children: React.ReactNode
 }>) {
   return (
-    <html lang="en" className={`${plusJakarta.variable} h-full antialiased`} suppressHydrationWarning>
+    <html lang="en" className={`${sans.variable} ${newsreader.variable} h-full antialiased`} suppressHydrationWarning>
       <body className="min-h-full flex flex-col font-sans">
         <Providers>
           <AppShell>{children}</AppShell>

@@ -12,25 +12,28 @@
  * and the same dnd-kit wiring (verticalListSortingStrategy — single-column list).
  */
 
-import { useState, useCallback } from 'react'
+import { useState } from 'react'
+import { Button } from '@f0rge/ui'
+import { toast } from 'sonner'
 import Link from 'next/link'
 import {
   DndContext,
   DragOverlay,
   closestCenter,
   PointerSensor,
+  KeyboardSensor,
   TouchSensor,
   useSensor,
   useSensors,
   type DragEndEvent,
-  type DragStartEvent,
 } from '@dnd-kit/core'
 import {
   SortableContext,
+  sortableKeyboardCoordinates,
   arrayMove,
   verticalListSortingStrategy,
 } from '@dnd-kit/sortable'
-import { ArrowLeft, Activity, Apple, BookOpen, Heart, Moon, Pill, RotateCcw, Zap } from 'lucide-react'
+import { Activity, Apple, BookOpen, Heart, Moon, Pill, Zap } from 'lucide-react'
 import { useSortable } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
 import {
@@ -45,20 +48,18 @@ import {
 } from '@/lib/checkin/card-order'
 import { ReorderTile, type CardMeta } from '@/components/checkin/cards/reorder-tile'
 import { TierBanner } from '@/components/customize/tier-banner'
-import { PageShell } from '@/components/layout/page-shell'
-import { PageHeader } from '@/components/layout/page-header'
+import { CustomizeDetail } from '@/components/customize/customize-detail'
 
-// ── Card metadata (mirrors CARD_META in checkin-board.tsx) ───────────────────
 // Defined at module scope to satisfy react-hooks/static-components rule.
-const CARD_META: Record<CardId, CardMeta & { meta: string }> = {
-  food:        { id: 'food',        icon: <Apple className="size-4" />,    label: 'Food & Diet',     meta: 'Photos + diet tags' },
-  wellbeing:   { id: 'wellbeing',   icon: <Moon className="size-4" />,     label: 'Wellbeing',       meta: '3 scales' },
-  gut:         { id: 'gut',         icon: <Activity className="size-4" />, label: 'Gut',             meta: '2 scales + Bristol' },
-  supplements: { id: 'supplements', icon: <Pill className="size-4" />,     label: 'Supplements',     meta: 'Catalog' },
-  medications: { id: 'medications', icon: <Pill className="size-4" />,     label: 'Medications',     meta: 'Catalog' },
-  symptoms:    { id: 'symptoms',    icon: <Zap className="size-4" />,      label: 'Symptoms',        meta: 'Custom' },
-  trackers:    { id: 'trackers',    icon: <Heart className="size-4" />,    label: 'Daily trackers',  meta: 'Custom' },
-  notes:       { id: 'notes',       icon: <BookOpen className="size-4" />, label: 'Notes',           meta: 'Free text' },
+const CARD_META: Record<CardId, CardMeta> = {
+  food:        { id: 'food',        icon: <Apple className="size-4" />,    label: 'Food & drinks' },
+  wellbeing:   { id: 'wellbeing',   icon: <Moon className="size-4" />,     label: 'Wellbeing' },
+  gut:         { id: 'gut',         icon: <Activity className="size-4" />, label: 'Gut' },
+  supplements: { id: 'supplements', icon: <Pill className="size-4" />,     label: 'Supplements' },
+  medications: { id: 'medications', icon: <Pill className="size-4" />,     label: 'Medications' },
+  symptoms:    { id: 'symptoms',    icon: <Zap className="size-4" />,      label: 'Symptoms' },
+  trackers:    { id: 'trackers',    icon: <Heart className="size-4" />,    label: 'Trackers' },
+  notes:       { id: 'notes',       icon: <BookOpen className="size-4" />, label: 'Notes' },
 }
 
 // ── SortableReorderRow ────────────────────────────────────────────────────────
@@ -97,7 +98,7 @@ function SortableReorderRow({
   }
 
   return (
-    <div ref={setNodeRef} style={style} className={isDragging ? 'opacity-30' : undefined}>
+    <div ref={setNodeRef} style={style} className={isDragging ? 'customize-item opacity-30' : 'customize-item'}>
       <ReorderTile
         meta={CARD_META[id]}
         dragListeners={listeners}
@@ -124,8 +125,8 @@ export default function ReorderClient() {
   const [activeId, setActiveId] = useState<CardId | null>(null)
 
   // ── dnd-kit sensors ───────────────────────────────────────────────────────
-  // Tiles have no inner interactive content, so no need for a distance constraint.
   const sensors = useSensors(
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
     useSensor(PointerSensor, {
       activationConstraint: { distance: 4 },
     }),
@@ -134,98 +135,63 @@ export default function ReorderClient() {
     }),
   )
 
-  const handleDragStart = useCallback((event: DragStartEvent) => {
-    setActiveId(event.active.id as CardId)
-  }, [])
+  const [beforeReset, setBeforeReset] = useState<{ order: CardId[], hidden: CardId[] } | null>(null)
 
-  const handleDragEnd = useCallback((event: DragEndEvent) => {
+  function persist(change: () => void) {
+    try {
+      change()
+      setBeforeReset(null)
+    } catch (error) {
+      if (!(error instanceof Error)) throw error
+      toast.error('Could not save your preference on this device.')
+    }
+    setCardOrder(loadCardOrder())
+    setHiddenCards(loadHiddenCards())
+  }
+
+  function move(from: number, to: number) {
+    if (from < 0 || to < 0 || to >= cardOrder.length || from === to) return
+    persist(() => saveCardOrder(arrayMove(cardOrder, from, to)))
+  }
+
+  function handleDragEnd(event: DragEndEvent) {
     setActiveId(null)
-    const { active, over } = event
-    if (!over || active.id === over.id) return
-    setCardOrder((prev) => {
-      const oldIndex = prev.indexOf(active.id as CardId)
-      const newIndex = prev.indexOf(over.id as CardId)
-      const next = arrayMove(prev, oldIndex, newIndex)
-      saveCardOrder(next)
-      return next
-    })
-  }, [])
+    if (!event.over) return
+    move(cardOrder.indexOf(event.active.id as CardId), cardOrder.indexOf(event.over.id as CardId))
+  }
 
-  const handleDragCancel = useCallback(() => {
-    setActiveId(null)
-  }, [])
+  function toggleHidden(id: CardId) {
+    persist(() => saveHiddenCards(hiddenCards.includes(id)
+      ? hiddenCards.filter((section) => section !== id)
+      : [...hiddenCards, id],
+    ))
+  }
 
-  // ── Arrow move handlers ───────────────────────────────────────────────────
-  const handleMoveUp = useCallback((id: CardId) => {
-    setCardOrder((prev) => {
-      const idx = prev.indexOf(id)
-      if (idx <= 0) return prev
-      const next = arrayMove(prev, idx, idx - 1)
-      saveCardOrder(next)
-      return next
-    })
-  }, [])
+  function reset() {
+    if (beforeReset) {
+      persist(() => {
+        saveCardOrder(beforeReset.order)
+        saveHiddenCards(beforeReset.hidden)
+      })
+    } else {
+      persist(() => {
+        resetCardOrder()
+        resetHiddenCards()
+      })
+      setBeforeReset({ order: cardOrder, hidden: hiddenCards })
+    }
+  }
 
-  const handleMoveDown = useCallback((id: CardId) => {
-    setCardOrder((prev) => {
-      const idx = prev.indexOf(id)
-      if (idx < 0 || idx >= prev.length - 1) return prev
-      const next = arrayMove(prev, idx, idx + 1)
-      saveCardOrder(next)
-      return next
-    })
-  }, [])
-
-  // ── Visibility toggle ─────────────────────────────────────────────────────
-  const handleToggleHidden = useCallback((id: CardId) => {
-    setHiddenCards((prev) => {
-      const next = prev.includes(id) ? prev.filter((h) => h !== id) : [...prev, id]
-      saveHiddenCards(next)
-      return next
-    })
-  }, [])
-
-  // ── Reset ─────────────────────────────────────────────────────────────────
-  const handleReset = useCallback(() => {
-    resetCardOrder()
-    resetHiddenCards()
-    setCardOrder([...DEFAULT_CARD_ORDER])
-    setHiddenCards([])
-  }, [])
-
+  const atDefault = hiddenCards.length === 0 && cardOrder.every((id, i) => DEFAULT_CARD_ORDER[i] === id)
   const allSectionsHidden =
     cardOrder.length > 0 && cardOrder.every((id) => hiddenCards.includes(id))
 
   return (
-    <PageShell>
-      <PageHeader
-        leading={
-          <Link
-            href="/customize"
-            className="inline-flex items-center gap-1 text-sm text-muted-foreground transition-colors hover:text-foreground"
-          >
-            <ArrowLeft className="size-4" />
-            Customize
-          </Link>
-        }
-        title="Reorder & visibility"
-        actions={
-          <button
-            type="button"
-            onClick={handleReset}
-            className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
-            aria-label="Reset to default order"
-          >
-            <RotateCcw className="size-3.5" />
-            Reset
-          </button>
-        }
-      />
+    <CustomizeDetail page="reorder">
 
       <TierBanner tier="core">
-        Drag to reorder. Toggle the eye icon to show or hide a section on your daily check-in.
-        Changes take effect immediately — no save button needed. Order and visibility are saved on
-        this device only; they do not sync between your phone and computer.
+        Drag or use the arrows to reorder. Select the eye to show or hide a section.
+        Changes save automatically on this device.
       </TierBanner>
 
       {allSectionsHidden ? (
@@ -235,8 +201,7 @@ export default function ReorderClient() {
         >
           <p className="text-sm font-medium text-foreground">All sections are hidden</p>
           <p className="mt-1 text-xs leading-snug text-muted-foreground">
-            Your daily check-in has no data-entry cards until you show at least one section. Tap
-            the eye icon on a row below to turn a section back on.
+            Show at least one section to enter data on Today.
           </p>
         </div>
       ) : null}
@@ -245,12 +210,12 @@ export default function ReorderClient() {
       <DndContext
         sensors={sensors}
         collisionDetection={closestCenter}
-        onDragStart={handleDragStart}
+        onDragStart={(event) => setActiveId(event.active.id as CardId)}
         onDragEnd={handleDragEnd}
-        onDragCancel={handleDragCancel}
+        onDragCancel={() => setActiveId(null)}
       >
         <SortableContext items={cardOrder} strategy={verticalListSortingStrategy}>
-          <div className="flex flex-col gap-2">
+          <div className="customize-order">
             {cardOrder.map((id, index) => (
               <SortableReorderRow
                 key={id}
@@ -258,9 +223,9 @@ export default function ReorderClient() {
                 index={index}
                 total={cardOrder.length}
                 isHidden={hiddenCards.includes(id)}
-                onMoveUp={() => handleMoveUp(id)}
-                onMoveDown={() => handleMoveDown(id)}
-                onToggleHidden={() => handleToggleHidden(id)}
+                onMoveUp={() => move(index, index - 1)}
+                onMoveDown={() => move(index, index + 1)}
+                onToggleHidden={() => toggleHidden(id)}
               />
             ))}
           </div>
@@ -281,6 +246,12 @@ export default function ReorderClient() {
           ) : null}
         </DragOverlay>
       </DndContext>
-    </PageShell>
+      <div className="customize-actions">
+        <Button type="button" variant="ghost" onClick={reset} disabled={atDefault && !beforeReset}>
+          {beforeReset ? 'Undo reset' : 'Reset order and visibility'}
+        </Button>
+        <Link href="/checkin" className="customize-primary">View check-in</Link>
+      </div>
+    </CustomizeDetail>
   )
 }

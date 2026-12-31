@@ -1,15 +1,11 @@
-'use client'
-
-import { Eye, EyeOff } from 'lucide-react'
-import { CardHeader, CardTitle, CardAction } from '@f0rge/ui'
+import { ChevronDown, ChevronUp } from 'lucide-react'
+import { Button, CardHeader } from '@f0rge/ui'
 import { TierPill, type Tier } from '@/components/customize/tier-pill'
-import { cn } from '@f0rge/ui'
-import { SectionMark } from '@/components/shared/color-artifact'
-import { toneFromTier } from '@/lib/ui/status'
 
 interface CheckinCardHeaderProps {
   title: string
   tier?: Tier
+  progress?: string
   collapsed: boolean
   onToggleCollapsed: () => void
 }
@@ -17,38 +13,30 @@ interface CheckinCardHeaderProps {
 export function CheckinCardHeader({
   title,
   tier,
+  progress,
   collapsed,
   onToggleCollapsed,
 }: CheckinCardHeaderProps) {
   return (
-    <CardHeader className="pb-2">
-      <CardTitle
-        className={cn(
-          'flex items-center gap-2 text-[11px] font-medium uppercase tracking-wide text-muted-foreground',
-        )}
+    <CardHeader className="part-header">
+      <h2 tabIndex={-1}>{title}</h2>
+      {progress && <span className="ml-auto text-sm text-muted-foreground">{progress}</span>}
+      {tier !== undefined && (
+        <span className="sr-only">
+          <TierPill tier={tier} />
+        </span>
+      )}
+      <Button
+        type="button"
+        className="fold lg:hidden"
+        size="icon"
+        variant="ghost"
+        onClick={onToggleCollapsed}
+        aria-expanded={!collapsed}
+        aria-label={(collapsed ? 'Show ' : 'Hide ') + title}
       >
-        <SectionMark tone={tier ? toneFromTier(tier) : undefined} />
-        {title}
-        {tier !== undefined && <TierPill tier={tier} />}
-      </CardTitle>
-      <CardAction className="lg:hidden">
-        <button
-          type="button"
-          onClick={onToggleCollapsed}
-          aria-expanded={!collapsed}
-          aria-label={collapsed ? `Show ${title}` : `Hide ${title}`}
-          className={cn(
-            'flex size-8 items-center justify-center rounded-full transition-colors',
-            'text-muted-foreground hover:bg-muted hover:text-foreground',
-          )}
-        >
-          {collapsed ? (
-            <Eye className="size-4" />
-          ) : (
-            <EyeOff className="size-4" />
-          )}
-        </button>
-      </CardAction>
+        {collapsed ? <ChevronDown /> : <ChevronUp />}
+      </Button>
     </CardHeader>
   )
 }

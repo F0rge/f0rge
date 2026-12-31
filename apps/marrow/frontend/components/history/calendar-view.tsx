@@ -1,87 +1,73 @@
 'use client'
 
-import { formatDisplayDate, formatLocalDate } from '@f0rge/ui'
-import { getOverallDotClass } from '@/lib/checkin/scale-labels'
-import type { Entry } from '@/lib/api/types'
+import { useLayoutEffect, useRef } from 'react'
+import { ChevronLeft, ChevronRight } from 'lucide-react'
+import { Button, formatDisplayDate } from '@f0rge/ui'
+import { keyTarget, localDay, shiftMonth } from './calendar-date'
 
 interface CalendarViewProps {
-  month: string // YYYY-MM
-  entries: Entry[]
-  onDayClick: (date: string) => void
+  selected: string
+  today: string
+  recorded: Set<string>
+  select: (date: string) => void
 }
 
-function getDaysInMonth(year: number, month: number): number {
-  return new Date(year, month + 1, 0).getDate()
-}
+export function CalendarView({ selected, today, recorded, select }: CalendarViewProps) {
+  const grid = useRef<HTMLDivElement>(null)
+  const pendingDate = useRef<string | null>(null)
+  const month = selected.slice(0, 7)
+  const start = localDay(month + '-01')
+  const length = new Date(start.getFullYear(), start.getMonth() + 1, 0).getDate()
+  const offset = (start.getDay() + 6) % 7
 
-function getFirstDayOfWeek(year: number, month: number): number {
-  // 0=Sunday, adjust to Monday-based (0=Monday)
-  const day = new Date(year, month, 1).getDay()
-  return day === 0 ? 6 : day - 1
-}
-
-const DAY_NAMES = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
-
-export function CalendarView({ month, entries, onDayClick }: CalendarViewProps) {
-  const [yearStr, monthStr] = month.split('-')
-  const year = parseInt(yearStr)
-  const monthIdx = parseInt(monthStr) - 1
-  const daysInMonth = getDaysInMonth(year, monthIdx)
-  const firstDay = getFirstDayOfWeek(year, monthIdx)
-
-  const entryMap = new Map<string, Entry>()
-  entries.forEach((entry) => {
-    entryMap.set(entry.date, entry)
-  })
-
-  const today = formatLocalDate(new Date())
-
-  const cells: (number | null)[] = []
-  for (let i = 0; i < firstDay; i++) {
-    cells.push(null)
-  }
-  for (let d = 1; d <= daysInMonth; d++) {
-    cells.push(d)
-  }
+  useLayoutEffect(() => {
+    if (pendingDate.current !== selected) return
+    pendingDate.current = null
+    grid.current?.querySelector<HTMLButtonElement>('[aria-pressed=true]')?.focus()
+  }, [selected])
 
   return (
-    <div>
-      <div className="grid grid-cols-7 gap-1">
-        {DAY_NAMES.map((name) => (
-          <div key={name} className="py-2 text-center text-xs font-medium text-muted-foreground">
-            {name}
-          </div>
-        ))}
-        {cells.map((day, i) => {
-          if (day === null) {
-            return <div key={`empty-${i}`} />
-          }
-          const dateStr = `${yearStr}-${monthStr}-${String(day).padStart(2, '0')}`
-          const entry = entryMap.get(dateStr)
-          const isToday = dateStr === today
-
-          const dayLabel = `${formatDisplayDate(dateStr)}, ${
-            entry ? 'check-in logged' : 'no check-in'
-          }`
-
+    <section className="min-w-0" data-tour="history-calendar">
+      <div className="history-month">
+        <h2 aria-live="polite">{start.toLocaleDateString('en-GB', { month: 'long', year: 'numeric' })}</h2>
+        <div className="flex items-center">
+          <Button variant="ghost" aria-label="Previous month" onClick={() => select(shiftMonth(selected, -1, today))}>
+            <ChevronLeft />
+          </Button>
+          <Button variant="ghost" aria-label="Next month" disabled={month === today.slice(0, 7)}
+            onClick={() => select(shiftMonth(selected, 1, today))}><ChevronRight /></Button>
+        </div>
+      </div>
+      <span className="sr-only" id="date-instructions">
+        Use the arrow keys to move by day or week. Page Up and Page Down change the month.
+      </span>
+      <div className="history-calendar" ref={grid} role="group" aria-label="Choose a date" aria-describedby="date-instructions">
+        {['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map(w => <span key={w}>{w}</span>)}
+        {Array.from({ length: offset }, (_, i) => <i key={i} />)}
+        {Array.from({ length }, (_, i) => {
+          const day = month + '-' + String(i + 1).padStart(2, '0')
+          const entered = recorded.has(day)
           return (
-            <button
-              key={dateStr}
-              type="button"
-              aria-label={dayLabel}
-              onClick={() => onDayClick(dateStr)}
-              className={`flex min-h-[44px] flex-col items-center justify-center gap-1 rounded-lg transition-colors hover:bg-muted ${
-                isToday ? 'ring-2 ring-primary' : ''
-              }`}
-            >
-              <span className="text-sm">{day}</span>
-              {entry && (
-                <span className={`size-2 rounded-full ${getOverallDotClass(entry.overall, entry.schema_version)}`} />
-              )}
-            </button>
+            <Button type="button" variant="ghost" key={day} aria-pressed={day === selected}
+              aria-current={day === today ? 'date' : undefined} disabled={day > today}
+              aria-label={formatDisplayDate(day) + (entered ? ', recorded' : '')}
+              tabIndex={day === selected ? 0 : -1} onClick={() => { pendingDate.current = null; select(day) }}
+              onKeyDown={event => {
+                if (event.altKey || event.metaKey || event.ctrlKey) return
+                const current = pendingDate.current ?? day
+                const next = keyTarget(event.key, current, today)
+                if (!next) return
+                event.preventDefault()
+                if (next === current) return
+                pendingDate.current = next
+                select(next)
+              }}>
+              {i + 1}{entered && <i />}
+            </Button>
           )
         })}
       </div>
-    </div>
+      <p className="history-key"><i />Recorded entry</p>
+    </section>
   )
 }

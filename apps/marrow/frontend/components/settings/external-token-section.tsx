@@ -2,8 +2,8 @@
 
 import { useState } from 'react'
 import { toast } from 'sonner'
-import { Copy, Lock, Plus, Trash2 } from 'lucide-react'
-import { Button, FetchError, formatDisplayDateTime } from '@f0rge/ui'
+import { Copy } from 'lucide-react'
+import { Button, FetchError, Input, formatDisplayDateTime } from '@f0rge/ui'
 import { handleMutationError } from '@f0rge/ui/api'
 import { TextInput } from '@f0rge/ui/forms'
 import {
@@ -12,7 +12,8 @@ import {
   useRevokeExternalToken,
 } from '@/lib/api/hooks'
 import type { ExternalApiTokenItem } from '@/lib/api/types'
-import { SettingsCard } from './settings-card'
+import { ConfirmActionDialog } from '@/components/people/confirm-action-dialog'
+import { SettingsSection } from './settings-section'
 
 const MCP_CONFIG_SNIPPET = `[mcp_servers.marrow]
 url = "https://mcp.marrow-health.com/mcp"
@@ -28,16 +29,18 @@ export function ExternalTokenSection() {
   const create = useCreateExternalToken()
   const revoke = useRevokeExternalToken()
   const [name, setName] = useState('')
-  const [revealed, setRevealed] = useState<{ name: string; token: string } | null>(null)
+  const [revealed, setRevealed] = useState<{ id: string; name: string; token: string } | null>(null)
+  const [confirm, setConfirm] = useState<ExternalApiTokenItem | null>(null)
 
   const handleCreate = async () => {
     const trimmed = name.trim()
-    if (!trimmed) return
+    if (!trimmed || create.isPending || revealed) return
     try {
       const result = await create.mutateAsync(trimmed)
-      setRevealed({ name: result.name, token: result.token })
+      setRevealed(result)
+      create.reset()
       setName('')
-      toast.success('Token created — copy it now; it will not be shown again')
+      toast.success('Token created. Copy it now.')
     } catch (err) {
       handleMutationError(err, 'Failed to create token')
     }
@@ -46,6 +49,8 @@ export function ExternalTokenSection() {
   const handleRevoke = async (tokenId: string) => {
     try {
       await revoke.mutateAsync(tokenId)
+      setConfirm(null)
+      if (revealed?.id === tokenId) setRevealed(null)
       toast.success('Token revoked')
     } catch (err) {
       handleMutationError(err, 'Failed to revoke token')
@@ -64,116 +69,116 @@ export function ExternalTokenSection() {
   const rows = tokens.data?.tokens ?? []
 
   return (
-    <SettingsCard icon={Lock} iconClassName="text-muted-foreground" title="External access tokens">
-      <p className="text-xs text-muted-foreground">
-        For querying your health data from Codex via MCP. Each token stays
-        valid until you revoke it.
-      </p>
+    <>
+      <SettingsSection title="Connect a client">
+        <p>Tokens give an MCP client access to your Marrow data until you revoke them.</p>
+        <form className="grid gap-3" onSubmit={(event) => {
+          event.preventDefault()
+          void handleCreate()
+        }}>
+          <TextInput
+            label="Name"
+            placeholder="Example laptop"
+            autoComplete="off"
+            value={name}
+            onChange={(event) => setName(event.currentTarget.value)}
+            maxLength={64}
+          />
+          <Button
+            type="submit"
+            className="justify-self-start"
+            disabled={create.isPending || !name.trim() || Boolean(revealed)}
+          >
+            {create.isPending ? 'Creating…' : 'Create token'}
+          </Button>
+        </form>
 
-      {revealed && (
-        <div className="space-y-2">
-          <p className="text-xs text-muted-foreground">
-            Copy the secret for {revealed.name} now. It will not be shown again.
-          </p>
-          <div className="flex gap-2">
-            <input
+        {revealed && (
+          <div className="grid min-w-0 gap-3 rounded-xl bg-muted p-4">
+            <p role="status">Copy the token for {revealed.name} now. It will only appear once.</p>
+            <Input
               readOnly
               value={revealed.token}
               aria-label={`Secret for ${revealed.name}`}
-              className="w-full rounded-lg border border-border bg-muted px-3 py-2 font-mono text-sm"
+              autoComplete="off"
+              spellCheck={false}
+              className="w-full min-w-0 font-mono"
             />
+            <div className="flex flex-wrap gap-2">
+              <Button type="button" variant="outline" onClick={() => handleCopy(revealed.token)}>
+                <Copy />Copy token
+              </Button>
+              <Button type="button" variant="ghost" onClick={() => setRevealed(null)}>Dismiss</Button>
+            </div>
+          </div>
+        )}
+      </SettingsSection>
+
+      <SettingsSection title="Active tokens">
+        {tokens.isLoading ? (
+          <p className="text-sm text-muted-foreground">Loading tokens…</p>
+        ) : tokens.isError ? (
+          <FetchError message="Could not load tokens." onRetry={() => tokens.refetch()} />
+        ) : rows.length === 0 ? (
+          <p className="text-sm text-muted-foreground">No tokens yet.</p>
+        ) : (
+          <ul className="divide-y divide-border" aria-label="External access tokens">
+            {rows.map((token) => {
+              const meta = tokenMeta(token)
+              return (
+                <li key={token.id} className="flex items-center justify-between gap-3 py-2">
+                  <div className="min-w-0">
+                    <p className="font-medium">{token.name}</p>
+                    {meta && <p className="mt-1 text-sm text-muted-foreground">Created {meta}</p>}
+                  </div>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    aria-label={`Revoke ${token.name}`}
+                    disabled={revoke.isPending}
+                    onClick={() => setConfirm(token)}
+                  >
+                    Revoke
+                  </Button>
+                </li>
+              )
+            })}
+          </ul>
+        )}
+      </SettingsSection>
+      <SettingsSection title="Connect Codex">
+        <details>
+          <summary className="cursor-pointer py-2 font-medium">Codex configuration</summary>
+          <div className="mt-2 grid min-w-0 gap-3">
+            <p className="text-sm text-muted-foreground">
+              Add this to <code>~/.codex/config.toml</code>. Set <code>MARROW_MCP_TOKEN</code> in
+              the environment that launches Codex, then restart Codex. Keep the token out of
+              configuration files and version control.
+            </p>
+            <pre tabIndex={0} className="rounded-xl bg-muted p-3 text-xs leading-relaxed">{MCP_CONFIG_SNIPPET}</pre>
             <Button
               type="button"
               variant="outline"
-              size="icon"
-              className="min-h-11 min-w-11"
-              aria-label="Copy token"
-              onClick={() => handleCopy(revealed.token)}
+              className="justify-self-start"
+              onClick={() => handleCopy(MCP_CONFIG_SNIPPET)}
             >
-              <Copy />
-            </Button>
-          </div>
-        </div>
-      )}
-
-      {tokens.isLoading ? (
-        <p className="text-sm text-muted-foreground">Loading tokens…</p>
-      ) : tokens.isError ? (
-        <FetchError message="Couldn't load tokens." onRetry={() => tokens.refetch()} />
-      ) : rows.length === 0 ? (
-        <p className="text-sm text-muted-foreground">No tokens yet.</p>
-      ) : (
-        <ul className="space-y-2" aria-label="External access tokens">
-          {rows.map((token) => {
-            const meta = tokenMeta(token)
-            return (
-              <li
-                key={token.id}
-                className="flex items-center gap-2 rounded-lg border border-border px-3 py-2"
-              >
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-medium">{token.name}</p>
-                  {meta && <p className="text-xs text-muted-foreground">{meta}</p>}
-                </div>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="icon"
-                  className="min-h-11 min-w-11"
-                  aria-label={`Revoke ${token.name}`}
-                  disabled={revoke.isPending && revoke.variables === token.id}
-                  onClick={() => handleRevoke(token.id)}
-                >
-                  <Trash2 />
-                </Button>
-              </li>
-            )
-          })}
-        </ul>
-      )}
-
-      <div className="flex items-end gap-2">
-        <TextInput
-          label="Name"
-          placeholder="laptop"
-          value={name}
-          onChange={(event) => setName(event.currentTarget.value)}
-          className="min-w-0 flex-1"
-          maxLength={64}
-        />
-        <Button
-          type="button"
-          variant="outline"
-          className="min-h-11 shrink-0"
-          onClick={handleCreate}
-          disabled={create.isPending || name.trim().length === 0}
-        >
-          <Plus />
-          {create.isPending ? 'Creating...' : 'Create token'}
-        </Button>
-      </div>
-
-      <div className="space-y-2 pt-1">
-        <p className="text-xs font-medium text-muted-foreground">Connect Codex</p>
-        <details className="rounded-lg border border-border">
-          <summary className="cursor-pointer px-3 py-2 text-xs font-medium select-none">
-            Codex (TOML config)
-          </summary>
-          <div className="space-y-2 border-t border-border px-3 py-2">
-            <pre className="overflow-x-auto rounded bg-muted p-2 text-xs leading-relaxed">{MCP_CONFIG_SNIPPET}</pre>
-            <p className="text-xs text-muted-foreground">
-              Add this to <code className="rounded bg-muted px-1">~/.codex/config.toml</code>.
-              Set <code className="rounded bg-muted px-1">MARROW_MCP_TOKEN</code> in the environment
-              that launches Codex to the secret shown once above, then restart Codex. Keep the
-              secret out of config files and version control.
-            </p>
-            <Button type="button" variant="ghost" size="sm" onClick={() => handleCopy(MCP_CONFIG_SNIPPET)}>
-              <Copy />
-              Copy
+              <Copy />Copy configuration
             </Button>
           </div>
         </details>
-      </div>
-    </SettingsCard>
+      </SettingsSection>
+      {confirm && (
+        <ConfirmActionDialog
+          open
+          title="Revoke access?"
+          description={`Clients using “${confirm.name}” will lose access immediately.`}
+          destructive
+          pending={revoke.isPending}
+          onOpenChange={(open) => { if (!open && !revoke.isPending) setConfirm(null) }}
+          confirmLabel="Revoke token"
+          onConfirm={() => void handleRevoke(confirm.id)}
+        />
+      )}
+    </>
   )
 }

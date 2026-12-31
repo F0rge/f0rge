@@ -387,6 +387,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/entries/{date}/meals/manual": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Log Manual Meal */
+        post: operations["log_manual_meal_api_v1_entries__date__meals_manual_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/entries/{date}/meals/clone": {
         parameters: {
             query?: never;
@@ -2374,7 +2391,7 @@ export interface components {
             date: string;
             /**
              * Schema Version
-             * @default 4
+             * @default 5
              */
             schema_version: number | null;
             /** Entry Time */
@@ -2421,6 +2438,10 @@ export interface components {
             supplements: string;
             /** Sick */
             sick: boolean;
+            /** Flare */
+            flare?: boolean | null;
+            /** Meals Complete */
+            meals_complete?: boolean | null;
             /**
              * Hot Shower
              * @default false
@@ -2484,6 +2505,10 @@ export interface components {
             supplements: string;
             /** Sick */
             sick: boolean;
+            /** Flare */
+            flare?: boolean | null;
+            /** Meals Complete */
+            meals_complete?: boolean | null;
             /**
              * Hot Shower
              * @default false
@@ -2573,6 +2598,16 @@ export interface components {
             supplements?: string | null;
             /** Sick */
             sick?: boolean | null;
+            /**
+             * Flare
+             * @description Whether a flare occurred. Omit to keep the answer, null to clear it.
+             */
+            flare?: boolean | null;
+            /**
+             * Meals Complete
+             * @description Whether all meals were logged. Omit to keep the answer, null to clear it.
+             */
+            meals_complete?: boolean | null;
             /** Hot Shower */
             hot_shower?: boolean | null;
             /** Alcohol Units */
@@ -3466,6 +3501,18 @@ export interface components {
             platform_meal_id: number;
             /** Meal Time */
             meal_time?: string | null;
+        };
+        /** MealManualCreate */
+        MealManualCreate: {
+            /** Name */
+            name: string;
+            /**
+             * Meal Time
+             * Format: date-time
+             */
+            meal_time: string;
+            /** Ingredients */
+            ingredients?: string[];
         };
         /** MealTagListResponse */
         MealTagListResponse: {
@@ -5676,6 +5723,43 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["MealFromLibraryCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PhotoResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    log_manual_meal_api_v1_entries__date__meals_manual_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                date: string;
+            };
+            cookie?: {
+                ht_session?: string | null;
+            };
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MealManualCreate"];
             };
         };
         responses: {

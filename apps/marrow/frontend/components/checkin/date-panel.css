@@ -1,0 +1,523 @@
+.date-column {
+  position: sticky;
+  top: 32px;
+  min-width: 0;
+}
+.date-column .date-print {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  overflow: hidden;
+  height: clamp(550px, calc(100dvh - 168px), 760px);
+  background: #fff0dc;
+  color: #211f1a;
+  border-radius: 26px;
+  padding: 38px 28px 25px;
+  container-type: inline-size;
+  box-shadow: none;
+  border: 0;
+  gap: 0;
+}
+.date-column .print-dark {
+  background: #07080f;
+  color: #fff4e8;
+}
+.print-art {
+  position: absolute;
+  inset: 21% 0 8%;
+  z-index: -1;
+  pointer-events: none;
+}
+.print-art > span {
+  position: absolute;
+  inset: 0;
+  background-size: 100% 100%;
+  background-repeat: no-repeat;
+}
+.print-title {
+  position: relative;
+  padding: 6px 6px 0;
+}
+.print-title h1 {
+  font: 430 clamp(31px, 14.4cqi, 64px)/1 var(--title);
+  letter-spacing: -0.046em;
+}
+.print-title h1 span {
+  display: block;
+  white-space: nowrap;
+}
+.date-column .today-return {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-size: 14px;
+  color: var(--blue);
+  font-weight: 550;
+  min-height: 44px;
+}
+.date-column .today-return:hover {
+  text-decoration: underline;
+}
+.strip {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  margin-top: 6px;
+}
+.daybook-page .strip button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: #68635b;
+  padding: 6px 0;
+  border-radius: 13px;
+}
+.strip strong {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  font-size: 15px;
+  letter-spacing: -0.03em;
+  color: #221f1a;
+  font-weight: 580;
+  border-radius: 50%;
+}
+.overview-paper {
+  display: block;
+  position: relative;
+  container-type: inline-size;
+  background: #fffaf0;
+  color: #211f1a;
+  --sub: #665f56;
+  --line: #e6dfd1;
+  --ink: #211f1a;
+  --soft: #efeadd;
+  --active: #211f1a;
+  --active-text: #fff;
+  --blue: #163edb;
+  padding: 10px 15px 9px;
+  border-radius: 18px;
+}
+.overview-header,
+.overview-tail,
+.overview-arrows,
+.measure-choice,
+.overview-tail > span {
+  display: flex;
+  align-items: center;
+}
+.overview-header,
+.overview-tail {
+  justify-content: space-between;
+}
+.measure-choice {
+  position: relative;
+  margin-left: 2px;
+  max-width: 60%;
+}
+.measure-choice svg {
+  position: absolute;
+  right: 4px;
+  pointer-events: none;
+}
+.daybook-page .measure-choice select {
+  font-size: 14px;
+  appearance: none;
+  font-weight: 625;
+  font-family: var(--body);
+  max-width: 100%;
+  field-sizing: content;
+  line-height: 1.2;
+  color: #211f1a;
+  background: transparent;
+  border: 0;
+  padding: 0 24px 0 2px;
+  cursor: pointer;
+  min-height: 36px;
+}
+.overview-arrows {
+  gap: 1px;
+}
+.daybook-page .overview-arrows button {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+}
+.overview-plot {
+  position: relative;
+  --plot-h: clamp(54px, calc(100dvh * 0.082), 82px);
+}
+.overview-ink {
+  position: absolute;
+  inset: 0 0 auto;
+  height: var(--plot-h);
+  color: #24231e;
+  pointer-events: none;
+  z-index: 1;
+}
+.overview-ink svg {
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.overview-ink .wk-dot {
+  position: absolute;
+  display: block;
+  width: 7px;
+  height: 7px;
+  background: #24231e;
+  box-shadow: 0 0 0 2px #fffaf0;
+  transform: translate(-50%, -50%);
+}
+.overview-ink .wk-dot.picked {
+  width: 10px;
+  height: 10px;
+  background: #2148ed;
+  box-shadow:
+    0 0 0 2px #fffaf0,
+    0 0 0 3px #2148ed;
+}
+.overview-ink .wk-dot.highlight {
+  background: #2148ed;
+}
+.wk-empty {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 500;
+  background: #fffaf0;
+  color: var(--sub);
+  padding: 4px 8px;
+}
+.overview-paper .strip {
+  margin-top: 5px;
+}
+.daybook-page .overview-paper .strip button {
+  padding: calc(var(--plot-h) + 4px) 0 1px;
+  gap: 2px;
+}
+.overview-paper .strip .picked strong {
+  background: #1f46ed;
+  color: white;
+}
+.overview-paper .strip button:hover {
+  background: #f2ecdf;
+}
+.overview-paper .strip strong {
+  width: 31px;
+  height: 31px;
+  font-size: 14px;
+}
+.overview-paper .overview-tail {
+  margin-top: 8px;
+  border-top: 1px solid var(--line);
+  font-size: 13px;
+  padding: 4px 3px 0;
+}
+.overview-tail > span {
+  gap: 8px;
+  color: var(--sub);
+}
+.overview-tail b {
+  color: #211f1a;
+  font-weight: 600;
+}
+.daybook-page .open-week {
+  font-size: 13px;
+  gap: 5px;
+  min-height: 33px;
+  color: #153ecd;
+  font-weight: 600;
+}
+.daybook-page .overview-arrows button:enabled:hover {
+  background: #eee9db;
+}
+.daybook-page .open-week:hover {
+  text-decoration: underline;
+}
+
+.overview-paper {
+  color-scheme: light;
+}
+.overview-arrows a,
+.open-week {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.overview-arrows a {
+  min-width: 32px;
+  min-height: 34px;
+  border-radius: 100px;
+}
+.overview-arrows a:hover {
+  background: var(--soft);
+}
+.daybook-page .overview-arrows button {
+  padding: 0;
+  color: inherit;
+}
+.overview-paper .strip button {
+  height: auto;
+  min-width: 0;
+  line-height: 1.45;
+}
+.overview-paper .strip button:focus-visible {
+  outline-offset: 0;
+}
+.overview-tail button {
+  color: var(--danger);
+  padding: 0;
+}
+@container (max-width:295px) {
+  .daybook-page .overview-paper .measure-choice select {
+    font-size: 13px;
+  }
+  .daybook-page .overview-paper .overview-arrows button {
+    width: 29px;
+    height: 34px;
+  }
+  .overview-paper .strip strong {
+    width: 27px;
+    height: 27px;
+  }
+  .overview-paper .overview-tail,
+  .daybook-page .overview-paper .open-week {
+    font-size: 12px;
+  }
+  .overview-tail > span {
+    gap: 5px;
+  }
+}
+@container (max-width:226px) {
+  .overview-paper .overview-tail > span {
+    font-size: 0;
+    gap: 0;
+  }
+  .overview-paper .overview-tail b {
+    font-size: 12px;
+  }
+  .daybook-page .overview-paper .measure-choice select {
+    font-size: 12px;
+    padding-right: 17px;
+  }
+  .measure-choice svg {
+    right: 1px;
+  }
+}
+
+@media (max-width: 1100px) {
+  .date-column .date-print {
+    padding: 30px 18px 19px;
+  }
+}
+@media (min-width: 761px) and (max-width: 900px) {
+  .date-column .date-print {
+    padding: 26px 13px 15px;
+    height: 505px;
+  }
+  .daybook-page .strip button {
+    font-size: 10px;
+  }
+  .overview-paper {
+    padding-inline: 9px;
+  }
+  .print-title {
+    padding-inline: 0;
+  }
+  .print-title h1 {
+    font-size: 13.6cqi;
+  }
+}
+@media (max-width: 760px) {
+  .date-column {
+    position: static;
+  }
+  .date-column .date-print {
+    height: 321px;
+    padding: 20px 14px 13px;
+    border-radius: 21px;
+  }
+  .print-art {
+    top: 43px;
+    bottom: 40px;
+  }
+  .print-title {
+    padding: 0 4px;
+  }
+  .print-title h1 {
+    font-size: clamp(17px, 7.6cqi, 34px);
+    line-height: 1.15;
+  }
+  .print-title h1 span {
+    display: inline;
+  }
+  .print-title h1 span:first-child:after {
+    content: ',';
+  }
+  .overview-paper {
+    padding: 3px 9px 3px;
+    border-radius: 13px;
+  }
+  .overview-plot {
+    --plot-h: 42px;
+  }
+  .overview-header {
+    height: 35px;
+  }
+  .daybook-page .measure-choice select {
+    font-size: 13px;
+  }
+  .overview-paper .strip {
+    margin-top: 0;
+  }
+  .daybook-page .overview-paper .strip button {
+    gap: 0;
+  }
+  .overview-paper .strip strong {
+    width: 26px;
+    height: 26px;
+    font-size: 13px;
+  }
+  .overview-paper .overview-tail {
+    margin-top: 3px;
+    padding: 1px 3px 0;
+    font-size: 12px;
+  }
+  .daybook-page .overview-tail .open-week {
+    min-height: 33px;
+    font-size: 12px;
+  }
+}
+@media (max-width: 370px) {
+  .date-column .date-print {
+    height: 297px;
+  }
+}
+/* Read the week once, then transition only when a rating changes. */
+@keyframes pixel-peek {
+  50% {
+    transform: translateY(calc(var(--offset) - 1.5%));
+  }
+}
+@keyframes pixel-trace {
+  from {
+    translate: 0 calc(0% - var(--offset));
+  }
+  55% {
+    translate: 0 var(--accent-shift);
+  }
+  to {
+    translate: 0 0;
+  }
+}
+.print-art[data-art='Pixel'] > span {
+  display: grid;
+  grid-template-columns: repeat(16, 1fr);
+  background-size: 0 0;
+}
+.print-art[data-art='Pixel'] > span > span {
+  margin-inline: -1px;
+  background-image: inherit;
+  background-size: 3200% 100%;
+  background-repeat: no-repeat;
+  transform: translateY(var(--offset));
+}
+.print-title:has(.pixel-about) {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+}
+.daybook-page .pixel-about,
+.daybook-page .pixel-key button {
+  position: relative;
+  flex: none;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  color: #5d5040;
+}
+.daybook-page .pixel-about {
+  margin: -3px -6px 0 0;
+}
+.daybook-page .pixel-about:is(:hover, [aria-expanded='true']),
+.daybook-page .pixel-key button:hover {
+  background: #211f1a10;
+  color: #211f1a;
+}
+.pixel-key:not([hidden]) {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 12px;
+  background: #fffaf0;
+  color: #29241c;
+  font-size: 13px;
+  line-height: 1.35;
+  border-radius: 14px;
+}
+@media (max-width: 760px) {
+  .print-title:has(.pixel-about) {
+    align-items: center;
+  }
+  .daybook-page .pixel-about {
+    margin-block: -6px;
+  }
+  .pixel-key:not([hidden]) {
+    font-size: 12px;
+    line-height: 1.25;
+    padding: 6px 9px;
+    gap: 3px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .daybook-page .pixel-key button {
+    display: none;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-motion='reduce']) .daybook-page .print-art[data-art='Pixel'] > span > span {
+    transition: transform 0.65s cubic-bezier(0.18, 0.8, 0.24, 1.1);
+  }
+  html:not([data-motion='reduce']) .daybook-page .print-art[data-art='Pixel'] > span > span[data-trace] {
+    --trace: pixel-trace 1.12s ease-in-out var(--delay) backwards;
+    animation: var(--trace);
+  }
+  html:not([data-motion='reduce']) .daybook-page .print-art[data-art='Pixel'] > span > span[data-peek] {
+    animation:
+      var(--trace, none),
+      pixel-peek 0.56s ease-in-out;
+  }
+
+  .daybook-page .wk-dot {
+    transition:
+      top 0.26s ease,
+      width 0.16s ease,
+      height 0.16s ease,
+      background 0.2s ease;
+  }
+}
+.daybook-page .pixel-about,
+.daybook-page .pixel-key button {
+  padding: 0;
+}
+.pixel-key {
+  position: absolute;
+  z-index: 2;
+  inset: 24% 20px auto;
+  box-shadow: 0 3px 22px #291b0814;
+}
+@media (max-width: 760px) {
+  .pixel-key {
+    inset: 17% 14px auto;
+  }
+}

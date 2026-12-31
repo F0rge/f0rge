@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from 'react'
 import { Check, UsersRound } from 'lucide-react'
-import { cn, Input, useDebouncedValue } from '@f0rge/ui'
+import { Button, cn, Input, useDebouncedValue } from '@f0rge/ui'
 import { PeerAvatar } from '@/components/people/peer-avatar'
 import type { ConnectionItem, GroupListItem } from '@/lib/api/types/social'
 import type { PhotoMealTagItem } from '@/lib/api/hooks/photos'
@@ -51,7 +51,7 @@ function isCancellableStatus(status: string): boolean {
 }
 
 function SectionLabel({ children }: { children: string }) {
-  return <p className="px-1 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">{children}</p>
+  return <p className="px-1 text-sm font-medium text-muted-foreground">{children}</p>
 }
 
 function SelectRow({
@@ -72,24 +72,24 @@ function SelectRow({
   onClick: () => void
 }) {
   return (
-    <button
+    <Button variant="ghost"
       type="button"
       disabled={disabled || busy}
       onClick={onClick}
       aria-pressed={selected}
       className={cn(
-        'flex w-full items-center gap-3 rounded-lg border px-3 py-2 text-left transition-colors',
-        selected ? 'border-primary bg-primary/10' : 'border-muted hover:bg-muted/50',
+        'flex h-auto min-h-11 w-full items-center gap-3 rounded-lg border-none px-2 py-2 text-left transition-colors',
+        selected ? 'bg-[var(--faint)] text-[var(--blue)]' : 'hover:bg-muted/50',
         (disabled || busy) && 'opacity-50',
       )}
     >
       {avatar}
-      <div className="min-w-0 flex-1">
-        <p className="truncate text-sm font-medium">{label}</p>
-        {sublabel && <p className="truncate text-xs text-muted-foreground">{sublabel}</p>}
-      </div>
+      <span className="grid min-w-0 flex-1">
+        <span className="truncate text-sm font-medium">{label}</span>
+        {sublabel && <span className="truncate text-xs text-muted-foreground">{sublabel}</span>}
+      </span>
       {selected && <Check className="size-4 shrink-0 text-primary" aria-hidden />}
-    </button>
+    </Button>
   )
 }
 

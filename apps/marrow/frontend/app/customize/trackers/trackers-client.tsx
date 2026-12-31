@@ -8,12 +8,12 @@
  */
 
 import { useState, useCallback } from 'react'
-import Link from 'next/link'
 import {
   DndContext,
   DragOverlay,
   closestCenter,
   PointerSensor,
+  KeyboardSensor,
   TouchSensor,
   useSensor,
   useSensors,
@@ -22,16 +22,15 @@ import {
 } from '@dnd-kit/core'
 import {
   SortableContext,
+  sortableKeyboardCoordinates,
   arrayMove,
   verticalListSortingStrategy,
 } from '@dnd-kit/sortable'
-import { ArrowLeft, Plus } from 'lucide-react'
 import { toast } from 'sonner'
-import { Button } from '@f0rge/ui'
+import { Button, FetchError } from '@f0rge/ui'
 import { TierBanner } from '@/components/customize/tier-banner'
 import { TrackerFormModal } from '@/components/customize/tracker-form-modal'
-import { PageShell } from '@/components/layout/page-shell'
-import { PageHeader } from '@/components/layout/page-header'
+import { CustomizeDetail } from '@/components/customize/customize-detail'
 import {
   SortableTrackerRow,
   GhostRow,
@@ -41,7 +40,7 @@ import { useTrackers, useUpdateTracker, useReorderTrackers } from '@/lib/api/hoo
 import type { Tracker } from '@/lib/api/types'
 
 export default function TrackersClient() {
-  const { data: allTrackers = [] } = useTrackers(true)
+  const { data: allTrackers = [], isLoading, isError, refetch } = useTrackers(true)
   const updateTracker = useUpdateTracker()
   const reorderTrackers = useReorderTrackers()
 
@@ -62,6 +61,7 @@ export default function TrackersClient() {
   const activeTracker = active.find((t) => t.id === activeId) ?? null
 
   const sensors = useSensors(
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
     useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
     useSensor(TouchSensor, { activationConstraint: { delay: 150, tolerance: 8 } }),
   )
@@ -123,51 +123,18 @@ export default function TrackersClient() {
   }
 
   return (
-    <PageShell>
-      <PageHeader
-        className="mb-4"
-        leading={
-          <Link
-            href="/customize"
-            className="inline-flex items-center gap-1 text-sm text-muted-foreground transition-colors hover:text-foreground"
-          >
-            <ArrowLeft className="size-4" />
-            Customize
-          </Link>
-        }
-        title="Custom trackers"
-        actions={
-          <Button
-            variant="ghost"
-            size="sm"
-            className="gap-1.5 text-xs"
-            onClick={handleOpenCreate}
-          >
-            <Plus className="size-3.5" />
-            New tracker
-          </Button>
-        }
-      />
+    <CustomizeDetail page="trackers" section="trackers" actions={<Button onClick={handleOpenCreate}>New tracker</Button>}>
 
       <TierBanner tier="custom">
-        Add, edit, archive, and reorder your personal trackers. Drag rows to set the
-        order on your daily check-in. Seeded trackers (Alcohol, Caffeine, etc.) are
-        managed separately.
+        Drag to set the order on your check-in. Archive a tracker to keep its history and hide it from new entries.
       </TierBanner>
 
-      {/* Active list */}
-      {active.length === 0 ? (
-        <p className="py-6 text-center text-sm text-muted-foreground">
-          No custom trackers yet.{' '}
-          <button
-            type="button"
-            className="underline underline-offset-2 hover:text-foreground transition-colors"
-            onClick={handleOpenCreate}
-          >
-            Add one
-          </button>
-          .
-        </p>
+      {isError ? (
+        <FetchError message="Could not load trackers." onRetry={() => refetch()} />
+      ) : isLoading ? (
+        <div className="h-16 animate-pulse rounded-lg bg-muted" />
+      ) : active.length === 0 ? (
+        <p className="py-6 text-sm text-muted-foreground">No custom trackers yet.</p>
       ) : (
         <DndContext
           sensors={sensors}
@@ -180,7 +147,7 @@ export default function TrackersClient() {
             items={active.map((t) => t.id)}
             strategy={verticalListSortingStrategy}
           >
-            <div className="rounded-lg border border-border bg-card">
+            <div>
               {active.map((tracker) => (
                 <SortableTrackerRow
                   key={tracker.id}
@@ -204,14 +171,14 @@ export default function TrackersClient() {
 
       <ArchivedTrackersList archived={archived} onRestore={handleRestore} />
 
-      {/* key resets useState initializers when switching between create/edit mode */}
-      <TrackerFormModal
+      {/* Reopen from the saved values after cancelling an edit. */}
+      {modalOpen && <TrackerFormModal
         key={editingTracker?.id ?? 'new'}
         open={modalOpen}
         onOpenChange={setModalOpen}
         tracker={editingTracker}
         trackerCount={active.length}
-      />
-    </PageShell>
+      />}
+    </CustomizeDetail>
   )
 }

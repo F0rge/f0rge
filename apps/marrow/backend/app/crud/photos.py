@@ -1,12 +1,14 @@
 from __future__ import annotations
 
+import datetime
 import uuid
 from typing import Optional
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.crud.base import BaseCRUD
+from app.models.entry import Entry
 from app.models.photo import Photo
 from f0rge_db.tenant import owned_by_user
 
@@ -14,6 +16,53 @@ from f0rge_db.tenant import owned_by_user
 class PhotoCRUD(BaseCRUD):
     def __init__(self, db: AsyncSession) -> None:
         super().__init__(db)
+
+    async def add_placement(self, photo: Photo) -> None:
+        """Stage a new journal meal and reopen the day in the same transaction."""
+        await self.add_and_flush(photo)
+        await self._clear_meal_confirmation(photo.entry_id)
+
+    async def delete_placement(self, photo: Photo) -> None:
+        await self.delete(photo)
+        await self._clear_meal_confirmation(photo.entry_id)
+
+    async def _clear_meal_confirmation(self, entry_id: int) -> None:
+        # Either answer describes the previous set of meals. Use the current DB
+        # value, since a user can answer while an image is being uploaded.
+        await self.db.execute(
+            update(Entry)
+            .where(owned_by_user(Entry.user_id), Entry.id == entry_id)
+            .values(meals_complete=None)
+        )
+
+    async def meal_placements(
+        self, meal_id: int
+    ) -> list[tuple[int, Optional[int], Optional[uuid.UUID], datetime.date]]:
+        """Only the caller's actual placements can establish a link to a shared meal."""
+        stmt = (
+            select(Photo.id, Photo.source_photo_id, Photo.tagged_by_user_id, Entry.date)
+            .join(Entry, Photo.entry_id == Entry.id)
+            .where(
+                owned_by_user(Photo.user_id), owned_by_user(Entry.user_id), Photo.meal_id == meal_id
+            )
+        )
+        return [tuple(row) for row in (await self.db.execute(stmt)).all()]
+
+    async def rename_inherited_label(
+        self, *, copy_id: int, source_id: int, meal_id: int, old: str, new: Optional[str]
+    ) -> None:
+        """Leave recipient-customized labels alone, even during a concurrent rename."""
+        await self.db.execute(
+            update(Photo)
+            .where(
+                owned_by_user(Photo.user_id),
+                Photo.id == copy_id,
+                Photo.source_photo_id == source_id,
+                Photo.meal_id == meal_id,
+                Photo.label == old,
+            )
+            .values(label=new)
+        )
 
     async def get_by_id(self, photo_id: int) -> Optional[Photo]:
         return await self.get_by_id_owned(photo_id)

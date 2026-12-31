@@ -1,0 +1,41 @@
+.course-form { max-width:750px; }
+.course-detail { display:grid; gap:24px; justify-items:start; }
+.course-detail h2>span:first-child,.course-page .rec-row small { display:none; }
+.course-detail dl { display:grid; grid-template-columns:auto minmax(0,1fr); gap:10px 24px; font-size:15px; }
+.course-detail dt { color:var(--sub); }
+.course-detail p,.course-detail dd { line-height:1.55; white-space:pre-wrap; overflow-wrap:anywhere; }
+.course-page .course-group { color:var(--sub); margin:16px 0 6px 12px; font:550 14px/1.35 var(--body); }
+.course-timeline { --rec-label:27%; --rec-gap:22px; }
+.course-page .course-lane {
+  display:grid; width:100%; gap:var(--rec-gap); align-items:center;
+  grid-template-columns:var(--rec-label) minmax(0,1fr) 18px; text-align:left;
+  padding:18px 12px; color:var(--ink); background:transparent; font-size:16px;
+  font-weight:500; border-radius:13px; line-height:1.4;
+}
+.course-page .course-lane:hover { background:var(--rec-focus); }
+.course-lane small { display:block; color:var(--sub); margin-top:5px; font-size:14px; font-weight:400; }
+.course-axis { margin:0 12px 4px; display:grid; grid-template-columns:var(--rec-label) minmax(0,1fr) 18px; gap:var(--rec-gap); }
+.course-axis>div { display:flex; align-items:center; justify-content:space-between; font-size:13px; color:var(--sub); }
+.course-axis>button { justify-self:start; }
+.course-track { position:relative; height:28px; background:var(--soft); overflow:hidden; }
+.course-track>span { background:var(--blue); position:absolute; inset-block:0; min-width:3px; }
+@container records (max-width:700px) {
+  .course-detail h2>span:first-child,.course-page .rec-row small { display:block; }
+  .course-detail h2>span:last-child { display:none; }
+  .course-page .course-lane { grid-template-columns:minmax(0,1fr) 18px; gap:12px; padding:14px 0; }
+  .course-track { grid-row:2; grid-column:1/-1; height:18px; }
+  .course-axis { display:block; margin-inline:0; }
+  .course-page .course-lane>svg { grid-area:1/2; }
+  .course-page .course-group { margin-left:0; }
+}
+@container records (max-width:440px) {
+  .course-page .rec-title { align-items:flex-start; flex-direction:column; }
+  .course-page .rec-title .rec-actions { flex-direction:row-reverse; }
+}
+@container records (min-width:330px) and (max-width:440px) {
+  .course-form .rec-pair { grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
+  .course-form input[type=date] { padding-inline:8px; }
+}
+.prescription-review [data-slot=dialog-header] { padding-right:24px; }
+.prescription-review [data-slot=dialog-footer] { background:var(--panel); border-color:var(--line); }
+.prescription-review input,.prescription-review textarea { scroll-margin-block:36px 95px; }

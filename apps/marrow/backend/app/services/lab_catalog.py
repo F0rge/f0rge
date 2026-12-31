@@ -13,6 +13,7 @@ from app.schemas.lab_marker import (
     LabMarkerCatalogCreate,
     MarkerHistoryPoint,
 )
+from f0rge_db.crud import unit_of_work
 from f0rge_db.tenant import current_user_id
 
 CATALOG_SEARCH_LIMIT = 50
@@ -64,7 +65,8 @@ class LabMarkerCatalogService:
             common_units=data.common_units,
             description=data.description,
         )
-        await self.crud.add_and_flush(item)
+        async with unit_of_work(self.db):
+            await self.crud.add_and_flush(item)
         return item
 
     async def add_alias(
@@ -86,7 +88,8 @@ class LabMarkerCatalogService:
             alias=normalized,
             language=language,
         )
-        await self.crud.add_and_flush(alias_obj)
+        async with unit_of_work(self.db):
+            await self.crud.add_and_flush(alias_obj)
         return alias_obj
 
     async def resolve_or_create(

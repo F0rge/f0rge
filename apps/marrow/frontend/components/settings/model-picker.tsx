@@ -31,12 +31,12 @@ export function ModelPicker({
   label = 'Model',
 }: ModelPickerProps) {
   const selectData = [
-    { value: '', label: `— use current setting (${currentModel ?? 'default'}) —` },
+    { value: '', label: options.find((item) => item.value === currentModel)?.label ?? currentModel ?? 'Default' },
     ...options.map((m) => ({ value: m.value, label: m.label })),
   ]
 
   return (
-    <div className="space-y-1">
+    <div className="min-w-0 space-y-3">
       {!useCustom ? (
         <Select
           label={label}
@@ -53,7 +53,7 @@ export function ModelPicker({
         />
       )}
       <Checkbox
-        label="Use custom model name"
+        label={`Use a custom ${label.toLowerCase()} name`}
         checked={useCustom}
         onChange={(event) => onUseCustomChange(event.currentTarget.checked)}
         className="mt-1"

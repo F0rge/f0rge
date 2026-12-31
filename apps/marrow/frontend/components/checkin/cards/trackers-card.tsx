@@ -1,21 +1,15 @@
 'use client'
 
-import { Card, CardContent } from '@f0rge/ui'
-import {
-  useTrackers,
-  useEntryTrackerValues,
-  useUpsertTrackerValue,
-} from '@/lib/api/hooks'
+import { Card, CardContent, FetchError } from '@f0rge/ui'
+import { useTrackers, useEntryTrackerValues, useUpsertTrackerValue } from '@/lib/api/hooks'
 import { CheckinCardHeader } from '@/components/checkin/checkin-card-header'
 import type { CheckinCardCollapseProps } from '@/components/checkin/checkin-card-collapse'
 import { TrackerRow } from './components/TrackerRow'
 
-const SEEDED_NAMES = new Set(['Alcohol units', 'Caffeine servings', 'Sick', 'Hot shower'])
-
 interface TrackersCardProps extends CheckinCardCollapseProps {
-  alcoholUnits: number
+  alcoholUnits: number | null
   onAlcoholUnitsChange: (v: number) => void
-  caffeineServings: number
+  caffeineServings: number | null
   onCaffeineServingsChange: (v: number) => void
   sick: boolean
   onSickChange: (v: boolean) => void
@@ -24,85 +18,70 @@ interface TrackersCardProps extends CheckinCardCollapseProps {
   date: string
 }
 
-// ── Main card ──────────────────────────────────────────────────────────────────
+// Entry fields are authoritative for the four standard trackers. A null count
+// means unanswered, even if an older separate tracker log contains a value.
+function entryControl(name: string, props: TrackersCardProps) {
+  switch (name) {
+    case 'Alcohol units':
+      return { value: props.alcoholUnits, onChange: props.onAlcoholUnitsChange, max: 10 }
+    case 'Caffeine servings':
+      return { value: props.caffeineServings, onChange: props.onCaffeineServingsChange, max: 10 }
+    case 'Sick':
+      return { value: Number(props.sick), onChange: (v: number) => props.onSickChange(v === 1) }
+    case 'Hot shower':
+      return { value: Number(props.hotShower), onChange: (v: number) => props.onHotShowerChange(v === 1) }
+  }
+}
 
-export function TrackersCard({
-  alcoholUnits, onAlcoholUnitsChange,
-  caffeineServings, onCaffeineServingsChange,
-  sick, onSickChange,
-  hotShower, onHotShowerChange,
-  date,
-  collapsed,
-  onToggleCollapsed,
-}: TrackersCardProps) {
-  const { data: allTrackers = [] } = useTrackers(true)
-  const { data: trackerValues = [] } = useEntryTrackerValues(date)
-  const upsertValue = useUpsertTrackerValue(date)
-
-  const activeTrackers = allTrackers
+export function TrackersCard(props: TrackersCardProps) {
+  const { date, collapsed, onToggleCollapsed } = props
+  const catalog = useTrackers(true)
+  const trackers = (catalog.data ?? [])
     .filter((t) => !t.archived)
     .sort((a, b) => a.position - b.position || a.name.localeCompare(b.name))
-
-  function getSeededValue(name: string): number {
-    switch (name) {
-      case 'Alcohol units': return alcoholUnits
-      case 'Caffeine servings': return caffeineServings
-      case 'Sick': return sick ? 1 : 0
-      case 'Hot shower': return hotShower ? 1 : 0
-      default: return 0
-    }
-  }
-
-  function getSeededOnChange(name: string): (v: number) => void {
-    switch (name) {
-      case 'Alcohol units': return onAlcoholUnitsChange
-      case 'Caffeine servings': return onCaffeineServingsChange
-      case 'Sick': return (v) => onSickChange(v === 1)
-      case 'Hot shower': return (v) => onHotShowerChange(v === 1)
-      default: return () => {}
-    }
-  }
-
-  function getCustomValue(trackerId: number): number {
-    return trackerValues.find((tv) => tv.tracker_id === trackerId)?.value ?? 0
-  }
+    .map((tracker) => ({ tracker, control: tracker.is_seed ? entryControl(tracker.name, props) : undefined }))
+  const custom = trackers.some((row) => !row.control)
+  const answers = useEntryTrackerValues(custom ? date : '')
+  const upsert = useUpsertTrackerValue(date)
 
   return (
     <Card className="h-full">
-      <CheckinCardHeader
-        title="Daily trackers"
-        tier="custom"
-        collapsed={collapsed}
-        onToggleCollapsed={onToggleCollapsed}
-      />
-
+      <CheckinCardHeader title="Trackers" tier="custom" {...{ collapsed, onToggleCollapsed }} />
       {!collapsed && (
-      <CardContent className="p-0">
-        {activeTrackers.length === 0 && (
-          <p className="px-4 pb-4 text-sm text-muted-foreground">No trackers yet.</p>
-        )}
-
-        <ul className="divide-y divide-border">
-          {activeTrackers.map((tracker) => {
-            const isSeeded = SEEDED_NAMES.has(tracker.name) && tracker.is_seed
-            const value = isSeeded
-              ? getSeededValue(tracker.name)
-              : getCustomValue(tracker.id)
-            const onChange = isSeeded
-              ? getSeededOnChange(tracker.name)
-              : (v: number) => upsertValue.mutate({ trackerId: tracker.id, value: v })
-
-            return (
-              <TrackerRow
-                key={tracker.id}
-                tracker={tracker}
-                value={value}
-                onChange={onChange}
-              />
-            )
-          })}
-        </ul>
-      </CardContent>
+        <CardContent className="p-0">
+          {catalog.isPending ? (
+            <p role="status" className="text-sm text-muted-foreground">
+              Loading trackers…
+            </p>
+          ) : catalog.isError ? (
+            <FetchError message="Couldn’t load your trackers." onRetry={() => void catalog.refetch()} />
+          ) : !trackers.length ? (
+            <p className="text-sm text-muted-foreground">No active trackers.</p>
+          ) : (
+            <ul className="grid gap-3.5">
+              {trackers.map(({ tracker, control }) => {
+                if (control) return <TrackerRow key={tracker.id} tracker={tracker} {...control} />
+                if (!answers.data) return null
+                return (
+                  <TrackerRow
+                    key={tracker.id}
+                    tracker={tracker}
+                    value={answers.data.find((row) => row.tracker_id === tracker.id)?.value ?? null}
+                    onChange={(value) => upsert.mutate({ trackerId: tracker.id, value })}
+                  />
+                )
+              })}
+            </ul>
+          )}
+          {custom && answers.isPending && (
+            <p role="status" className="mt-3 text-sm text-muted-foreground">
+              Loading custom entries…
+            </p>
+          )}
+          {custom && answers.isError && (
+            <FetchError message="Couldn’t load your custom entries." onRetry={() => void answers.refetch()} />
+          )}
+        </CardContent>
       )}
     </Card>
   )

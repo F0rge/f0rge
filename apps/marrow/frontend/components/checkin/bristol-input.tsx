@@ -1,6 +1,6 @@
 'use client'
 
-const BRISTOL_TYPES: { value: number; label: string; hint: string }[] = [
+export const BRISTOL_TYPES: { value: number; label: string; hint: string }[] = [
   { value: 1, label: '1', hint: 'Separate hard lumps' },
   { value: 2, label: '2', hint: 'Lumpy sausage' },
   { value: 3, label: '3', hint: 'Sausage with cracks' },

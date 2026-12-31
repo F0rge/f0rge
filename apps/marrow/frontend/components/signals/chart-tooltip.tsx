@@ -1,8 +1,8 @@
 'use client'
 
 export const chartAxisTick = {
-  fontSize: 10,
-  fill: 'var(--muted-foreground)',
+  fontSize: 12,
+  fill: 'var(--sub)',
 } as const
 
 type TooltipItem = { name?: string; value?: unknown }
@@ -17,7 +17,7 @@ export function SignalsChartTooltip({
 }) {
   if (!payload?.length) return null
   return (
-    <div className="rounded-lg border border-border bg-background px-2 py-1 text-xs shadow-sm">
+    <div className="rounded-lg border border-border bg-background px-3 py-2 text-sm">
       {label != null && label !== '' ? <p className="font-medium">{String(label)}</p> : null}
       {payload.map((item) => (
         <p key={String(item.name)}>

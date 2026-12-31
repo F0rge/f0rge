@@ -6,12 +6,12 @@ interface PageShellProps extends HTMLAttributes<HTMLDivElement> {
   className?: string
 }
 
-/** Shared page container — matches Check In's max-w-7xl + lg padding. */
+/** Shared page container — pages opt into the wider journal grid with daybook-page. */
 export function PageShell({ children, className, ...props }: PageShellProps) {
   return (
     <div
       className={cn(
-        'mx-auto w-full max-w-7xl px-5 pb-6 pt-[calc(20px+env(safe-area-inset-top))] lg:px-10 lg:pb-8',
+        'page-shell',
         className,
       )}
       {...props}

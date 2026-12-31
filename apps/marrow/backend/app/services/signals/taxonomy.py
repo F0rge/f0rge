@@ -19,6 +19,9 @@ CLASS_BY_COLUMN: dict[str, FeatureClass] = {
     "schema_version": "not-a-feature",
     "period_of_day": "not-a-feature",
     "overall": "not-a-feature",
+    # Daybook confirmations are exported, but do not predict the day's outcome.
+    "flare": "not-a-feature",
+    "meals_complete": "not-a-feature",
     # Mirrors (same-day self-report / logging)
     "bloating": "mirror",
     "joint_pain": "mirror",
@@ -224,7 +227,6 @@ def resolve_shape(column: str) -> FeatureShape:
 def all_static_columns_classified() -> bool:
     """True when every STATIC_COLUMNS entry has a static or dynamic class rule."""
     for col in STATIC_COLUMNS:
-        resolve_class(col, lag=0)
-        if col not in ("date", "schema_version", "period_of_day", "overall"):
+        if resolve_class(col, lag=0) != "not-a-feature":
             resolve_shape(col)
     return True

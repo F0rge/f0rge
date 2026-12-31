@@ -4,7 +4,6 @@
  * SymptomFormModal — create or edit a custom symptom.
  */
 
-import { useEffect } from 'react'
 import { toast } from 'sonner'
 import {
   Dialog,
@@ -40,20 +39,14 @@ export function SymptomFormModal({ open, onClose, symptom }: SymptomFormModalPro
   const isPending = addSymptom.isPending || updateSymptom.isPending
 
   const form = useForm({
-    mode: 'uncontrolled',
+    mode: 'controlled',
     initialValues: { label: symptom?.label ?? '' },
     validate: {
       label: (value) => (value.trim() ? null : 'Label is required'),
     },
   })
 
-  useEffect(() => {
-    if (!open) return
-    form.setValues({ label: symptom?.label ?? '' })
-    // form object identity changes after setValues in Mantine 8
-  }, [open, symptom])
-
-  const previewKey = isEdit ? symptom.key : normalizeKey(form.getValues().label)
+  const previewKey = isEdit ? symptom.key : normalizeKey(form.values.label)
 
   function handleClose() {
     onClose()
@@ -84,7 +77,7 @@ export function SymptomFormModal({ open, onClose, symptom }: SymptomFormModalPro
 
   return (
     <Dialog open={open} onOpenChange={(v) => { if (!v) handleClose() }}>
-      <DialogContent className="max-w-sm" showCloseButton={false}>
+      <DialogContent className="customize-dialog max-w-sm" showCloseButton={false}>
         <DialogHeader>
           <DialogTitle>{isEdit ? 'Edit symptom' : 'Add symptom'}</DialogTitle>
           <DialogDescription>

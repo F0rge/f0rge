@@ -2,14 +2,7 @@
 
 import { useState } from 'react'
 import { Minus, TrendingDown, TrendingUp } from 'lucide-react'
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger,
-  cn,
-} from '@f0rge/ui'
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, cn } from '@f0rge/ui'
 import type { SignalsTrendSeries } from '@/lib/api/types/signals'
 import { polarityTone } from './polarity'
 import { TrendFullChart, TrendSparkline } from './trend-charts'
@@ -34,32 +27,23 @@ function DeltaArrow({
 
 export function SignalsTrendCard({ series }: Props) {
   const [open, setOpen] = useState(false)
-  const currentDisplay =
-    series.current !== null ? series.current.toFixed(1) : '—'
-  const avgDisplay =
-    series.rolling_avg_7 !== null ? series.rolling_avg_7.toFixed(1) : '—'
+  const currentDisplay = series.current !== null ? series.current.toFixed(1) : '—'
+  const avgDisplay = series.rolling_avg_7 !== null ? series.rolling_avg_7.toFixed(1) : '—'
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger
         className={cn(
-          'w-full rounded-xl bg-card p-3 text-left ring-1 ring-foreground/10',
+          'w-full rounded-xl bg-card p-5 text-left ring-1 ring-foreground/10',
           'transition-colors hover:bg-muted/40 active:bg-muted/60',
           'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
         )}
       >
         <div className="mb-1 flex items-center justify-between gap-1">
-          <span className="truncate text-xs font-medium text-card-foreground">
-            {series.label}
-          </span>
+          <span className="truncate text-base font-semibold text-card-foreground">{series.label}</span>
           <span className="flex shrink-0 items-center gap-1">
             {series.delta_30d !== null && (
-              <span
-                className={cn(
-                  'text-[10px] tabular-nums',
-                  polarityTone(series.delta_30d, series.good_direction),
-                )}
-              >
+              <span className={cn('text-sm tabular-nums', polarityTone(series.delta_30d, series.good_direction))}>
                 {series.delta_30d > 0 ? '+' : ''}
                 {series.delta_30d.toFixed(1)}
               </span>
@@ -70,33 +54,28 @@ export function SignalsTrendCard({ series }: Props) {
         <TrendSparkline points={series.points} />
         <div className="mt-1 flex items-baseline gap-2">
           <span className="text-sm font-semibold tabular-nums">{currentDisplay}</span>
-          <span className="text-xs text-muted-foreground">7d avg {avgDisplay}</span>
+          <span className="text-sm text-muted-foreground">7-day average {avgDisplay}</span>
         </div>
       </DialogTrigger>
 
-      <DialogContent className="max-w-sm">
+      <DialogContent className="max-w-lg">
         <DialogHeader>
           <DialogTitle>{series.label}</DialogTitle>
         </DialogHeader>
         <div className="mt-2" aria-label={`${series.label} trend chart`}>
           <TrendFullChart series={series} />
         </div>
-        <div className="flex flex-wrap gap-4 text-xs text-muted-foreground">
+        <div className="flex flex-wrap gap-4 text-sm text-muted-foreground">
           <span>
-            Current: <strong className="text-foreground">{currentDisplay}</strong>
+            Current <strong className="text-foreground">{currentDisplay}</strong>
           </span>
           <span>
-            7d avg: <strong className="text-foreground">{avgDisplay}</strong>
+            7-day average <strong className="text-foreground">{avgDisplay}</strong>
           </span>
           {series.delta_30d !== null && (
             <span>
-              30d delta:{' '}
-              <strong
-                className={cn(
-                  'text-foreground',
-                  polarityTone(series.delta_30d, series.good_direction),
-                )}
-              >
+              30-day change{' '}
+              <strong className={cn('text-foreground', polarityTone(series.delta_30d, series.good_direction))}>
                 {series.delta_30d > 0 ? '+' : ''}
                 {series.delta_30d.toFixed(2)}
               </strong>

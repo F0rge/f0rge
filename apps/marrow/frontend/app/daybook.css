@@ -1,0 +1,433 @@
+:root {
+  --title: var(--font-newsreader), Georgia, serif;
+  --body: var(--font-sans), system-ui, sans-serif;
+  --ink: var(--foreground);
+  --paper: var(--background);
+  --soft: var(--muted);
+  --sub: var(--muted-foreground);
+  --panel: var(--card);
+  --line: var(--border);
+  --blue: #1d40d9;
+  --on-blue: white;
+  --faint: #e4e9ff;
+  --active: #201f1b;
+  --active-text: white;
+  --danger: var(--destructive);
+  --wordmark: #211f1a;
+  --ring-outer: #211f1a;
+  --ring-inner: #204dff;
+  --ring-centre: #ed4d2c;
+  --gutter: 48px;
+}
+.dark {
+  --blue: #a7bdff;
+  --on-blue: #121626;
+  --faint: #293558;
+  --active: #f2efe9;
+  --active-text: #1b1916;
+  --wordmark: #f9f6ec;
+  --ring-outer: #fbfaf6;
+  --ring-inner: #7c9ff8;
+  --ring-centre: #ff784e;
+}
+body {
+  font: 450 15px/1.45 var(--body);
+  letter-spacing: -0.014em;
+  text-rendering: optimizeLegibility;
+}
+body button:enabled,
+body [role='button']:not([aria-disabled='true']) {
+  cursor: pointer;
+}
+body :focus-visible {
+  outline: 3px solid var(--blue);
+  outline-offset: 3px;
+}
+#content:focus {
+  outline: 0;
+}
+::selection {
+  color: var(--ink);
+  background: var(--faint);
+}
+.daybook-skip {
+  position: fixed;
+  left: 8px;
+  top: 8px;
+  z-index: 90;
+  transform: translateY(-160%);
+  background: var(--active);
+  color: var(--active-text);
+  padding: 10px 20px;
+  border-radius: 20px;
+}
+.daybook-skip:focus {
+  transform: none;
+}
+.page-shell,
+.daybook-header {
+  max-width: 1120px;
+  width: 100%;
+  margin-inline: auto;
+  padding-inline: var(--gutter);
+}
+.page-shell {
+  padding-block: 50px 72px;
+}
+.daybook-header,
+.page-shell.daybook-page {
+  max-width: 1260px;
+}
+.page-shell.daybook-page {
+  padding-top: 32px;
+}
+.page-heading,
+.auth-title {
+  font: 460 clamp(36px, 4vw, 54px)/1.12 var(--title);
+  letter-spacing: -0.035em;
+  text-wrap: pretty;
+}
+.page-heading-row .page-heading + p {
+  margin-top: 7px;
+}
+.daybook-header {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  min-height: calc(92px + env(safe-area-inset-top));
+  padding-top: env(safe-area-inset-top);
+}
+.daybook-header a,
+.daybook-tabs,
+.daybook-tools {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.daybook-header a {
+  border-radius: 100px;
+  min-height: 40px;
+  font-size: 14px;
+  font-weight: 540;
+  transition:
+    background 0.16s,
+    color 0.16s;
+}
+.daybook-header .brand-link {
+  justify-self: start;
+  margin-left: -4px;
+  min-height: 44px;
+}
+.brand-link svg {
+  width: 128px;
+  height: auto;
+}
+.daybook-header .lucide {
+  stroke-width: 1.75;
+}
+.daybook-tabs {
+  gap: 4px;
+}
+.daybook-tabs a {
+  color: var(--sub);
+  padding-inline: 18px;
+}
+.daybook-tabs svg {
+  display: none;
+}
+.daybook-tabs a:is(:hover, [aria-current]),
+.daybook-tools a:first-child:is(:hover, [aria-current]) {
+  background: var(--soft);
+  color: var(--ink);
+}
+.daybook-tools {
+  justify-self: end;
+  gap: 14px;
+}
+.daybook-tools a {
+  gap: 7px;
+  min-width: 40px;
+}
+.daybook-tools a:first-child {
+  padding-inline: 10px;
+}
+.daybook-tools a:last-child:is([aria-current], :hover) > :first-child {
+  outline: 2px solid currentColor;
+  outline-offset: 3px;
+}
+.auth-shell {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  padding: clamp(24px, 6vw, 72px) 24px;
+}
+.auth-panel {
+  max-width: 384px;
+  width: 100%;
+}
+.auth-panel h1 svg {
+  width: 168px;
+  height: auto;
+}
+.auth-panel form button[type='submit'] {
+  min-height: 48px;
+  border-radius: 99px;
+  background: var(--active);
+  color: var(--active-text);
+}
+.auth-panel label {
+  font-weight: 550;
+  margin-bottom: 6px;
+}
+.auth-panel :is(input, .mantine-PasswordInput-input) {
+  background-color: var(--panel);
+}
+[data-slot='dialog-title'],
+[data-slot='sheet-title'] {
+  font: 500 27px/1.16 var(--title);
+  letter-spacing: -0.03em;
+}
+[data-slot='dialog-content'],
+[data-slot='sheet-content'] {
+  color: var(--ink);
+  background: var(--panel);
+}
+[data-slot='dialog-content'] {
+  border-radius: 22px;
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
+}
+@media (min-width: 761px) and (max-width: 1040px) {
+  .daybook-tools a:first-child span {
+    display: none;
+  }
+  .daybook-tools a:first-child {
+    padding-inline: 4px;
+  }
+}
+@media (max-width: 1020px) {
+  :root {
+    --gutter: 30px;
+  }
+  .daybook-tabs a {
+    padding-inline: 14px;
+  }
+  .daybook-header {
+    min-height: calc(80px + env(safe-area-inset-top));
+  }
+  .page-shell.daybook-page {
+    padding-top: 18px;
+  }
+  .brand-link svg {
+    width: 116px;
+  }
+}
+@media (min-width: 761px) and (max-width: 830px) {
+  .daybook-tabs a {
+    padding-inline: 10px;
+  }
+}
+@media (max-width: 760px) {
+  :root {
+    --gutter: 20px;
+  }
+  .daybook-header {
+    min-height: calc(68px + env(safe-area-inset-top));
+    display: flex;
+    justify-content: space-between;
+  }
+  .brand-link svg {
+    width: 104px;
+  }
+  .daybook-tools {
+    gap: 6px;
+  }
+  .daybook-tools a:first-child {
+    padding-inline: 4px;
+  }
+  .daybook-tools a:first-child span {
+    display: none;
+  }
+  .daybook-tools a:last-child {
+    margin-right: -3px;
+  }
+  .daybook-tools a:last-child > :first-child {
+    width: 32px;
+    height: 32px;
+  }
+  .daybook-tabs {
+    position: fixed;
+    inset: auto 0 0;
+    z-index: 35;
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 0;
+    background: var(--paper);
+    box-shadow: 0 -1px var(--line);
+    padding: 5px 6px calc(5px + env(safe-area-inset-bottom));
+  }
+  .daybook-tabs[data-keyboard] {
+    display: none;
+  }
+  .daybook-tabs a {
+    padding: 0;
+    min-height: 54px;
+    font-size: 11px;
+    gap: 4px;
+    flex-direction: column;
+    border-radius: 12px;
+  }
+  .daybook-tabs a:is(:hover, [aria-current]) {
+    color: var(--blue);
+    background: transparent;
+  }
+  .daybook-tabs svg {
+    display: block;
+  }
+  .page-shell,
+  .page-shell.daybook-page {
+    padding-block: 12px calc(100px + env(safe-area-inset-bottom));
+  }
+  .page-heading-row {
+    margin-bottom: 20px;
+  }
+  :where(button, input, textarea, a, select) {
+    scroll-margin-block: 72px 100px;
+  }
+  input:is([type='text'], [type='password'], [type='email'], [type='search'], [type='number']),
+  textarea {
+    font-size: 16px;
+  }
+}
+@media (max-width: 382px) {
+  :root {
+    --gutter: 15px;
+  }
+  .daybook-tabs a {
+    font-size: 10px;
+  }
+}
+@keyframes reveal-page {
+  from {
+    opacity: 0.55;
+    translate: 0 4px;
+  }
+  to {
+    opacity: 1;
+    translate: 0 0;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .page-shell,
+  .auth-panel {
+    animation: reveal-page 0.18s ease-out;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+html[data-motion='reduce'] *,
+html[data-motion='reduce'] *::before,
+html[data-motion='reduce'] *::after {
+  animation: none !important;
+  transition: none !important;
+  scroll-behavior: auto !important;
+}
+.daybook-appearance h2 {
+  font: 620 20px/1.3 var(--body);
+  margin-bottom: 20px;
+  letter-spacing: -0.03em;
+}
+.daybook-appearance legend {
+  font-size: 15px;
+  font-weight: 550;
+  margin-bottom: 10px;
+}
+.appearance-theme {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  background: var(--soft);
+  border-radius: 14px;
+  padding: 4px;
+}
+.appearance-theme button {
+  height: 43px;
+  color: var(--sub);
+}
+.appearance-theme button[aria-pressed='true'] {
+  background: var(--active);
+  color: var(--active-text);
+}
+.daybook-appearance .motion-choice {
+  width: 100%;
+  height: 64px;
+  justify-content: space-between;
+  font-size: 15px;
+  padding: 0;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  margin-bottom: 28px;
+}
+.motion-choice span {
+  padding: 3px;
+  border-radius: 20px;
+  width: 42px;
+  background: var(--sub);
+}
+.motion-choice span:after {
+  content: '';
+  display: block;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--paper);
+  transition: transform 0.18s;
+}
+.motion-choice[aria-checked='true'] span {
+  background: var(--blue);
+}
+.motion-choice[aria-checked='true'] span:after {
+  transform: translateX(18px);
+}
+.appearance-textures {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(102px, 1fr));
+  gap: 15px 10px;
+}
+.appearance-textures button {
+  flex-direction: column;
+  height: auto;
+  padding: 3px;
+  white-space: normal;
+  font-size: 13px;
+}
+.appearance-textures button span {
+  display: flex;
+  align-items: end;
+  justify-content: end;
+  aspect-ratio: 1.55;
+  border-radius: 11px;
+  width: 100%;
+  padding: 6px;
+  background-size: 100% 100%;
+}
+.appearance-textures button[aria-pressed='true'] span {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+}
+.appearance-textures button span svg {
+  background: var(--active);
+  color: var(--active-text);
+  padding: 3px;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+}

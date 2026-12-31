@@ -1,13 +1,12 @@
 'use client'
 
 import Link from 'next/link'
-import { ArrowLeft } from 'lucide-react'
+import { useSearchParams } from 'next/navigation'
 import { toast } from 'sonner'
 import { TierBanner } from '@/components/customize/tier-banner'
 import { CatalogSection } from '@/components/customize/catalog-section'
-import { PageShell } from '@/components/layout/page-shell'
+import { CustomizeDetail } from '@/components/customize/customize-detail'
 import { FetchError } from '@f0rge/ui'
-import { PageHeader } from '@/components/layout/page-header'
 import {
   useSupplementCatalog,
   useUpdateSupplementCatalogItem,
@@ -21,18 +20,15 @@ import {
 } from '@/lib/api/hooks'
 
 export default function CatalogsClient() {
+  const param = useSearchParams().get('catalog')
+  const catalog = param === 'medications' || param === 'dietTags' ? param : 'supplements'
   const supplementsQuery = useSupplementCatalog(true)
   const medicationsQuery = useMedicationCatalog(true)
   const dietTagsQuery = useDietTagCatalog(true)
   const supplements = supplementsQuery.data ?? []
   const medications = medicationsQuery.data ?? []
   const dietTags = dietTagsQuery.data ?? []
-  const supplementsLoading = supplementsQuery.isLoading
-  const medicationsLoading = medicationsQuery.isLoading
-  const dietTagsLoading = dietTagsQuery.isLoading
-  const supplementsError = supplementsQuery.isError
-  const medicationsError = medicationsQuery.isError
-  const dietTagsError = dietTagsQuery.isError
+  const selected = { supplements: supplementsQuery, medications: medicationsQuery, dietTags: dietTagsQuery }[catalog]
   const { data: suggestions } = useCatalogSuggestions()
 
   const updateSupplement = useUpdateSupplementCatalogItem()
@@ -41,8 +37,6 @@ export default function CatalogsClient() {
   const addMedication = useAddMedicationCatalogItem()
   const updateDietTag = useUpdateDietTagCatalogItem()
 
-  const isLoading = supplementsLoading || medicationsLoading || dietTagsLoading
-  const hasError = supplementsError || medicationsError || dietTagsError
 
   function handleToggleSupplement(key: string, currentArchived: boolean) {
     updateSupplement.mutate(
@@ -99,75 +93,65 @@ export default function CatalogsClient() {
   const activeDietTags = dietTags.filter((d) => !d.archived).length
 
   return (
-    <PageShell>
-      <PageHeader
-        leading={
-          <Link
-            href="/customize"
-            className="inline-flex items-center gap-1 text-sm text-muted-foreground transition-colors hover:text-foreground"
-          >
-            <ArrowLeft className="size-4" />
-            Customize
-          </Link>
-        }
-        title="Catalogs"
-      />
+    <CustomizeDetail page="catalogs" section={catalog === 'dietTags' ? 'food' : catalog}>
 
       <TierBanner tier="catalog">
-        Pick which supplements, medications, and diet tags appear on your daily
-        check-in. Items can be archived (hidden from the picker) but not deleted —
-        your historical entries keep their tags.
+        Check an item to include it in your daily check-in. Unchecking it keeps past entries intact.
       </TierBanner>
 
-      {hasError ? (
-        <FetchError
-          message="Couldn't load catalogs."
-          onRetry={() => {
-            void supplementsQuery.refetch()
-            void medicationsQuery.refetch()
-            void dietTagsQuery.refetch()
-          }}
-        />
-      ) : isLoading ? (
+      <nav className="customize-tabs" aria-label="Catalog">
+        {Object.entries({ supplements: 'Supplements', medications: 'Medications', dietTags: 'Diet tags' }).map(([id, label]) => (
+          <Link
+            key={id}
+            href={`/customize/catalogs?catalog=${id}`}
+            aria-current={catalog === id ? 'page' : undefined}
+          >
+            {label}
+          </Link>
+        ))}
+      </nav>
+
+      {selected.isError ? (
+        <FetchError message="Could not load this catalog." onRetry={() => selected.refetch()} />
+      ) : selected.isLoading ? (
         <div className="mt-4 space-y-3">
           <div className="h-5 w-28 animate-pulse rounded bg-muted" />
           <div className="h-10 w-full animate-pulse rounded bg-muted" />
           <div className="h-5 w-28 animate-pulse rounded bg-muted" />
           <div className="h-10 w-full animate-pulse rounded bg-muted" />
         </div>
+      ) : catalog === 'supplements' ? (
+        <CatalogSection
+          key={catalog}
+          title="Supplements"
+          items={supplements}
+          suggestions={supplementSuggestions}
+          onToggleArchive={handleToggleSupplement}
+          onAddSuggestion={handleAddSupplement}
+          selectedCount={activeSupplements}
+          totalCount={supplements.length}
+        />
+      ) : catalog === 'medications' ? (
+        <CatalogSection
+          key={catalog}
+          title="Medications"
+          items={medications}
+          suggestions={medicationSuggestions}
+          onToggleArchive={handleToggleMedication}
+          onAddSuggestion={handleAddMedication}
+          selectedCount={activeMedications}
+          totalCount={medications.length}
+        />
       ) : (
-        <div className="mt-4 grid grid-cols-1 gap-6 lg:grid-cols-2">
-          <CatalogSection
-            title="Supplements"
-            items={supplements}
-            suggestions={supplementSuggestions}
-            onToggleArchive={handleToggleSupplement}
-            onAddSuggestion={handleAddSupplement}
-            selectedCount={activeSupplements}
-            totalCount={supplements.length}
-          />
-
-          <CatalogSection
-            title="Medications"
-            items={medications}
-            suggestions={medicationSuggestions}
-            onToggleArchive={handleToggleMedication}
-            onAddSuggestion={handleAddMedication}
-            selectedCount={activeMedications}
-            totalCount={medications.length}
-          />
-
-          <div className="lg:col-span-2">
-            <CatalogSection
-              title="Diet tags"
-              items={dietTags}
-              onToggleArchive={handleToggleDietTag}
-              selectedCount={activeDietTags}
-              totalCount={dietTags.length}
-            />
-          </div>
-        </div>
+        <CatalogSection
+          key={catalog}
+          title="Diet tags"
+          items={dietTags}
+          onToggleArchive={handleToggleDietTag}
+          selectedCount={activeDietTags}
+          totalCount={dietTags.length}
+        />
       )}
-    </PageShell>
+    </CustomizeDetail>
   )
 }

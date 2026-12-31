@@ -1,14 +1,15 @@
 'use client'
 
-import { Eye } from 'lucide-react'
 import { toast } from 'sonner'
-import { cn } from '@f0rge/ui'
+import { Button, FetchError } from '@f0rge/ui'
+import { Check } from 'lucide-react'
+import { ProfileMeals } from './hidden-meals-section'
 import { handleMutationError } from '@f0rge/ui/api'
 import { ScaleInput } from '@/components/checkin/scale-input'
 import { useDietTagCatalog } from '@/lib/api/hooks/catalogs'
 import { useUpdateProfileTagFilter, useUserSettings } from '@/lib/api/hooks/settings'
 import type { ProfileTagFilterMode } from '@/lib/api/types/settings'
-import { SettingsCard } from './settings-card'
+import { SettingsNext, SettingsSection } from './settings-section'
 
 const MODE_OPTIONS = [
   { value: 'off' as const, label: 'Off' },
@@ -18,13 +19,22 @@ const MODE_OPTIONS = [
 
 export function ProfileVisibilitySection() {
   const settings = useUserSettings()
-  const catalog = useDietTagCatalog()
+  const catalog = useDietTagCatalog(true)
   const updateFilter = useUpdateProfileTagFilter()
 
-  const mode = settings.data?.profile_tag_filter_mode ?? 'off'
-  const selected = settings.data?.profile_filter_tags ?? []
-  const tags = catalog.data ?? []
-  const disabled = mode === 'off'
+  if (settings.isError || catalog.isError) {
+    return <FetchError message="Could not load visibility settings." onRetry={() => {
+      void settings.refetch()
+      void catalog.refetch()
+    }} />
+  }
+  if (!settings.data || !catalog.data) return <div className="h-52 animate-pulse rounded-xl bg-muted" />
+
+  const draft = updateFilter.isPending ? updateFilter.variables : settings.data
+  const mode = draft.profile_tag_filter_mode
+  const selected = draft.profile_filter_tags
+  const tags = catalog.data.filter((tag) => !tag.archived || selected.includes(tag.key))
+  const archived = tags.filter((tag) => tag.archived)
 
   const persist = async (nextMode: ProfileTagFilterMode, nextTags: string[]) => {
     try {
@@ -40,12 +50,7 @@ export function ProfileVisibilitySection() {
 
   const handleModeChange = (value: number | string) => {
     const next = value as ProfileTagFilterMode
-    if (next === mode) return
-    // Show only with no tags matches nothing; the server treats that as off.
-    // Persist anyway so the control doesn't dead-click — just say why.
-    if (next === 'show_only' && selected.length === 0) {
-      toast.info('Pick at least one tag for "Show only" to filter anything.')
-    }
+    if (next === mode || updateFilter.isPending) return
     void persist(next, selected)
   }
 
@@ -57,39 +62,42 @@ export function ProfileVisibilitySection() {
   }
 
   return (
-    <SettingsCard icon={Eye} iconClassName="text-muted-foreground" title="Profile visibility">
-      <p className="text-sm text-muted-foreground">
-        Automatically filter your profile meal grids by diet tag. Hide removes matching meals;
-        Show only keeps nothing but matches. Check-ins always show every meal.
-      </p>
-      <ScaleInput
-        label="Rule"
-        description="Applies to both My meals and Shared with me."
-        options={MODE_OPTIONS}
-        value={mode}
-        onChange={handleModeChange}
-      />
-      <div className={cn(disabled && 'opacity-50')}>
-        <p className="text-sm font-semibold">Tags</p>
-        {tags.length === 0 ? (
-          <p className="mt-1 text-xs text-muted-foreground">No diet tags in your catalog yet.</p>
-        ) : (
-          <div className="mt-1">
+    <>
+      <SettingsSection>
+        <p>Filter meals on your profile by diet tag. Your check-ins keep every meal.</p>
+        <ScaleInput label="Rule" options={MODE_OPTIONS} value={mode} onChange={handleModeChange} />
+        {mode !== 'off' && (tags.length ? (
+          <div className="profile-tags flex flex-wrap gap-2" role="group" aria-label="Diet tags">
             {tags.map((tag) => (
-              <label key={tag.key} className="flex cursor-pointer items-center gap-3 py-1.5">
-                <input
-                  type="checkbox"
-                  checked={selected.includes(tag.key)}
-                  onChange={() => toggleTag(tag.key)}
-                  disabled={disabled || updateFilter.isPending}
-                  className="size-4 shrink-0 accent-primary"
-                />
-                <span className="text-sm">{tag.label}</span>
-              </label>
+              <Button
+                variant="ghost"
+                key={tag.key}
+                type="button"
+                aria-pressed={selected.includes(tag.key)}
+                onClick={() => toggleTag(tag.key)}
+                disabled={updateFilter.isPending}
+              >
+                <Check size={15} aria-hidden />{tag.label}
+              </Button>
             ))}
           </div>
+        ) : <SettingsNext href="/customize/catalogs?catalog=dietTags">Choose tags in Customize</SettingsNext>)}
+        {mode !== 'off' && !selected.length && (
+          <p role="status" className="text-sm text-muted-foreground">
+            Choose at least one tag to start filtering your meals.
+          </p>
         )}
-      </div>
-    </SettingsCard>
+        {mode !== 'off' && archived.length > 0 && (
+          <p className="text-sm text-muted-foreground">
+            This rule still uses archived tags ({archived.map((tag) => tag.label).join(', ')}).
+          </p>
+        )}
+      </SettingsSection>
+      <SettingsSection title="Profile preview">
+        <ProfileMeals />
+        <SettingsNext href="/profile">View profile</SettingsNext>
+        <SettingsNext href="/settings?panel=hidden">Hidden meals</SettingsNext>
+      </SettingsSection>
+    </>
   )
 }

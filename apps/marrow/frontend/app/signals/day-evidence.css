@@ -1,0 +1,65 @@
+.signals-ink .evidence-nav,.signals-ink .observed-day dl>div,.signals-ink .wellbeing-answer,.signals-ink .earlier-label{display:flex;align-items:center;justify-content:space-between;gap:14px}
+.signals-ink .evidence-nav{border-block:1px solid var(--line);padding:16px 0;margin-bottom:32px}
+.signals-ink .evidence-nav h2{font-family:var(--body);font-size:19px;letter-spacing:-.022em;font-weight:580}
+.signals-ink .evidence-nav .date-arrows{gap:4px}
+.signals-ink .evidence-nav .date-arrows .soft-link{margin-right:12px;color:var(--blue)}
+.signals-ink .evidence-calendar{position:relative;display:grid;place-items:center;overflow:hidden;border-radius:50%;height:40px;width:40px}
+.signals-ink .evidence-calendar input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
+.signals-ink .evidence-calendar input::-webkit-calendar-picker-indicator{position:absolute;inset:0;width:100%;height:100%;cursor:pointer}
+.signals-ink .evidence-calendar:focus-within{outline:2px solid var(--blue)}
+.signals-ink .evidence-calendar:hover{background:var(--soft)}
+.signals-ink .day-evidence-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.58fr);gap:clamp(35px,6.6vw,104px);align-items:start;overflow-wrap:anywhere}
+.signals-ink .observed-day{padding:clamp(18px,2.1vw,30px);border-radius:24px;background:var(--soft);position:sticky;top:24px}
+.signals-ink .observed-day:has(.observed-note,.observed-times){position:static}
+.signals-ink .wellbeing-answer{justify-content:flex-start;gap:20px;margin-bottom:26px}
+.signals-ink .wellbeing-answer .horizon{color:var(--blue);width:74px;height:53px;align-self:center}
+.signals-ink .wellbeing-answer span{font-size:14px;color:var(--sub)}
+.signals-ink .wellbeing-answer h3{margin-top:5px;font-size:clamp(29px,3vw,40px);line-height:1}
+.signals-ink .observed-day dl{margin-bottom:5px}
+.signals-ink .observed-day dl>div{border-top:1px solid var(--line);padding-block:12px}
+.signals-ink .observed-day dd,.signals-ink .earlier-label strong{font-weight:600}
+.signals-ink .observed-day dd{text-align:right}
+.signals-ink .observed-note,.signals-ink .observed-times,.signals-ink .missing-prior{padding:14px 0 5px;border-top:1px solid var(--line);font-size:14px;line-height:1.55;white-space:pre-line}
+.signals-ink .observed-day .soft-link,.signals-ink .antecedents .soft-link{color:var(--blue)}
+.signals-ink .antecedents h3{font-size:clamp(32px,3.55vw,47px);letter-spacing:-.043em}
+.signals-ink .antecedents h4{margin:28px 0 8px;font-size:14px;font-weight:520;color:var(--sub)}
+.signals-ink .antecedents .definition{margin-top:8px;line-height:1.48}
+.signals-ink .earlier-row{width:100%;display:flex;align-items:center;border-radius:0;justify-content:space-between;gap:16px;text-align:left;min-height:56px;padding-block:16px;border-top:1px solid var(--line);line-height:1.4}
+.signals-ink .earlier-row>span{display:grid;flex:1;gap:5px;min-width:0}
+.signals-ink .earlier-label{font-size:16px}
+.signals-ink .earlier-label span{text-align:right}
+.signals-ink .earlier-row>svg{color:var(--sub)}
+.signals-ink .earlier-row small{color:var(--sub);font-size:14px;line-height:1.55}
+.signals-ink .earlier-row small b{color:var(--ink);font-weight:570;white-space:nowrap;margin-left:4px}
+.signals-ink .earlier-row:hover .earlier-label,.signals-ink .earlier-row:hover svg{color:var(--blue)}
+.signals-ink .antecedents .diet-disclosure{border-top:1px solid var(--line)}
+.signals-ink .antecedents .diet-disclosure[aria-expanded=true] svg{transform:rotate(90deg)}
+.signals-ink .antecedents .day-limits{margin-top:20px;font-size:14px}
+@media(max-width:730px){
+ .signals-ink .evidence-nav{padding:10px 0;margin-bottom:20px;gap:6px;flex-wrap:wrap}
+ .signals-ink .evidence-nav h2{font-size:16px}
+ .signals-ink .evidence-nav .date-arrows{gap:1px}
+ .signals-ink .evidence-nav .date-arrows .soft-link{margin-right:5px;min-height:36px;font-size:13px}
+ .signals-ink .evidence-calendar{height:36px;width:36px}
+ .signals-ink .day-evidence-grid{grid-template-columns:minmax(0,1fr);gap:24px}
+ .signals-ink .observed-day{position:static;display:block;padding:18px 19px 9px;border-radius:18px}
+ .signals-ink .wellbeing-answer{gap:12px;margin-bottom:17px}
+ .signals-ink .wellbeing-answer .horizon{width:56px;height:40px}
+ .signals-ink .wellbeing-answer span{font-size:13px}
+ .signals-ink .wellbeing-answer h3{font-size:30px}
+ .signals-ink .observed-day dl>div{padding-block:9px;font-size:14px}
+ .signals-ink .observed-day dl{margin-bottom:0}
+ .signals-ink .earlier-label{font-size:15px}
+ .signals-ink .antecedents h4{margin-top:22px}
+ .signals-ink .earlier-row small{font-size:13px}
+}
+@media(max-width:405px){
+ .signals-ink .evidence-nav h2{font-size:15px}
+ .signals-ink .evidence-nav:has(.soft-link){display:grid;grid-template-columns:1fr auto;justify-content:space-between}
+ .signals-ink .evidence-nav:has(.soft-link) h2{line-height:1.35;text-wrap:balance}
+ .signals-ink .evidence-nav .date-arrows .soft-link{margin-right:2px;color:var(--blue)}
+}
+@media(max-width:350px){
+ .signals-ink .evidence-nav h2{font-size:14px}
+ .signals-ink .evidence-nav .date-arrows button,.signals-ink .evidence-nav .evidence-calendar{min-width:32px;width:32px}
+}

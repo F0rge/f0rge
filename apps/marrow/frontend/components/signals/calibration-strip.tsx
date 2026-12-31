@@ -1,15 +1,8 @@
 'use client'
 
-import {
-  LineChart,
-  Line,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from 'recharts'
+import { LineChart, Line, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import type { TodayCalibrationPoint } from '@/lib/api/types/signals'
-import { chartStroke } from '@/lib/ui/status'
+import { shortDay } from '@/lib/signals/calendar'
 import { SignalsChartTooltip, chartAxisTick } from './chart-tooltip'
 
 interface Props {
@@ -18,7 +11,7 @@ interface Props {
 
 export function CalibrationStrip({ series }: Props) {
   const data = series.map((p) => ({
-    date: p.date.slice(5),
+    date: shortDay(p.date),
     predicted: p.predicted,
     actual: p.actual,
   }))
@@ -26,21 +19,17 @@ export function CalibrationStrip({ series }: Props) {
   if (data.length < 2) {
     return (
       <section aria-label="Calibration: predicted versus logged">
-        <h2 className="mb-1 text-sm font-semibold uppercase tracking-wide text-muted-foreground">
-          Calibration
-        </h2>
-        <p className="mb-2 text-xs text-muted-foreground">Predicted vs logged</p>
+        <h2 className="mb-1 text-sm font-semibold uppercase tracking-wide text-muted-foreground">Calibration</h2>
+        <p className="mb-2 text-xs text-muted-foreground">Predicted (dashed) and logged (solid)</p>
         <p className="text-sm text-muted-foreground">Not enough calibration history.</p>
       </section>
     )
   }
 
   return (
-      <section aria-label="Calibration: predicted versus logged">
-      <h2 className="mb-1 text-sm font-semibold uppercase tracking-wide text-muted-foreground">
-        Calibration
-      </h2>
-      <p className="mb-2 text-xs text-muted-foreground">Predicted vs logged</p>
+    <section aria-label="Calibration: predicted versus logged">
+      <h2 className="mb-1 text-sm font-semibold uppercase tracking-wide text-muted-foreground">Calibration</h2>
+      <p className="mb-2 text-xs text-muted-foreground">Predicted (dashed) and logged (solid)</p>
       <div className="rounded-xl bg-card p-3 ring-1 ring-foreground/10">
         <ResponsiveContainer width="100%" height={120}>
           <LineChart data={data} margin={{ top: 4, right: 4, left: 0, bottom: 0 }}>
@@ -48,17 +37,20 @@ export function CalibrationStrip({ series }: Props) {
             <YAxis tick={chartAxisTick} />
             <Tooltip content={<SignalsChartTooltip />} />
             <Line
-              type="monotone"
+              type="linear"
+              isAnimationActive={false}
               dataKey="predicted"
-              stroke={chartStroke[1]}
+              stroke="var(--sub)"
+              strokeDasharray="4 3"
               strokeWidth={1.5}
               dot={false}
               name="Predicted"
             />
             <Line
-              type="monotone"
+              type="linear"
+              isAnimationActive={false}
               dataKey="actual"
-              stroke={chartStroke.ok}
+              stroke="var(--blue)"
               strokeWidth={1.5}
               dot={false}
               name="Actual"

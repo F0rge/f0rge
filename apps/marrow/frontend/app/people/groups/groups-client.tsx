@@ -2,12 +2,12 @@
 
 import { useState } from 'react'
 import Link from 'next/link'
-import { ArrowLeft, UsersRound } from 'lucide-react'
-import { Badge, Button, Card } from '@f0rge/ui'
+import { ChevronRight } from 'lucide-react'
+import { Badge, Button } from '@f0rge/ui'
 import { TextInput, useForm } from '@f0rge/ui/forms'
 import { FetchError } from '@f0rge/ui'
-import { PageHeader } from '@/components/layout/page-header'
-import { PageShell } from '@/components/layout/page-shell'
+import { SettingsSection } from '@/components/settings/settings-section'
+import { SettingsDetail } from '@/components/settings/settings-detail'
 import {
   useAcceptGroupInvite,
   useCreateGroup,
@@ -25,7 +25,7 @@ export default function GroupsClient() {
   const declineInvite = useDeclineGroupInvite()
   const [error, setError] = useState<string | null>(null)
   const form = useForm({
-    mode: 'uncontrolled',
+    mode: 'controlled',
     initialValues: { name: '' },
     validate: {
       name: (value) => (value.trim() ? null : 'Group name is required'),
@@ -66,53 +66,34 @@ export default function GroupsClient() {
   const joined = items.filter((g) => g.my_status === 'joined')
 
   return (
-    <PageShell>
-      <PageHeader
-        leading={
-          <Link
-            href="/people"
-            className="inline-flex items-center gap-1 text-sm text-muted-foreground transition-colors hover:text-foreground"
-          >
-            <ArrowLeft className="size-4" />
-            Back
-          </Link>
-        }
-        title={
-          <div className="flex items-center gap-2">
-            <UsersRound className="size-5 text-muted-foreground" />
-            <h1 className="text-xl font-semibold tracking-tight">Groups</h1>
-          </div>
-        }
-        subtitle="Organize connected people into named groups."
-      />
-
-      <Card className="space-y-3 p-4">
-        <form onSubmit={onCreate} className="flex gap-2">
+    <SettingsDetail title="Groups">
+      <SettingsSection>
+        <form onSubmit={onCreate} className="grid gap-3">
           <TextInput
             key={form.key('name')}
             label="Create a group"
-            placeholder="our family"
+            placeholder="Book club"
             maxLength={60}
             className="flex-1"
             {...form.getInputProps('name')}
           />
           <Button
             type="submit"
-            disabled={createGroup.isPending || !form.getValues().name.trim()}
-            className="self-end"
+            disabled={createGroup.isPending || !form.values.name.trim()}
+            className="justify-self-start"
           >
-            Create
+            {createGroup.isPending ? 'Creating…' : 'Create group'}
           </Button>
         </form>
-        {error && <p className="text-sm text-destructive">{error}</p>}
-      </Card>
+        {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+      </SettingsSection>
 
       {groups.isError && (
         <FetchError message="Could not load groups." onRetry={() => groups.refetch()} />
       )}
 
       {invited.length > 0 && (
-        <Section title="Invitations">
+        <SettingsSection title="Invitations">
           {invited.map((group) => (
             <GroupRow
               key={group.id}
@@ -122,15 +103,16 @@ export default function GroupsClient() {
                   <Button
                     size="sm"
                     onClick={() => onAccept(group.id)}
-                    disabled={acceptInvite.isPending}
+                    variant="outline"
+                    disabled={acceptInvite.isPending || declineInvite.isPending}
                   >
                     Accept
                   </Button>
                   <Button
                     size="sm"
-                    variant="outline"
+                    variant="ghost"
                     onClick={() => onDecline(group.id)}
-                    disabled={declineInvite.isPending}
+                    disabled={acceptInvite.isPending || declineInvite.isPending}
                   >
                     Decline
                   </Button>
@@ -138,30 +120,21 @@ export default function GroupsClient() {
               }
             />
           ))}
-        </Section>
+        </SettingsSection>
       )}
 
-      <Section title="Your groups">
+      <SettingsSection title="Your groups">
         {groups.isLoading && (
-          <p className="text-sm text-muted-foreground">Loading groups...</p>
+          <p className="text-sm text-muted-foreground">Loading groups…</p>
         )}
-        {!groups.isLoading && joined.length === 0 && (
+        {!groups.isError && !groups.isLoading && joined.length === 0 && (
           <p className="text-sm text-muted-foreground">No groups yet.</p>
         )}
         {joined.map((group) => (
           <GroupRow key={group.id} group={group} href={`/people/groups/${group.id}`} />
         ))}
-      </Section>
-    </PageShell>
-  )
-}
-
-function Section({ title, children }: { title: string; children: React.ReactNode }) {
-  return (
-    <section className="mt-6 space-y-3">
-      <h2 className="text-sm font-semibold">{title}</h2>
-      <Card className="space-y-2 p-3">{children}</Card>
-    </section>
+      </SettingsSection>
+    </SettingsDetail>
   )
 }
 
@@ -175,7 +148,7 @@ function GroupRow({
   actions?: React.ReactNode
 }) {
   const inner = (
-    <div className="flex items-center gap-3 rounded-lg border border-muted px-3 py-2">
+    <div className="people-row">
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-2">
           <p className="text-sm font-medium">{group.name}</p>
@@ -185,6 +158,7 @@ function GroupRow({
           {group.member_count} member{group.member_count === 1 ? '' : 's'} · @{group.owner.handle}
         </p>
       </div>
+      {href && <ChevronRight className="size-4 text-muted-foreground" aria-hidden />}
       {actions && <div className="flex shrink-0 gap-2">{actions}</div>}
     </div>
   )

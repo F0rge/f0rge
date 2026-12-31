@@ -2,7 +2,8 @@
 
 import { useMemo, useState } from 'react'
 import { TagPeoplePicker, type RecentTagHandle } from '@/components/checkin/tag-people-picker'
-import { PeerAvatar } from '@/components/people/peer-avatar'
+import { ChevronDown } from 'lucide-react'
+import styles from './meal-logging.module.css'
 import { useAddPhotoTags, usePhotoTags } from '@/lib/api/hooks/photos'
 import {
   useCancelMealTag,
@@ -18,6 +19,7 @@ interface MealCompanionsSectionProps {
   photo: Photo
   /** Compact row for meal card thumbnails; full editor in photo overlay. */
   variant?: 'compact' | 'editor'
+  hasUnsavedChanges?: boolean
 }
 
 function formatWithLine(handles: string[]): string {
@@ -27,7 +29,7 @@ function formatWithLine(handles: string[]): string {
   return `@${handles.slice(0, -1).join(', @')}, and @${handles[handles.length - 1]}`
 }
 
-export function MealCompanionsSection({ photo, variant = 'editor' }: MealCompanionsSectionProps) {
+export function MealCompanionsSection({ photo, variant = 'editor', hasUnsavedChanges }: MealCompanionsSectionProps) {
   const isSharedCopy = photo.source_photo_id != null || Boolean(photo.tagged_by_handle)
   const tags = usePhotoTags(photo.id, !isSharedCopy)
   const connections = useConnections()
@@ -41,8 +43,8 @@ export function MealCompanionsSection({ photo, variant = 'editor' }: MealCompani
   const taggedHandles = useMemo(() => {
     const fromApi = tags.data?.tags.map((t) => t.user.handle).filter(Boolean) ?? []
     const fromEntry = photo.tagged_with_handles ?? []
-    return fromApi.length > 0 ? fromApi : fromEntry
-  }, [photo.tagged_with_handles, tags.data?.tags])
+    return tags.data ? fromApi : fromEntry
+  }, [photo.tagged_with_handles, tags.data])
 
   const acceptedConnections = connections.data?.accepted ?? []
 
@@ -119,46 +121,18 @@ export function MealCompanionsSection({ photo, variant = 'editor' }: MealCompani
   const taggedTags = tags.data?.tags ?? []
   const isBusy = addTags.isPending || cancelTag.isPending
 
-  return (
-    <div className="space-y-3 rounded-lg border border-border bg-muted/30 p-3">
-      <div>
-        <p className="text-xs font-medium text-muted-foreground">With</p>
-        {taggedHandles.length > 0 ? (
-          <div className="mt-2 flex flex-wrap gap-1.5">
-            {taggedTags.length > 0
-              ? taggedTags.map((tag) => (
-                  <span
-                    key={tag.id}
-                    className="inline-flex items-center gap-1 rounded-full border border-border bg-background px-2 py-0.5 text-xs font-medium"
-                  >
-                    <PeerAvatar
-                      handle={tag.user.handle}
-                      avatarDefaultIndex={tag.user.avatar_default_index}
-                      hasCustomAvatar={tag.user.has_custom_avatar}
-                      size="sm"
-                      className="size-4"
-                    />
-                    @{tag.user.handle}
-                  </span>
-                ))
-              : taggedHandles.map((handle) => (
-                  <span
-                    key={handle}
-                    className="inline-flex items-center rounded-full border border-border bg-background px-2 py-0.5 text-xs font-medium"
-                  >
-                    @{handle}
-                  </span>
-                ))}
-          </div>
-        ) : (
-          <p className="mt-1 text-xs text-muted-foreground">Just you — tag connected people below.</p>
-        )}
-        {photo.tagged_by_handle && (
-          <p className="mt-1 text-xs text-muted-foreground">Shared from @{photo.tagged_by_handle}</p>
-        )}
-      </div>
+  if (isSharedCopy) {
+    return photo.tagged_by_handle && <p className={styles.support}>Tagged by @{photo.tagged_by_handle}</p>
+  }
+  if (!canTag) return taggedHandles.length ? <p className={styles.support}>With {formatWithLine(taggedHandles)}</p> : null
 
-      {canTag && (
+  return (
+    <details className={styles.disclosure}>
+      <summary>With <small>{formatWithLine(taggedHandles) || 'Tag people'}</small><ChevronDown size={16} /></summary>
+      <div className={styles.group}>
+        <p className={styles.support}>{hasUnsavedChanges
+          ? 'Save changes before tagging anyone.'
+          : 'Tagging shares this meal with the selected people.'}</p>
         <TagPeoplePicker
           mode="remote"
           connections={acceptedConnections}
@@ -168,11 +142,12 @@ export function MealCompanionsSection({ photo, variant = 'editor' }: MealCompani
           onAddHandle={(handle) => void onAddHandle(handle)}
           onRemoveTag={(tagId) => void onRemoveTag(tagId)}
           onAddGroup={(groupId) => void onAddGroup(groupId)}
-          disabled={isBusy}
+          disabled={hasUnsavedChanges || isBusy || tags.isPending || tags.isError}
           busyHandle={busyHandle}
           busyGroupId={busyGroupId}
         />
-      )}
-    </div>
+        {tags.isError && <p role="alert" className={styles.error}>Couldn’t load the people tagged on this meal.</p>}
+      </div>
+    </details>
   )
 }

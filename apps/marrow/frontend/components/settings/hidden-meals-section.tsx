@@ -1,49 +1,61 @@
 'use client'
 
-import { EyeOff, Loader2 } from 'lucide-react'
+import { useState } from 'react'
+import { Loader2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button, FetchError } from '@f0rge/ui'
 import { handleMutationError } from '@f0rge/ui/api'
-import { mealDay } from '@/components/profile/meal-grids'
+import { mealStamp } from '@/components/profile/meal-tiles'
 import { MealIconThumb, photoHasImage, photoThumbSrc } from '@/components/checkin/meal-icon-thumb'
 import { useUpdatePhotoVisibility } from '@/lib/api/hooks/entries'
-import { usePhotos } from '@/lib/api/hooks/photos'
-import { SettingsCard } from './settings-card'
+import { PHOTO_LIST_PAGE_SIZE, usePhotos } from '@/lib/api/hooks/photos'
+import { SettingsNext, SettingsSection } from './settings-section'
 
 export function HiddenMealsSection() {
-  const photos = usePhotos('all', { visibility: 'hidden' })
+  return (
+    <SettingsSection>
+      <p>Restore individual meals to your profile. Your diet tag rule still applies.</p>
+      <ProfileMeals hidden />
+      <SettingsNext href="/settings?panel=visibility">Profile visibility</SettingsNext>
+    </SettingsSection>
+  )
+}
+
+export function ProfileMeals({ hidden = false }: { hidden?: boolean }) {
+  const [limit, setLimit] = useState(5)
+  const photos = usePhotos('all', {
+    visibility: hidden ? 'hidden' : 'visible',
+    limit: limit < PHOTO_LIST_PAGE_SIZE ? limit + 1 : undefined,
+  })
   const updateVisibility = useUpdatePhotoVisibility()
 
-  const unhide = async (photoId: number) => {
+  const toggle = async (photoId: number) => {
     try {
-      await updateVisibility.mutateAsync({ photoId, hidden: false })
-      toast.success('Meal restored to your profile')
+      await updateVisibility.mutateAsync({ photoId, hidden: !hidden })
+      toast.success(hidden ? 'Manual hide removed. Your tag rule still applies.' : 'Meal hidden from your profile')
     } catch (err) {
-      handleMutationError(err, 'Could not unhide meal')
+      handleMutationError(err, 'Could not change meal visibility')
     }
   }
 
   const items = photos.data ?? []
 
   return (
-    <SettingsCard icon={EyeOff} iconClassName="text-muted-foreground" title="Hidden meals">
-      <p className="text-sm text-muted-foreground">
-        Meals you removed from your profile grids. They stay visible in your check-ins.
-      </p>
+    <>
       {photos.isLoading ? (
         <div className="flex items-center justify-center py-4 text-muted-foreground">
           <Loader2 className="size-4 animate-spin" />
         </div>
       ) : photos.isError ? (
-        <FetchError message="Failed to load hidden meals." onRetry={() => photos.refetch()} />
+        <FetchError message="Could not load meals." onRetry={() => photos.refetch()} />
       ) : items.length === 0 ? (
-        <p className="text-sm text-muted-foreground">No hidden meals.</p>
+        <p className="text-sm text-muted-foreground">{hidden ? 'No hidden meals.' : 'No meals to show.'}</p>
       ) : (
         <ul className="divide-y divide-border">
-          {items.map((photo) => {
+          {items.slice(0, limit).map((photo) => {
             // `||` on purpose: a cleared label is '' and must fall through.
             const name = photo.label || photo.dish_name || 'Meal'
-            const when = mealDay(photo.meal_time ?? photo.created_at)
+            const when = mealStamp(photo)
             return (
               <li key={photo.id} className="flex items-center gap-3 py-2.5">
                 {photoHasImage(photo) ? (
@@ -67,16 +79,20 @@ export function HiddenMealsSection() {
                 <Button
                   variant="outline"
                   size="sm"
-                  onClick={() => void unhide(photo.id)}
+                  aria-label={`${hidden ? 'Unhide' : 'Hide'} ${name} ${when}`}
+                  onClick={() => void toggle(photo.id)}
                   disabled={updateVisibility.isPending}
                 >
-                  Unhide
+                  {hidden ? 'Unhide' : 'Hide'}
                 </Button>
               </li>
             )
           })}
         </ul>
       )}
-    </SettingsCard>
+      {items.length > limit && (
+        <Button type="button" variant="outline" onClick={() => setLimit(limit + 10)}>Show more</Button>
+      )}
+    </>
   )
 }

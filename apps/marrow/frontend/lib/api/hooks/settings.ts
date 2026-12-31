@@ -60,10 +60,12 @@ export function useUpdateProfileTagFilter() {
   return useMutation({
     mutationFn: (data: ProfileTagFilterUpdate) =>
       apiPut('/settings/profile-tag-filter', data) as Promise<UserSettings>,
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['settings'] })
-      // The profile feed is filtered by this rule server-side.
-      queryClient.invalidateQueries({ queryKey: ['photos'] })
+    onSuccess: async () => {
+      // Keep the controls disabled until the next edit can see the saved selection.
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['settings'] }),
+        queryClient.invalidateQueries({ queryKey: ['photos'] }),
+      ])
     },
   })
 }

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import datetime
 import uuid
+from typing import Optional
 
 from sqlalchemy import (
     Boolean,
@@ -21,6 +22,8 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.database import Base
 from app.models.user import default_user_id
 
+CURRENT_SCHEMA_VERSION = 5
+
 
 class Entry(Base):
     __tablename__ = "entries"
@@ -37,7 +40,9 @@ class Entry(Base):
         default=default_user_id,
     )
     date: Mapped[datetime.date] = mapped_column(Date, nullable=False)
-    schema_version: Mapped[int] = mapped_column(Integer, nullable=False, default=4)
+    schema_version: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=CURRENT_SCHEMA_VERSION
+    )
     entry_time: Mapped[datetime.datetime | None] = mapped_column(DateTime, nullable=True)
     period_of_day: Mapped[str | None] = mapped_column(String, nullable=True)
     overall: Mapped[int | None] = mapped_column(Integer, nullable=True)
@@ -57,6 +62,9 @@ class Entry(Base):
     diet_risk: Mapped[str] = mapped_column(String, nullable=False)
     supplements: Mapped[str] = mapped_column(String, nullable=False)
     sick: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    # Unanswered daybook questions stay NULL, distinct from an explicit no.
+    flare: Mapped[Optional[bool]] = mapped_column(Boolean, nullable=True)
+    meals_complete: Mapped[Optional[bool]] = mapped_column(Boolean, nullable=True)
     hot_shower: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     alcohol_units: Mapped[int | None] = mapped_column(Integer, nullable=True)
     caffeine_servings: Mapped[int | None] = mapped_column(Integer, nullable=True)

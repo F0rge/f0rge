@@ -2,14 +2,14 @@ from __future__ import annotations
 
 import asyncio
 import datetime
-from typing import Optional
+from typing import Optional, Union
 
 from botocore.exceptions import BotoCoreError, ClientError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.crud.base import unit_of_work
 from app.crud.meals import MealCRUD
 from app.crud.photo_analysis import PhotoAnalysisCRUD
-from app.crud.photo_ingredient import PhotoIngredientCRUD
 from app.crud.photos import PhotoCRUD
 from app.crud.platform_meals import PlatformMealCRUD
 from app.cache.invalidation import invalidate_user_insights_cache
@@ -19,15 +19,32 @@ from app.models.meal import Meal
 from app.models.photo import Photo
 from app.models.photo_analysis import PhotoAnalysis
 from app.models.photo_ingredient import PhotoIngredient
-from app.schemas.meal import PlatformMealResponse, RecentMealResponse
+from app.models.platform_meal import PlatformMeal
+from app.schemas.meal import MealManualCreate, PlatformMealResponse, RecentMealResponse
 from app.schemas.photo import PhotoResponse
 from app.services.diet_flags import compute_signal_from_analyses, flags_from_dietary_ingredients
 from app.services.entries import _photo_response, get_or_create_entry
 from app.services.ingredient_lookup import IngredientLookupService
+from app.services.ingredient_matching import CatalogEntry
+from app.services.ingredient_resolver import IngredientResolver, dedupe_names
 from app.services.photo_storage import delete_photo, photo_exists, read_photo, save_photo
 from app.services.photos import next_photo_filename
 from app.services.weather import attach_weather_for_date
 from f0rge_db.tenant import current_user_id
+
+
+def apply_ingredient_match(
+    ingredient: PhotoIngredient, match: Optional[Union[DietaryIngredient, CatalogEntry]]
+) -> None:
+    """Replace the entire catalogue snapshot. An unknown food inherits no flags."""
+    ingredient.canonical_name = match.canonical_name if match else None
+    ingredient.histamine_score = match.histamine_score if match else None
+    ingredient.fodmap_oligos = match.fodmap_oligos if match else None
+    ingredient.fodmap_fructose = match.fodmap_fructose if match else None
+    ingredient.fodmap_polyols = match.fodmap_polyols if match else None
+    ingredient.fodmap_lactose = match.fodmap_lactose if match else None
+    ingredient.contains_gluten = match.contains_gluten if match else None
+    ingredient.contains_dairy = match.contains_dairy if match else None
 
 
 async def _readable_source_bytes(filename: Optional[str], user_id: str) -> Optional[bytes]:
@@ -51,7 +68,7 @@ async def _readable_source_bytes(filename: Optional[str], user_id: str) -> Optio
 
 
 class MealService:
-    """Re-log a previously-analyzed meal without re-shooting or re-running the AI.
+    """Log manual, library and previous meals without running image analysis.
 
     ``clone`` copies a confirmed meal onto a target day as a **new** canonical
     meal (decoupled from the source), with analysis pre-``confirmed``.
@@ -62,7 +79,6 @@ class MealService:
         self.photo_crud = PhotoCRUD(db)
         self.meal_crud = MealCRUD(db)
         self.analysis_crud = PhotoAnalysisCRUD(db)
-        self.ingredient_crud = PhotoIngredientCRUD(db)
         self.platform_crud = PlatformMealCRUD(db)
         self.lookup = IngredientLookupService(db)
 
@@ -190,69 +206,109 @@ class MealService:
         if platform is None:
             raise NotFoundError(f"Platform meal {platform_meal_id} not found")
 
+        return await self._log_without_image(
+            target_date,
+            name=platform.name,
+            meal_time=meal_time,
+            ingredients=[
+                self._ingredient(
+                    item.canonical_name,
+                    await self.lookup.lookup(item.canonical_name),
+                    user_edited=False,
+                )
+                for item in platform.ingredients
+            ],
+            platform=platform,
+        )
+
+    async def log_manual(self, target_date: datetime.date, body: MealManualCreate) -> PhotoResponse:
+        ingredients = []
+        if body.ingredients:
+            # Fuzzy suggestions must never attach another food's dietary flags.
+            names, _ = dedupe_names(body.ingredients)
+            resolver = await IngredientResolver.for_current_user(self.db)
+            ingredients = [
+                self._ingredient(item.input_name, item.entry, user_edited=True)
+                for item in resolver.resolve_many(names)
+            ]
+        return await self._log_without_image(
+            target_date,
+            name=body.name,
+            meal_time=body.meal_time,
+            ingredients=ingredients,
+            platform=None,
+        )
+
+    @staticmethod
+    def _ingredient(
+        name: str, match: Optional[Union[DietaryIngredient, CatalogEntry]], *, user_edited: bool
+    ) -> PhotoIngredient:
+        ingredient = PhotoIngredient(
+            user_id=current_user_id(),
+            name=name,
+            visible=True,
+            confidence=1.0,
+            user_edited=user_edited,
+        )
+        apply_ingredient_match(ingredient, match)
+        return ingredient
+
+    async def _log_without_image(
+        self,
+        target_date: datetime.date,
+        *,
+        name: str,
+        meal_time: Optional[datetime.datetime],
+        ingredients: list[PhotoIngredient],
+        platform: Optional[PlatformMeal],
+    ) -> PhotoResponse:
+        """Save the placement, confirmed analysis and ingredients in one transaction."""
         user_id = current_user_id()
-        entry = await get_or_create_entry(self.db, target_date)
         now = datetime.datetime.utcnow()
         effective_meal_time = meal_time if meal_time is not None else now
+        label = name if platform is None else None
 
-        meal = Meal(
-            owner_user_id=user_id,
-            filename=None,
-            icon_key=platform.icon_key,
-            platform_meal_id=platform.id,
-            label=None,
-            meal_time=effective_meal_time,
-            created_at=now,
-        )
-        await self.meal_crud.add_and_flush(meal)
-
-        photo = Photo(
-            user_id=user_id,
-            entry_id=entry.id,
-            meal_id=meal.id,
-            filename=None,
-            label=None,
-            meal_time=effective_meal_time,
-            created_at=now,
-        )
-        await self.photo_crud.add_and_flush(photo)
-
-        analysis = PhotoAnalysis(
-            user_id=user_id,
-            meal_id=meal.id,
-            photo_id=photo.id,
-            status="confirmed",
-            dish_name=platform.name,
-            cuisine=platform.cuisine,
-            dish_confidence=1.0,
-        )
-        await self.analysis_crud.add_and_flush(analysis)
-
-        for ingredient in platform.ingredients:
-            match = await self.lookup.lookup(ingredient.canonical_name)
-            self.ingredient_crud.add(
-                PhotoIngredient(
-                    user_id=user_id,
-                    analysis_id=analysis.id,
-                    name=ingredient.canonical_name,
-                    canonical_name=match.canonical_name if match else None,
-                    visible=True,
-                    confidence=1.0,
-                    user_edited=False,
-                    histamine_score=match.histamine_score if match else None,
-                    fodmap_oligos=match.fodmap_oligos if match else None,
-                    fodmap_fructose=match.fodmap_fructose if match else None,
-                    fodmap_polyols=match.fodmap_polyols if match else None,
-                    fodmap_lactose=match.fodmap_lactose if match else None,
-                    contains_gluten=match.contains_gluten if match else None,
-                    contains_dairy=match.contains_dairy if match else None,
-                )
+        async with unit_of_work(self.db):
+            entry = await get_or_create_entry(self.db, target_date)
+            meal = Meal(
+                owner_user_id=user_id,
+                filename=None,
+                icon_key=platform.icon_key if platform else None,
+                platform_meal_id=platform.id if platform else None,
+                label=label,
+                meal_time=effective_meal_time,
+                created_at=now,
             )
+            await self.meal_crud.add_and_flush(meal)
 
-        await self.photo_crud.save()
+            photo = Photo(
+                user_id=user_id,
+                entry_id=entry.id,
+                meal_id=meal.id,
+                filename=None,
+                label=label,
+                meal_time=effective_meal_time,
+                created_at=now,
+            )
+            await self.photo_crud.add_placement(photo)
+
+            analysis = PhotoAnalysis(
+                user_id=user_id,
+                meal_id=meal.id,
+                photo_id=photo.id,
+                status="confirmed",
+                dish_name=name,
+                cuisine=platform.cuisine if platform else None,
+                dish_confidence=1.0,
+                ingredients=ingredients,
+            )
+            self.analysis_crud.add(analysis)
+
         await attach_weather_for_date(self.db, target_date)
         await invalidate_user_insights_cache(user_id, target_date)
+        # New placements haven't been selected, so these relationships are unloaded.
         photo.meal = meal
+        photo.analysis = analysis
         return _photo_response(photo)
 
     async def clone(
@@ -322,7 +378,7 @@ class MealService:
             meal_time=effective_meal_time,
             created_at=now,
         )
-        await self.photo_crud.add_and_flush(new_photo)
+        await self.photo_crud.add_placement(new_photo)
 
         new_analysis = PhotoAnalysis(
             user_id=user_id,
@@ -336,14 +392,9 @@ class MealService:
             raw_response=src.raw_response,
             gluten_free_confirmed=src.gluten_free_confirmed,
             lactose_free_confirmed=src.lactose_free_confirmed,
-        )
-        await self.analysis_crud.add_and_flush(new_analysis)
-
-        for si in src.ingredients:
-            self.ingredient_crud.add(
+            ingredients=[
                 PhotoIngredient(
                     user_id=user_id,
-                    analysis_id=new_analysis.id,
                     name=si.name,
                     canonical_name=si.canonical_name,
                     visible=si.visible,
@@ -357,7 +408,10 @@ class MealService:
                     contains_gluten=si.contains_gluten,
                     contains_dairy=si.contains_dairy,
                 )
-            )
+                for si in src.ingredients
+            ],
+        )
+        await self.analysis_crud.add_and_flush(new_analysis)
 
         if src_bytes is not None and new_filename is not None:
             await asyncio.to_thread(save_photo, src_bytes, new_filename, user_id=user_id_str)
@@ -375,8 +429,6 @@ class MealService:
         # serving a Redis-cached entry missing the clone for up to TTL (300s).
         await attach_weather_for_date(self.db, target_date)
         await invalidate_user_insights_cache(user_id, target_date)
-        if src_bytes is None:
-            new_photo.meal = meal
-        # Serialize via _photo_response: raw ORM return would make the response
-        # model touch the unloaded diet_tags relationship (MissingGreenlet).
+        new_photo.meal = meal
+        new_photo.analysis = new_analysis
         return _photo_response(new_photo)

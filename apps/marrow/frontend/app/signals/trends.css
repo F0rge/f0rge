@@ -1,0 +1,82 @@
+.signals-ink :is(.inner-heading,.signal-legend,.reading-header){display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.signals-ink .inner-heading{margin-bottom:16px;min-height:44px}
+.signals-ink .signals-panes{display:grid;grid-template-columns:minmax(0,2fr) minmax(260px,1fr);gap:clamp(30px,4vw,70px);align-items:start}
+.signals-ink .signal-legend{margin-top:30px}
+.signals-ink .signal-legend h2,.signals-ink .reading-header h2{font-size:23px}
+.signals-ink .signal-legend .pattern-picker{flex-direction:row;align-items:center}
+.signals-ink .signal-legend [data-slot=select-trigger]{font-size:14px;min-height:40px;padding-inline:12px;min-width:128px;border-radius:10px}
+.signals-ink .metric-options{display:flex;flex-wrap:wrap;gap:6px}
+.signals-ink .metric-options button{font-size:14px;min-height:38px;white-space:nowrap;border-radius:9px;padding:0 15px;color:var(--sub);font-weight:520}
+.signals-ink .metric-options button:is([aria-pressed=true],:hover){color:var(--ink);background:var(--soft)}
+.signals-ink .graph{position:relative;margin:28px 0 0 65px;height:310px;--labels:57px;--plot-color:var(--blue)}
+.signals-ink :is(.plot,.plot-actions,.trend-lines,.dense-actions){position:absolute;inset:0}
+.signals-ink .plot{bottom:var(--labels)}
+.signals-ink .ruler{position:absolute;left:0;right:0;height:1px;background:var(--line)}
+.signals-ink .ruler>span{position:absolute;top:50%;right:calc(100% + 10px);transform:translateY(-50%);font-size:12px;font-weight:450;white-space:nowrap;color:var(--sub)}
+.signals-ink .trend-lines{width:100%;height:100%;overflow:visible}
+.signals-ink .line{stroke:var(--plot-color);stroke-width:2.2}
+.signals-ink .selected-line{stroke:var(--sub);stroke-width:1;stroke-dasharray:3 4}
+.signals-ink .square-mark{width:9px;height:9px;transform:translate(-50%,-50%);background:var(--plot-color);position:absolute;box-shadow:0 0 0 2px var(--paper)}
+.signals-ink .active-point{width:12px;height:12px;background:var(--ink);box-shadow:0 0 0 2px var(--paper),0 0 0 3px var(--ink)}
+.signals-ink .plot-actions{display:grid;align-items:stretch;grid-template-columns:repeat(7,minmax(0,1fr))}
+.signals-ink .chart-day{display:flex;align-items:flex-end}
+.signals-ink .plot-caption{display:flex;align-items:center;gap:3px;flex-direction:column;color:var(--sub);font-size:13px;padding:6px 9px;border-radius:8px;min-width:38px;font-weight:530;line-height:1.25}
+.signals-ink .plot-weekday{font-size:12px;font-weight:460}
+.signals-ink .chart-day:is([aria-pressed=true],:hover) .plot-caption{background:var(--soft);color:var(--ink)}
+.signals-ink .chart-empty{position:absolute;top:45%;left:50%;width:max-content;max-width:100%;transform:translate(-50%,-50%);padding:10px 12px;background:var(--paper);color:var(--sub);font-size:13px}
+.signals-ink .chart-tooltip{position:absolute;transform:translate(-50%,-115%);display:flex;gap:5px;line-height:1.3;padding:6px 10px;background:var(--active);color:var(--active-text);border-radius:9px;white-space:nowrap;font-size:12px;pointer-events:none}
+.signals-ink .dense-actions{display:flex;align-items:stretch;justify-content:center}
+.signals-ink .dense-actions input{cursor:ew-resize;opacity:0;height:100%;padding:0;border:0}
+.signals-ink .dense-actions:focus-within{outline:2px solid var(--blue);outline-offset:3px}
+.signals-ink .axis-labels{position:absolute;inset:auto 0 15px;pointer-events:none;height:20px}
+.signals-ink .axis-labels span{position:absolute;transform:translateX(-50%);font-size:13px;color:var(--sub)}
+.signals-ink .signal-charts h3{font-family:var(--body);font-size:15px;letter-spacing:-.01em;font-weight:550;margin-top:24px}
+.signals-ink .paired .signal-charts .graph{height:198px;--labels:37px;margin-top:12px}
+.signals-ink .paired .plot-weekday{display:none}
+.signals-ink .paired .plot-caption{min-width:24px;padding:5px 7px}
+.signals-ink .paired .axis-labels{bottom:5px}
+.signals-ink .secondary-graph .graph{--plot-color:var(--ink)}
+.signals-ink .paired .ruler>span{font-size:12px}
+.signals-ink .signal-list{margin-top:28px;border-top:1px solid var(--line)}
+.signals-ink .signal-list button[aria-expanded=true] svg{transform:rotate(90deg)}
+.signals-ink .signal-list .read-columns{width:100%;display:grid;grid-template-columns:1fr 1fr 20px;align-items:center;gap:6px;min-height:42px}
+.signals-ink .paired .signal-list .read-columns{grid-template-columns:1fr 1fr 1fr 20px}
+.signals-ink div.read-columns{font-size:13px;font-weight:500;color:var(--sub)}
+.signals-ink .signal-list span+span{text-align:right}
+.signals-ink .signal-list .action-row[aria-pressed=true]{background:var(--soft);border-radius:8px}
+.signals-ink .period-info{margin-top:12px;font-size:13px;color:var(--sub)}
+.signals-ink .reading-summary{background:var(--soft);border-radius:20px;padding:26px 28px;position:sticky;top:24px}
+.signals-ink .reading-summary:has(.signal-notes){position:static}
+.signals-ink .reading-summary dl{display:grid;gap:14px;padding-block:22px}
+.signals-ink .reading-summary dl>div{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:baseline;gap:16px;font-size:14px;line-height:1.38}
+.signals-ink .reading-summary dt{font-weight:460;color:var(--sub)}
+.signals-ink .reading-summary dd{text-align:right;font-weight:540;overflow-wrap:anywhere}
+.signals-ink .reading-summary .current-metric :is(dt,dd){color:var(--blue);font-weight:560}
+.signals-ink .reading-summary .primary{width:100%;margin-top:10px}
+.signals-ink .signal-notes{margin-bottom:20px;line-height:1.5;overflow-wrap:anywhere;white-space:pre-line}
+.signals-ink .signal-notes .soft-link{min-height:36px}
+@media(max-width:900px){
+ .signals-ink .signals-panes{display:flex;flex-direction:column;align-items:stretch;gap:19px}
+ .signals-ink .signals-main{display:contents}
+ .signals-ink .signal-list{order:4;margin-top:0}
+ .signals-ink .signal-legend{margin-top:5px}
+ .signals-ink .reading-summary{padding:19px;position:static}
+ .signals-ink .metric-options{gap:2px;justify-content:space-between}
+ .signals-ink .metric-options button{font-size:13px;padding:0 9px}
+ .signals-ink .graph{margin-left:58px;height:232px;--labels:54px}
+ .signals-ink .ruler>span{right:calc(100% + 8px);font-size:11px}
+ .signals-ink .plot-caption{font-size:12px;min-width:30px;padding:5px 6px}
+ .signals-ink .signal-charts h3:first-child{margin-top:0}
+ .signals-ink .paired .signal-charts .graph{height:171px;margin-top:8px}
+ .signals-ink .signal-legend{gap:9px}
+}
+@media(max-width:500px){
+ .signals-ink .signal-legend .pattern-picker{font-size:12px;gap:6px}
+ .signals-ink .signal-legend [data-slot=select-trigger]{font-size:13px;min-height:38px;padding-inline:8px;min-width:100px;max-width:124px}
+ .signals-ink .signal-legend h2,.signals-ink .inner-heading h2{font-size:21px}
+ .signals-ink .metric-options button{font-size:12px;padding:0 6px}
+ .signals-ink .daily-trends .interval button{font-size:12px;min-height:34px;padding-inline:8px}
+ .signals-ink .paired .ruler>span{font-size:11px}
+ .signals-ink .signal-list .action-row.read-columns{font-size:13px;min-height:44px}
+ .signals-ink .dense-graph .square-mark:not(.active-point){width:5px;height:5px}
+}

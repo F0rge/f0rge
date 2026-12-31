@@ -224,6 +224,6 @@ async def test_manual_extra_columns_none_when_no_entry(
     assert rows[0]["manual_extra_histamine"] is None
 
 
-def test_feature_schema_version_is_4() -> None:
-    """diet_risk column removed and manual_extra_* columns added → schema version bumped to 4."""
-    assert FEATURE_SCHEMA_VERSION == 4
+def test_feature_schema_version_is_5() -> None:
+    """Daybook confirmations change the export columns and Redis cache key."""
+    assert FEATURE_SCHEMA_VERSION == 5
