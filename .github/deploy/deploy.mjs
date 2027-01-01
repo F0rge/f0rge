@@ -206,7 +206,7 @@ const hosts = {
       async start(uuid, service, image) {
         // Coolify rejects unknown fields; the tag is all a Release changes.
         await api(`/applications/${uuid}`, { method: 'PATCH', body: JSON.stringify({ docker_registry_image_tag: image.split(':').pop() }) });
-        const { deployments } = await api(`/deploy?uuid=${uuid}`);
+        const { deployments } = await api('/deploy', { method: 'POST', body: JSON.stringify({ uuid }) });
         const deployment = deployments?.[0]?.deployment_uuid;
         if (!deployment) throw new Error(`Coolify queued no deployment for ${service.name}: ${deployments?.[0]?.message ?? 'no reason given'}`);
         return { deployment, finished: false, good: 0, bad: 0 };
