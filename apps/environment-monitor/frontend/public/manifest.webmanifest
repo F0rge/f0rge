@@ -1,13 +1,13 @@
 {
-  "name": "Room Monitor",
-  "short_name": "Room",
+  "name": "Envmon",
+  "short_name": "Envmon",
   "description": "Temperature and humidity monitoring",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
   "orientation": "any",
-  "background_color": "#ffffff",
-  "theme_color": "#ffffff",
+  "background_color": "#fbfaf6",
+  "theme_color": "#fbfaf6",
   "icons": [
     {
       "src": "/icons/icon-192.png",

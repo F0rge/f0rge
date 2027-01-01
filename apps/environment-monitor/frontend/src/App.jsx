@@ -1,239 +1,424 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
-import axios from 'axios';
-import SensorCard from './components/SensorCard';
-import ChartSection from './components/ChartSection';
-import StatusBar from './components/StatusBar';
-import { computeMood } from './comfort';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useReadings } from './useReadings';
+import { details, parseWindow, zoomWindow } from './readings';
+import {
+  ChevronLeft,
+  ChevronRight,
+  ZoomIn,
+  ZoomOut,
+  RotateCcw,
+  Info,
+  AlignVerticalSpaceAround,
+} from 'lucide-react';
+import { fmt, names, bounds, linkedRange, preferences, storageKey } from './model.js';
+import { Icon, Header, Plate, Details, Ranges, Help } from './Overview';
+import Plot from './Plot.jsx';
+import Settings from './Settings.jsx';
 
-// Dev requests go through the vite proxy (see vite.config.js), which targets
-// BACKEND_URL or localhost:5001 — no baseURL override needed in either mode.
+const narrow = matchMedia('(max-width:760px)');
+const darkSystem = matchMedia('(prefers-color-scheme:dark)');
+function useMediaQuery(query) {
+  const [match, update] = useState(query.matches);
+  useEffect(() => {
+    const listen = () => update(query.matches);
+    query.addEventListener('change', listen);
+    return () => query.removeEventListener('change', listen);
+  }, [query]);
+  return match;
+}
+function readRoute(prefs) {
+  const args = new URLSearchParams(location.hash.slice(1));
+  const view = args.get('settings');
+  const requested = args.get('range');
+  const range = prefs.ranges.find((r) => r.id === requested) ?? linkedRange(requested);
 
-function computeFeelsLike(temp, humidity) {
-  // Heat Index (NWS Rothfusz regression) is only valid above ~80°F / 26.6°C.
-  if (temp === null || humidity === null || temp <= 26.6) return null;
-  const HI = -8.784695 + 1.61139411 * temp + 2.338549 * humidity
-    + -0.14611605 * temp * humidity + -0.012308094 * temp * temp
-    + -0.016424828 * humidity * humidity + 0.002211732 * temp * temp * humidity
-    + 0.00072546 * temp * humidity * humidity + -0.000003582 * temp * temp * humidity * humidity;
-  return Math.round(HI * 10) / 10;
+  return {
+    page: ['ranges', 'comfort', 'display'].includes(view) ? view : '',
+    id: range?.id ?? prefs.home,
+    win: range ? parseWindow(args.get('zoom')) : null,
+  };
+}
+function saveRoute(route, method = 'replaceState') {
+  const args = new URLSearchParams({ range: route.id });
+
+  if (route.win) args.set('zoom', route.win.join('-'));
+  if (route.page) args.set('settings', route.page);
+  try {
+    history[method](null, '', '#' + args);
+  } catch {}
 }
 
-function computeDewPoint(temp, humidity) {
-  if (temp === null || humidity === null) return null;
-  const a = 17.27, b = 237.7;
-  const gamma = (a * temp) / (b + temp) + Math.log(humidity / 100);
-  const dp = (b * gamma) / (a - gamma);
-  return Math.round(dp * 10) / 10;
-}
-
-function describeAxiosError(error, label) {
-  const detail = error?.response?.data?.detail
-    || error?.response?.statusText
-    || error?.message
-    || 'Unknown error';
-  const code = error?.response?.status ? ` (${error.response.status})` : '';
-  return `${label}${code}: ${detail}`;
-}
-
-// Matches the backend's ~30s write-batch cadence; 5m uses faster silent refresh.
-const CHART_REFRESH_MS = 30000;
-const CHART_REFRESH_5M_MS = 5000;
-
-function App() {
-  const [sensorData, setSensorData] = useState({
-    temperature: null, humidity: null, lastUpdate: null, status: 'connecting'
-  });
-  const [liveTemperature, setLiveTemperature] = useState(null);
-  const [historicalData, setHistoricalData] = useState([]);
-  const [averageMetrics, setAverageMetrics] = useState(null);
-  const [currentRange, setCurrentRange] = useState('6h');
-  const [loading, setLoading] = useState(true);
-  const [connectionStatus, setConnectionStatus] = useState('connecting');
-  const [apiError, setApiError] = useState(null);
-
-  const updateSensorData = useCallback(async () => {
-    try {
-      const response = await axios.get('/api/sensor-data');
-      const data = response.data;
-      setSensorData({
-        temperature: parseFloat(data.temperature),
-        humidity: parseFloat(data.humidity),
-        lastUpdate: data.last_update,
-        status: data.status || 'operational'
-      });
-      setConnectionStatus('connected');
-      setApiError(null);
-    } catch (error) {
-      console.error('Error fetching sensor data:', error);
-      setConnectionStatus('error');
-      setApiError(describeAxiosError(error, 'Sensor data'));
-    }
-  }, []);
-
-  const updateLiveReading = useCallback(async () => {
-    try {
-      const response = await axios.get('/api/live-reading');
-      const t = response.data?.temperature;
-      setLiveTemperature(typeof t === 'number' ? t : null);
-    } catch (error) {
-      // Don't surface as a banner — the live feed is best-effort.
-      setLiveTemperature(null);
-    }
-  }, []);
-
-  const loadHistoricalData = useCallback(async (range, signal, { silent = false } = {}) => {
-    if (!silent) setLoading(true);
-    try {
-      const response = await axios.get(`/api/historical-data?range=${range}`, { signal });
-      setHistoricalData(response.data);
-      setApiError(null);
-      if (!silent) setLoading(false);
-    } catch (error) {
-      if (axios.isCancel(error) || error.code === 'ERR_CANCELED') return;
-      console.error('Error loading historical data:', error);
-      setApiError(describeAxiosError(error, 'Historical data'));
-      if (!silent) setLoading(false);
-    }
-  }, []);
-
-  const loadAverageMetrics = useCallback(async (range, signal) => {
-    try {
-      const response = await axios.get(`/api/average-metrics?range=${range}`, { signal });
-      setAverageMetrics(response.data);
-      setApiError(null);
-    } catch (error) {
-      if (axios.isCancel(error) || error.code === 'ERR_CANCELED') return;
-      console.error('Error loading average metrics:', error);
-      setApiError(describeAxiosError(error, 'Metrics'));
-    }
-  }, []);
-
-  const handleTimeframeChange = useCallback((range) => {
-    setCurrentRange(range);
-  }, []);
-
-  // 5s polling for current reading — independent of range changes.
-  useEffect(() => {
-    updateSensorData();
-    const interval = setInterval(updateSensorData, 5000);
-    return () => clearInterval(interval);
-  }, [updateSensorData]);
-
-  // Faster 3s poll for the raw live-precision reading (not persisted).
-  useEffect(() => {
-    updateLiveReading();
-    const interval = setInterval(updateLiveReading, 3000);
-    return () => clearInterval(interval);
-  }, [updateLiveReading]);
-
-  // On 5m, append/replace a live tip from the smoothed sensor poll so the
-  // chart line tracks between historical refreshes without remounting.
-  const chartHistoricalData = useMemo(() => {
-    if (currentRange !== '5m') return historicalData;
-    const { lastUpdate, temperature, humidity } = sensorData;
-    if (!lastUpdate || temperature === null || humidity === null) return historicalData;
-
-    const tip = { timestamp: lastUpdate, temperature, humidity };
-    if (historicalData.length === 0) return [tip];
-
-    const lastPoint = historicalData[historicalData.length - 1];
-    const tipTs = new Date(lastUpdate).getTime();
-    const lastTs = new Date(lastPoint.timestamp).getTime();
-    if (tipTs < lastTs) return historicalData;
-    if (tipTs === lastTs) {
-      return [...historicalData.slice(0, -1), { ...lastPoint, ...tip }];
-    }
-    return [...historicalData, tip];
-  }, [currentRange, historicalData, sensorData]);
-
-  // Load chart + metrics on range change, then silently refresh so the
-  // series keeps moving without remounting the chart (preserves zoom).
-  useEffect(() => {
-    const rangeController = new AbortController();
-    loadHistoricalData(currentRange, rangeController.signal);
-    loadAverageMetrics(currentRange, rangeController.signal);
-
-    const refreshMs = currentRange === '5m' ? CHART_REFRESH_5M_MS : CHART_REFRESH_MS;
-    let refreshController = null;
-    const interval = setInterval(() => {
-      if (document.visibilityState === 'hidden') return;
-      refreshController?.abort();
-      refreshController = new AbortController();
-      loadHistoricalData(currentRange, refreshController.signal, { silent: true });
-      loadAverageMetrics(currentRange, refreshController.signal);
-    }, refreshMs);
-
-    return () => {
-      rangeController.abort();
-      refreshController?.abort();
-      clearInterval(interval);
-    };
-  }, [currentRange, loadHistoricalData, loadAverageMetrics]);
-
-  // Live reading in the tab title — readable from a pinned desktop tab.
-  // parseFloat can yield NaN, so test for finite rather than non-null.
-  useEffect(() => {
-    document.title = Number.isFinite(sensorData.temperature)
-      ? `${sensorData.temperature.toFixed(1)}°C · Room Monitor`
-      : 'Room Monitor';
-  }, [sensorData.temperature]);
-
-  // Auto-dismiss the error banner after 10s.
-  useEffect(() => {
-    if (!apiError) return undefined;
-    const id = setTimeout(() => setApiError(null), 10000);
-    return () => clearTimeout(id);
-  }, [apiError]);
-
-  const mood = computeMood(sensorData.temperature, sensorData.humidity);
-  const feelsLike = computeFeelsLike(sensorData.temperature, sensorData.humidity);
-  const dewPoint = computeDewPoint(sensorData.temperature, sensorData.humidity);
-
+function Feedback({ restricted, error, loading, zoomed, reset, retry }) {
+  if (restricted)
+    return (
+      <section className="empty" role="alert">
+        <h3>Access denied</h3>
+        <p>You don’t have access to these readings.</p>
+      </section>
+    );
+  if (loading)
+    return (
+      <section aria-busy="true" role="status" className="loading">
+        <span className="sr">Loading readings</span>
+        <div />
+      </section>
+    );
   return (
-    <div className="app">
-      {apiError && (
-        <div className="flash flash-error" role="alert">
-          <button
-            type="button"
-            className="flash-close"
-            onClick={() => setApiError(null)}
-            aria-label="Dismiss error"
-          >×</button>
-          {apiError}
-        </div>
+    <section className="empty" role={error ? 'alert' : 'status'}>
+      <h3>{error ? 'Couldn’t load readings' : 'No readings in this period'}</h3>
+      <p>{error ? 'Check the connection and try again.' : 'Try a different time range.'}</p>
+      {error && (
+        <button className="primary" onClick={retry}>
+          Try again
+        </button>
       )}
-      <header className="color-bg-subtle border-bottom px-3 px-md-4 py-2">
-        <h1 className="f4 text-semibold m-0">Room Monitor</h1>
-        <p className="f6 color-fg-muted m-0">Temperature and humidity</p>
-      </header>
-      <main className="app-main">
-        <SensorCard
-          temperature={sensorData.temperature}
-          humidity={sensorData.humidity}
-          liveTemperature={liveTemperature}
-          mood={mood}
-          feelsLike={feelsLike}
-          dewPoint={dewPoint}
-          connectionStatus={connectionStatus}
-          lastUpdate={sensorData.lastUpdate}
-        />
-
-        <ChartSection
-          historicalData={chartHistoricalData}
-          averageMetrics={averageMetrics}
-          currentRange={currentRange}
-          onTimeframeChange={handleTimeframeChange}
-          loading={loading}
-          lastUpdate={sensorData.lastUpdate}
-        />
-
-        <StatusBar
-          connectionStatus={connectionStatus}
-          lastUpdate={sensorData.lastUpdate}
-        />
-      </main>
-    </div>
+      {zoomed && <button onClick={reset}>Show full range</button>}
+    </section>
   );
 }
 
-export default App;
+export default function App() {
+  const [prefs, setPrefs] = useState(preferences);
+  const [route, setRoute] = useState(() => readRoute(prefs));
+  const mobile = useMediaQuery(narrow),
+    dark = useMediaQuery(darkSystem);
+  const [selection, select] = useState(null);
+  const [help, setHelp] = useState(false),
+    [toast, setToast] = useState('');
+  const [conflict, setConflict] = useState(false);
+  const timeout = useRef();
+  const saved = prefs.ranges.find((r) => r.id === route.id);
+  const range = saved ?? linkedRange(route.id) ?? prefs.ranges[0];
+  const chartPrefs = saved ? prefs : { ...prefs, ranges: [range, ...prefs.ranges] };
+  const limits = useMemo(() => bounds(prefs), [prefs.limits, prefs.unit]);
+  const feed = useReadings(range, route.win, prefs.unit);
+  const { data, all, current, raw, offline, aggregate, error, loading, restricted, retry } = feed;
+  const stats = useMemo(
+    () => details(data, limits, prefs, aggregate),
+    [data, limits, prefs, aggregate],
+  );
+  const zoomed = Boolean(route.win);
+  const period = zoomed || range.type === 'fixed';
+  const index = selection ? data.findIndex((row) => row[2] === selection.time) : -1;
+  const selected = index < 0 ? null : index;
+  const pinned = selected != null && selection.lock;
+  // Use one complete sample for the card, timestamp, precision and derived values.
+  const latest = period ? null : raw && current && raw[2] >= current[2] ? raw : current;
+  const point = data[selected] ?? latest ?? stats?.last;
+  function inspect(i, lock = false) {
+    select(data[i] ? { time: data[i][2], lock } : null);
+  }
+  function change(updates) {
+    select(null);
+    setRoute((old) => ({ ...old, ...updates }));
+  }
+  function notify(message) {
+    setToast(message);
+    clearTimeout(timeout.current);
+    timeout.current = setTimeout(() => setToast(''), 2500);
+  }
+  function apply(changes, note, id) {
+    const next = { ...prefs, ...changes };
+    setPrefs(next);
+    if (id) change({ id, win: null });
+    try {
+      localStorage.setItem(storageKey, JSON.stringify(next));
+      if (note) notify(note);
+    } catch {
+      notify('Changes apply only until you reload this page.');
+    }
+  }
+
+  const reset = () => change({ win: null });
+  const first = feed.extent.first?.[2],
+    last = feed.extent.last?.[2];
+  function zoom(a, b) {
+    if (data.length < 2 || all.length < 2) return;
+    const end = data.length - 1;
+    const time = (i) => {
+      const begin = stats?.first?.[2] ?? data[0][2],
+        stop = stats?.last?.[2] ?? data[end][2];
+      if (i < 0 || i > end) return begin + ((stop - begin) * i) / end;
+      if (Math.round(i) === 0) return begin;
+      if (Math.round(i) === end) return stop;
+      return data[Math.round(i)][2];
+    };
+    change({ win: zoomWindow([first, last], time(a), time(b)) });
+  }
+  function pan(delta) {
+    if (!zoomed || !all.length) return;
+    const [a, b] = route.win;
+    const shift = ((b - a) * delta) / Math.max(1, data.length - 1);
+    change({ win: zoomWindow([first, last], a + shift, b + shift) });
+  }
+  function zoomAround(scale) {
+    if (scale > 1 && route.win) {
+      const [start, end] = route.win;
+      const middle = selected === null ? (start + end) / 2 : data[selected][2];
+      const half = ((end - start) * scale) / 2;
+      change({ win: zoomWindow([first, last], middle - half, middle + half) });
+      return;
+    }
+    if (!data.length) return;
+    const i = selected ?? (data.length - 1) / 2;
+    const offset = ((data.length - 1) * scale) / 2;
+    zoom(i - offset, i + offset);
+  }
+  function page(next) {
+    const newState = { ...route, page: next };
+    if (!route.page && next) saveRoute(newState, 'pushState');
+    setToast('');
+    setRoute(newState);
+    select(null);
+    window.scrollTo(0, 0);
+  }
+  useEffect(() => {
+    const restore = () => {
+      setRoute(readRoute(preferences()));
+      select(null);
+    };
+    const sync = (e) => {
+      if (e.key !== storageKey) return;
+      if (route.page) setConflict(true);
+      else setPrefs(preferences());
+    };
+    window.addEventListener('hashchange', restore);
+    window.addEventListener('storage', sync);
+    return () => {
+      window.removeEventListener('hashchange', restore);
+      window.removeEventListener('storage', sync);
+    };
+  }, [route.page]);
+  useEffect(() => () => clearTimeout(timeout.current), []);
+  useLayoutEffect(() => saveRoute(route), [route]);
+  useLayoutEffect(() => {
+    const night = prefs.theme === 'Auto' ? dark : prefs.theme === 'Dark';
+    document.documentElement.dataset.mode = night ? 'dark' : 'light';
+    document.documentElement.dataset.colorMode = night ? 'dark' : 'light';
+    document.documentElement.toggleAttribute('data-still', !prefs.motion);
+    document.title = route.page
+      ? 'Envmon settings'
+      : (current && !offline && !restricted ? fmt(current[0], 0, prefs) + '  ' : '') + 'Envmon';
+  }, [dark, prefs, offline, restricted, current, route.page]);
+  useEffect(() => {
+    const key = (e) => {
+      if (
+        e.ctrlKey ||
+        e.altKey ||
+        e.metaKey ||
+        e.target.matches('input,select,textarea,[contenteditable]') ||
+        help ||
+        route.page
+      )
+        return;
+      if (/^[1-9]$/.test(e.key) && chartPrefs.ranges[+e.key - 1])
+        change({ id: chartPrefs.ranges[+e.key - 1].id, win: null });
+      if (e.key.toLowerCase() === 'r') reset();
+      if (e.key.toLowerCase() === 'e') document.querySelector('.export')?.click();
+      if (e.key === 'Escape') inspect(null);
+      if (e.key === '?') setHelp(true);
+    };
+    window.addEventListener('keydown', key);
+    return () => window.removeEventListener('keydown', key);
+  });
+  useLayoutEffect(() => {
+    if (mobile && pinned) {
+      const el = document.querySelector('.paper');
+      if (el && el.getBoundingClientRect().top < 0) el.scrollIntoView({ block: 'start' });
+    }
+  }, [pinned, mobile, selected]);
+  const hold = (i) => {
+    inspect(i, true);
+    document.querySelector('.dashboard')?.scrollIntoView({ block: 'start' });
+  };
+  const plot = {
+    data,
+    selected,
+    inspect,
+    pin: (i) => (pinned && i === selected ? inspect(null) : inspect(i, true)),
+    pinned,
+    reset,
+    pan,
+    zoom,
+    mobile,
+    bands: prefs.bands,
+    prefs,
+    limits,
+  };
+  return (
+    <div className="envmon">
+      <Header settings={!!route.page} open={() => page('ranges')} />
+      {route.page ? (
+        conflict ? (
+          <main className="empty" role="alert">
+            <h2>Settings changed in another tab</h2>
+            <p>Reload the saved settings to continue.</p>
+            <button
+              className="primary"
+              onClick={() => {
+                setPrefs(preferences());
+                setConflict(false);
+              }}
+            >
+              Reload settings
+            </button>
+          </main>
+        ) : (
+          <Settings
+            {...{ prefs, apply, page: route.page, go: page }}
+            close={() => page('')}
+            help={() => setHelp(true)}
+          />
+        )
+      ) : (
+        <>
+          {!restricted && (offline || (error && stats) || (feed.metricsError && stats)) && (
+            <div className="notice" role="alert">
+              <span>
+                {offline
+                  ? 'Sensor offline.'
+                  : error
+                    ? 'History couldn’t refresh.'
+                    : 'Full statistics unavailable.'}{' '}
+                {offline || error
+                  ? 'Showing the last available readings.'
+                  : 'Using the plotted readings.'}
+              </span>
+              <button onClick={retry}>Reconnect</button>
+            </div>
+          )}
+          <main className="dashboard">
+            {point && !restricted ? (
+              <Plate
+                {...{
+                  data,
+                  prefs,
+                  limits,
+                  point,
+                  selected,
+                  pinned,
+                  clear: () => inspect(null),
+                  offline,
+                  mobile,
+                  period,
+                  hourly: stats?.hourly,
+                }}
+              />
+            ) : loading && !restricted ? (
+              <div className="loading" aria-hidden="true">
+                <div />
+              </div>
+            ) : (
+              <section className="plate plain">
+                <h1>{period ? 'Saved period' : 'Room readings'}</h1>
+                <p>{restricted ? 'Access denied' : error ? 'Readings unavailable' : 'No readings'}</p>
+              </section>
+            )}
+            <section className="history">
+              <div className="line history-head">
+                <h2>History</h2>
+                <div className="tools">
+                  <Icon
+                    label="Show comfort bands"
+                    aria-pressed={prefs.bands}
+                    icon={AlignVerticalSpaceAround}
+                    onClick={() => apply({ bands: !prefs.bands })}
+                  />
+                  <Icon
+                    label="Zoom out"
+                    icon={ZoomOut}
+                    onClick={() => zoomAround(2)}
+                    disabled={!zoomed || all.length < 2}
+                  />
+                  <Icon
+                    label="Zoom in"
+                    icon={ZoomIn}
+                    onClick={() => zoomAround(0.5)}
+                    disabled={data.length <= 2 || all.length < 2}
+                  />
+                </div>
+              </div>
+              <Ranges
+                prefs={chartPrefs}
+                id={range.id}
+                pick={(id) => change({ id, win: null })}
+                edit={() => page('ranges')}
+              />
+              {zoomed && (
+                <div className="line pan">
+                  <button onClick={reset}>
+                    <RotateCcw size={15} />
+                    Reset zoom
+                  </button>
+                  <div className="tools">
+                    <Icon
+                      icon={ChevronLeft}
+                      label="Earlier readings"
+                      disabled={!all.length || route.win[0] <= first}
+                      onClick={() => pan(-Math.max(1, data.length / 2))}
+                    />
+                    <Icon
+                      icon={ChevronRight}
+                      label="Later readings"
+                      disabled={!all.length || route.win[1] >= last}
+                      onClick={() => pan(Math.max(1, data.length / 2))}
+                    />
+                  </div>
+                </div>
+              )}
+              <span className="sr" id="plotHelp">
+                Use the arrow keys to inspect readings. Enter holds a reading. Escape clears it.
+              </span>
+              {stats && !restricted ? (
+                <>
+                  <div className="plots">
+                    {[0, 1].map((k) => (
+                      <div className="chart" key={k}>
+                        {!mobile && (
+                          <div className="line caption">
+                            <span className="measure">
+                              <i className={k ? 'hum' : 'temp'} />
+                              {names[k]}
+                            </span>
+                          </div>
+                        )}
+                        <Plot {...plot} k={k} stats={stats.by[k]} axis={k === 1} />
+                      </div>
+                    ))}
+                  </div>
+                  <Details {...{ data, stats, prefs, limits, hold, latest }} />
+                </>
+              ) : (
+                <Feedback {...{ restricted, error, loading, zoomed, reset, retry }} />
+              )}
+            </section>
+          </main>
+          <footer>
+            <span>
+              {restricted
+                ? 'Access denied'
+                : offline
+                  ? 'Offline'
+                  : current
+                    ? 'Sensor online'
+                    : 'Connecting…'}
+            </span>
+            <button onClick={() => setHelp(true)}>
+              <Info size={16} />
+              Chart help
+            </button>
+          </footer>
+        </>
+      )}
+      {help && <Help prefs={prefs} close={() => setHelp(false)} />}
+      <div className="sr" role="status">
+        {toast}
+      </div>
+      {toast && (
+        <div aria-hidden="true" className="toast">
+          {toast}
+        </div>
+      )}
+    </div>
+  );
+}

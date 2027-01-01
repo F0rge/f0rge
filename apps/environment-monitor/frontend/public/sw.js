@@ -1,5 +1,5 @@
-/* Room Monitor — shell cache; API always hits the network. */
-const CACHE = 'room-monitor-v2';
+// The cache contains only the static shell. Never store readings or exports.
+const CACHE = 'room-monitor-v3';
 const PRECACHE = [
   '/',
   '/index.html',
@@ -10,41 +10,58 @@ const PRECACHE = [
   '/icons/apple-touch-icon.png',
   '/vendor/primer.css',
   '/vendor/primer_view_components.css',
+  '/fonts/display.woff2',
+  '/fonts/sans.woff2',
 ];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE).then((cache) => cache.addAll(PRECACHE)).then(() => self.skipWaiting())
+    (async () => {
+      const cache = await caches.open(CACHE);
+      await cache.addAll(PRECACHE);
+      // Vite fingerprints both files. Cache the matching pair on the first visit,
+      // before this worker can intercept the browser's own requests.
+      const html = await (await cache.match('/index.html')).text();
+      const assets = [...html.matchAll(/(?:src|href)="(\/assets\/[^"]+\.(?:css|js))"/g)];
+      await cache.addAll(assets.map((match) => match[1]));
+      await self.skipWaiting();
+    })(),
   );
 });
 
 self.addEventListener('activate', (event) => {
   event.waitUntil(
-    caches.keys().then((keys) =>
-      Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k)))
-    ).then(() => self.clients.claim())
+    (async () => {
+      const keys = await caches.keys();
+      await Promise.all(
+        keys
+          .filter((key) => key.startsWith('room-monitor-') && key !== CACHE)
+          .map((key) => caches.delete(key)),
+      );
+      await self.clients.claim();
+    })(),
   );
 });
 
 self.addEventListener('fetch', (event) => {
-  if (event.request.method !== 'GET') return;
-
-  const url = new URL(event.request.url);
-  if (url.origin !== self.location.origin) return;
-  if (url.pathname.startsWith('/api/') || url.pathname === '/health') return;
-
+  const request = event.request;
+  const url = new URL(request.url);
+  if (request.method !== 'GET' || url.origin !== self.location.origin) return;
+  const asset = url.pathname.startsWith('/assets/');
+  if (!asset && !PRECACHE.includes(url.pathname)) return;
   event.respondWith(
-    caches.match(event.request).then((cached) => {
-      const network = fetch(event.request)
-        .then((response) => {
-          if (response.ok) {
-            const clone = response.clone();
-            caches.open(CACHE).then((cache) => cache.put(event.request, clone));
-          }
-          return response;
-        })
-        .catch(() => cached);
-      return cached || network;
-    })
+    (async () => {
+      const cache = await caches.open(CACHE);
+      const cached = await cache.match(request, { ignoreSearch: true });
+      if (asset && cached) return cached;
+      try {
+        const response = await fetch(request);
+        if (response.ok && !response.redirected) await cache.put(request, response.clone());
+        return response;
+      } catch (error) {
+        if (cached) return cached;
+        throw error;
+      }
+    })(),
   );
 });

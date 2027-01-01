@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 from pydantic import BaseModel
 from typing import Any, Dict, List, Optional
 
@@ -48,3 +50,5 @@ class AverageMetrics(BaseModel):
     humidity_trend: str
     timeframe: str
     data_points: int
+    first_reading: HistoricalEntry | None = None
+    last_reading: HistoricalEntry | None = None

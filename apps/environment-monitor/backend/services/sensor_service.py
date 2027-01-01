@@ -15,11 +15,13 @@ import csv
 import json
 import logging
 import os
+import re
 import sqlite3
 import threading
 import time
 from datetime import datetime, timedelta, timezone
 from io import StringIO
+from itertools import groupby
 from typing import Any
 
 import board
@@ -51,7 +53,11 @@ CURRENT_READING_FILENAME = "current_reading.json"
 # data changes one row every 5s, so a 5-min TTL is invisible to users.
 ALL_CACHE_TTL_SECONDS = 300
 
-_VALID_RANGES = frozenset({"5m", "1h", "6h", "1d", "1w", "ytd", "all"})
+_MINUTES = {"m": 1, "h": 60, "d": 1440, "w": 10080}
+# Fixed intervals include the trailing millisecond. A seven-day selection
+# should use the same chart resolution as its rolling equivalent.
+_RAW_WINDOW = timedelta(days=7, milliseconds=1)
+_DENSE_WINDOW = timedelta(hours=6, milliseconds=1)
 
 
 def _pick_all_time_target(total: int) -> int:
@@ -65,26 +71,45 @@ def _pick_all_time_target(total: int) -> int:
     return total
 
 
-def _cutoff_for(range_: str) -> str | None:
-    """Return an ISO8601 cutoff timestamp for the given range, or None for 'all'."""
-    if range_ not in _VALID_RANGES:
-        raise ValueError(f"Unknown range: {range_}")
-    if range_ == "all":
-        return None
-    now = datetime.now(timezone.utc)
-    if range_ == "5m":
-        delta = timedelta(minutes=5)
-    elif range_ == "1h":
-        delta = timedelta(hours=1)
-    elif range_ == "6h":
-        delta = timedelta(hours=6)
-    elif range_ == "1d":
-        delta = timedelta(days=1)
-    elif range_ == "1w":
-        delta = timedelta(days=7)
-    elif range_ == "ytd":
-        return f"{now.year}-01-01T00:00:00Z"
-    return (now - delta).isoformat().replace("+00:00", "Z")
+def _window_for(range_: str) -> tuple[datetime, datetime]:
+    """Resolve a rolling duration or a saved browser interval to [start, stop)."""
+    duration = re.fullmatch(r"([1-9][0-9]{0,5})([mhdw])", range_)
+    if duration:
+        minutes = int(duration[1]) * _MINUTES[duration[2]]
+        if minutes <= 365 * 1440:
+            stop = datetime.now(timezone.utc)
+            return stop - timedelta(minutes=minutes), stop
+
+    saved = re.fullmatch(r"saved-([0-9]{13})-([0-9]{13})", range_)
+    if saved and saved[1] < saved[2]:
+        # JS truncates the sensor's microseconds. Include every reading in the
+        # selected end millisecond, even when the selection came from a zoom.
+        epoch = datetime(1970, 1, 1, tzinfo=timezone.utc)
+        start = epoch + timedelta(milliseconds=int(saved[1]))
+        stop = epoch + timedelta(milliseconds=int(saved[2]) + 1)
+        return start, stop
+    raise ValueError(f"Unknown range: {range_[:48]}")
+
+
+# Keep the timestamp PK range scan. Within the two boundary seconds, compare
+# the fraction explicitly since e.g. 12:00:00Z sorts *after* 12:00:00.125Z.
+_MICROS = "CAST(substr(rtrim(substr(timestamp, 21), 'Z') || '000000', 1, 6) AS INTEGER)"
+_WINDOW = (
+    "timestamp >= ? AND timestamp < ? "
+    f"AND (timestamp >= ? OR {_MICROS} >= ?) "
+    f"AND (timestamp < ? OR {_MICROS} < ?)"
+)
+
+
+def _window_params(start: datetime, stop: datetime) -> tuple:
+    def second(dt: datetime) -> str:
+        return dt.strftime("%Y-%m-%dT%H:%M:%S")
+
+    return (
+        second(start), second(stop + timedelta(seconds=1)),
+        second(start + timedelta(seconds=1)), start.microsecond,
+        second(stop), stop.microsecond,
+    )
 
 
 def _hourly_rows_to_series(
@@ -107,10 +132,9 @@ def _hourly_rows_to_series(
     opt_sum = 0
 
     for (
-        bucket, n, t_avg, t_min, t_max, h_avg, h_min, h_max,
+        ts, n, t_avg, t_min, t_max, h_avg, h_min, h_max,
         t_sq, h_sq, optimal,
     ) in rows:
-        ts = f"{bucket}:00:00Z"
         series.append(
             {
                 "timestamp": ts,
@@ -375,66 +399,49 @@ class SensorService:
         return self.sensor_info.copy()
 
     def get_historical_data(self, range_: str = "6h") -> list[dict[str, Any]]:
-        """Return rows for the requested time range.
+        """Serve the chart without transferring a full archive to Python."""
+        return self.get_metrics_data(range_, include_stats=False)[0]
 
-        For '5m', '1h', '6h': returns every row in the window, ordered by timestamp ascending.
-        For '1d' and '1w': decimates inside SQLite (stride sampling on rowid) to ~1k
-        points so we never pull six-figure row counts into Python.
-        For 'ytd': hourly-bucketed rollup from readings_hourly since year start.
-        For 'all': returns hourly-bucketed rollup from readings_hourly (TTL-cached).
-        """
-        if range_ not in _VALID_RANGES:
-            raise ValueError(f"Unknown range: {range_}")
-
+    def get_metrics_data(
+        self, range_: str, *, include_stats: bool = True,
+    ) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
+        """Resolve the interval once for the trend series and the exact totals."""
         if range_ == "all":
-            series, _ = self._get_all_rollup()
-            return series
-
+            return self._get_all_rollup()
         if range_ == "ytd":
-            cutoff = _cutoff_for("ytd")
-            series, _ = self._get_hourly_series_since(cutoff[:13])
-            return series
-
-        cutoff = _cutoff_for(range_)
-
-        # For 1d/1w windows, decimate inside SQLite so we never pull 100k+ rows
-        # into Python just to throw most away. Sample stride is chosen from
-        # COUNT(*) over the window; the latest timestamp is always kept so the
-        # chart's right edge stays current.
-        if range_ in ("1d", "1w"):
-            target = 1000 if range_ == "1d" else 1200
-            with self._conn_lock:
-                total = self.conn.execute(
-                    "SELECT COUNT(*) FROM readings WHERE timestamp >= ?", (cutoff,)
-                ).fetchone()[0]
-                if total <= target:
-                    rows = self.conn.execute(
-                        "SELECT timestamp, temperature, humidity FROM readings "
-                        "WHERE timestamp >= ? ORDER BY timestamp",
-                        (cutoff,),
-                    ).fetchall()
-                else:
-                    stride = max(1, total // target)
-                    rows = self.conn.execute(
-                        "SELECT timestamp, temperature, humidity FROM readings "
-                        "WHERE timestamp >= ? "
-                        "AND (ABS(rowid) % ? = 0 "
-                        "     OR timestamp = (SELECT MAX(timestamp) FROM readings "
-                        "                     WHERE timestamp >= ?)) "
-                        "ORDER BY timestamp",
-                        (cutoff, stride, cutoff),
-                    ).fetchall()
-            return [self._row_to_dict(r) for r in rows]
-
-        with self._conn_lock:
-            cur = self.conn.execute(
-                "SELECT timestamp, temperature, humidity FROM readings "
-                "WHERE timestamp >= ? ORDER BY timestamp",
-                (cutoff,),
+            year = datetime.now(timezone.utc).year
+            return self._window_rollup(
+                datetime(year, 1, 1, tzinfo=timezone.utc),
+                datetime(year + 1, 1, 1, tzinfo=timezone.utc),
             )
-            rows = cur.fetchall()
 
-        return [self._row_to_dict(r) for r in rows]
+        start, stop = _window_for(range_)
+        span = stop - start
+        if span > _RAW_WINDOW:
+            return self._window_rollup(start, stop)
+
+        # Allow full resolution up to six hours (a sample every five seconds).
+        # For larger windows sample in SQL. Keep the first and last seconds
+        # complete so mixed timestamp precision cannot hide either endpoint.
+        target = 4500 if span <= _DENSE_WINDOW else 1200
+        params = _window_params(start, stop)
+        with self._conn_lock:
+            total, first, last = self.conn.execute(
+                f"SELECT COUNT(*), MIN(timestamp), MAX(timestamp) FROM readings WHERE {_WINDOW}",
+                params,
+            ).fetchone()
+            sql = f"SELECT timestamp, temperature, humidity FROM readings WHERE {_WINDOW}"
+            if total > target:
+                stride = (total + target - 3) // (target - 2)
+                sql += " AND (rowid % ? = 0 OR timestamp <= ? OR timestamp >= ?)"
+                params += (stride, first[:19] + "Z", last[:19])
+            rows = self.conn.execute(sql + " ORDER BY timestamp", params).fetchall()
+            totals = self._raw_bucket(start, stop) if include_stats else []
+
+        # Whole-second timestamps can sort after fractions in the same second.
+        rows.sort(key=lambda row: row[0].removesuffix("Z"))
+        series = [self._row_to_dict(r) for r in self._uniform_sample(rows, target)]
+        return series, _hourly_rows_to_series(totals)[1]
 
     def get_all_historical_data(self) -> list[dict[str, Any]]:
         """Backward-compat alias for get_historical_data('all')."""
@@ -514,51 +521,91 @@ class SensorService:
              humidity, humidity, humidity, t_sq, h_sq, optimal),
         )
 
-    def _fetch_hourly_rows(self, bucket_cutoff: str | None = None) -> list[tuple]:
-        """Read readings_hourly buckets, optionally filtered from bucket_cutoff."""
+    # These queries run under the caller's connection lock so a sensor batch
+    # cannot land between the aggregate and the two boundary readings.
+    def _fetch_hourly_rows(
+        self, first: str = "", stop: str | None = None,
+    ) -> list[tuple]:
         sql = (
-            "SELECT bucket, n, t_avg, t_min, t_max, h_avg, h_min, h_max, "
-            "t_sq_sum, h_sq_sum, optimal "
-            "FROM readings_hourly "
+            "SELECT bucket || ':00:00Z', n, t_avg, t_min, t_max, h_avg, h_min, h_max, "
+            "t_sq_sum, h_sq_sum, optimal FROM readings_hourly WHERE bucket >= ?"
         )
-        with self._conn_lock:
-            if bucket_cutoff is None:
-                return self.conn.execute(sql + "ORDER BY bucket").fetchall()
-            return self.conn.execute(
-                sql + "WHERE bucket >= ? ORDER BY bucket",
-                (bucket_cutoff,),
-            ).fetchall()
+        params = (first,)
+        if stop is not None:
+            sql += " AND bucket < ?"
+            params += (stop,)
+        return self.conn.execute(sql + " ORDER BY bucket", params).fetchall()
 
-    def _get_hourly_series_since(
-        self, bucket_cutoff: str | None,
+    def _raw_bucket(self, start: datetime, stop: datetime) -> list[tuple]:
+        """Aggregate an exact slice into the same shape as an hourly rollup."""
+        row = self.conn.execute(
+            "SELECT MIN(timestamp), COUNT(*), "
+            "AVG(temperature), MIN(temperature), MAX(temperature), "
+            "AVG(humidity), MIN(humidity), MAX(humidity), "
+            "SUM(temperature * temperature), SUM(humidity * humidity), "
+            "SUM(CASE WHEN temperature BETWEEN ? AND ? AND humidity BETWEEN ? AND ? "
+            "THEN 1 ELSE 0 END) "
+            f"FROM readings WHERE {_WINDOW}",
+            (COMFORT_TEMP_MIN, COMFORT_TEMP_MAX, COMFORT_HUMIDITY_MIN,
+             COMFORT_HUMIDITY_MAX, *_window_params(start, stop)),
+        ).fetchone()
+        return [row] if row[1] else []
+
+    def _edge_reading(self, params: tuple, *, latest: bool) -> dict[str, Any] | None:
+        """Seek via the timestamp index, resolving mixed precision in one second."""
+        where = f"WHERE {_WINDOW}" if params else ""
+        order = "DESC" if latest else "ASC"
+        cursor = self.conn.execute(
+            f"SELECT timestamp, temperature, humidity FROM readings {where} ORDER BY timestamp {order}",
+            params,
+        )
+        # Only consume the first second in index order. Within it a bare
+        # whole-second timestamp can sort after its fractional counterparts.
+        group = next(groupby(cursor, key=lambda row: row[0][:19]), None)
+        if group is None:
+            return None
+        pick = max if latest else min
+        return self._row_to_dict(pick(group[1], key=lambda row: row[0].removesuffix("Z")))
+
+    def _window_rollup(
+        self, start: datetime | None = None, stop: datetime | None = None,
     ) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
-        """Hourly rollup series (and aggregate) without touching the 'all' cache."""
-        rows = self._fetch_hourly_rows(bucket_cutoff)
-        return _hourly_rows_to_series(rows)
+        """Read full interior hours from the rollup and clip only the edges."""
+        with self._conn_lock:
+            if start is None or stop is None:
+                rows = self._fetch_hourly_rows()
+                params = ()
+            else:
+                first = start.replace(minute=0, second=0, microsecond=0)
+                end = stop.replace(minute=0, second=0, microsecond=0)
+                rows = []
+                if first < start:
+                    first += timedelta(hours=1)
+                    rows.extend(self._raw_bucket(start, first))
+                rows.extend(self._fetch_hourly_rows(first.isoformat()[:13], end.isoformat()[:13]))
+                if end < stop:
+                    rows.extend(self._raw_bucket(end, stop))
+                params = _window_params(start, stop)
+            if not rows:
+                return [], None
+            first_reading = self._edge_reading(params, latest=False)
+            last_reading = self._edge_reading(params, latest=True)
+
+        series, agg = _hourly_rows_to_series(rows)
+        if agg is not None:
+            agg.update(first_reading=first_reading, last_reading=last_reading)
+        return series, agg
 
     def _get_all_rollup(self) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
         """Return (series, aggregate) for range='all', using a TTL'd cache.
 
-        Reads pre-computed buckets from readings_hourly (maintained incrementally
-        by _upsert_hourly_bucket on each insert + backfilled at startup), so this
-        no longer scans `readings` even for a cache miss.
+        Refresh the actual first and last readings alongside the hourly data.
         """
-        now = time.monotonic()
         with self._all_cache_lock:
-            if (
-                self._all_cache_series is not None
-                and now < self._all_cache_expires_at
-            ):
-                return self._all_cache_series, self._all_cache_agg
-
-        series, agg = self._get_hourly_series_since(None)
-
-        with self._all_cache_lock:
-            self._all_cache_series = series
-            self._all_cache_agg = agg
-            self._all_cache_expires_at = now + ALL_CACHE_TTL_SECONDS
-
-        return series, agg
+            if self._all_cache_series is None or time.monotonic() >= self._all_cache_expires_at:
+                self._all_cache_series, self._all_cache_agg = self._window_rollup()
+                self._all_cache_expires_at = time.monotonic() + ALL_CACHE_TTL_SECONDS
+            return self._all_cache_series, self._all_cache_agg
 
     def warm_all_cache(self) -> None:
         """Best-effort cache warm. Called from a daemon thread at startup so the
@@ -570,51 +617,8 @@ class SensorService:
             logger.error(f"failed to warm 'all' cache: {e}")
 
     def get_aggregate_metrics(self, range_: str) -> dict[str, Any] | None:
-        """Compute min/max/avg/std-dev over the full (non-downsampled) window in SQL.
-
-        Returns None if the range cannot be aggregated server-side, so callers
-        can fall back to Python-side computation on the downsampled list.
-        """
-        if range_ == "all":
-            # Hot path: served from the same cache as the series, so an "all"
-            # dashboard load is a single SQL pass (or zero passes if cached).
-            _, agg = self._get_all_rollup()
-            return agg
-
-        cutoff = _cutoff_for(range_)
-        sql = (
-            "SELECT COUNT(*), "
-            "MIN(temperature), MAX(temperature), AVG(temperature), "
-            "MIN(humidity), MAX(humidity), AVG(humidity), "
-            "SUM(temperature*temperature), SUM(humidity*humidity), "
-            "SUM(CASE WHEN temperature >= ? AND temperature <= ? "
-            "AND humidity >= ? AND humidity <= ? THEN 1 ELSE 0 END) "
-            "FROM readings"
-        )
-        params: tuple = (
-            COMFORT_TEMP_MIN, COMFORT_TEMP_MAX,
-            COMFORT_HUMIDITY_MIN, COMFORT_HUMIDITY_MAX,
-        )
-        if cutoff is not None:
-            sql += " WHERE timestamp >= ?"
-            params = params + (cutoff,)
-        with self._conn_lock:
-            row = self.conn.execute(sql, params).fetchone()
-        if not row or not row[0]:
-            return None
-        count, t_min, t_max, t_avg, h_min, h_max, h_avg, t_sqsum, h_sqsum, optimal = row
-        return {
-            "count": count,
-            "temperature_min": t_min,
-            "temperature_max": t_max,
-            "temperature_avg": t_avg,
-            "temperature_sqsum": t_sqsum,
-            "humidity_min": h_min,
-            "humidity_max": h_max,
-            "humidity_avg": h_avg,
-            "humidity_sqsum": h_sqsum,
-            "optimal_count": optimal,
-        }
+        """Aggregate every reading in the interval before any chart decimation."""
+        return self.get_metrics_data(range_)[1]
 
     def _row_to_dict(self, row: tuple[str, float, float]) -> dict[str, Any]:
         # No sensor_info: static metadata repeated per point was ~40% of the
