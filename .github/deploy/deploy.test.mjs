@@ -95,8 +95,11 @@ function coolify({ statuses = () => ['queued', 'in_progress', 'finished'], healt
       calls.push({ health: uuid });
       return reply({ uuid, status: step(healths[uuid]) });
     }
-    const [, deployed] = path.match(/^\/deploy\?uuid=([\w-]+)$/) ?? [];
-    if (deployed && method === 'GET') {
+    if (path === '/deploy' && method === 'POST') {
+      assert.equal(init.headers['content-type'], 'application/json');
+      const body = JSON.parse(init.body);
+      const deployed = body.uuid;
+      assert.deepEqual(body, { uuid: deployed });
       const tag = applications.find((candidate) => candidate.uuid === deployed).docker_registry_image_tag;
       const deployment = `dep-${next++}`;
       deployments[deployment] = [...statuses(tag)];
