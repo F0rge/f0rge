@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.concurrency import run_in_threadpool
@@ -44,6 +46,11 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+RANGE_DESCRIPTION = (
+    "Use all, ytd, a positive duration up to 365 days (e.g. 90m, 3h, 2d or 1w), "
+    "or saved-<start>-<end> with increasing 13-digit Unix milliseconds (inclusive)."
+)
+
 # ===== Core API Endpoints =====
 
 @app.get("/", response_model=ApiInfo)
@@ -76,36 +83,42 @@ async def get_live_reading():
 async def get_historical_data(
     range: str = Query(
         default='6h',
-        description="Time range: 5m, 1h, 6h, 1d, 1w, ytd, all",
+        description=RANGE_DESCRIPTION,
     )
 ):
     """Get historical sensor data for specified time range.
 
-    Filtering and downsampling are performed in SQL by SensorService.
+    Windows over seven days use hourly averages, with partial hours clipped to the selected interval.
     """
     try:
         return await run_in_threadpool(sensor_service.get_historical_data, range)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
 
-@app.get("/api/average-metrics", response_model=AverageMetrics, tags=["Analytics"])
+@app.get(
+    "/api/average-metrics", response_model=AverageMetrics,
+    response_model_exclude_none=True, tags=["Analytics"],
+)
 async def get_average_metrics(
     range: str = Query(
         default='6h',
-        description="Time range: 5m, 1h, 6h, 1d, 1w, ytd, all",
+        description=RANGE_DESCRIPTION,
     )
 ):
     """Get comprehensive metrics including averages, std dev, optimal range time, and trends.
 
-    Stats are aggregated in SQL over the full window (exact min/max/avg/std/optimal%);
-    trend direction uses the downsampled series since it only compares first vs last.
+    Statistics cover the full window and trends use the chart series. Hourly charts
+    include the first and last actual sensor readings separately in these metrics.
     """
     try:
-        agg = await run_in_threadpool(sensor_service.get_aggregate_metrics, range)
+        trend_data, agg = await run_in_threadpool(sensor_service.get_metrics_data, range)
         if agg is None:
             return calculate_comprehensive_metrics([], range)
-        trend_data = await run_in_threadpool(sensor_service.get_historical_data, range)
-        return calculate_metrics_from_aggregate(agg, trend_data, range)
+        return {
+            **calculate_metrics_from_aggregate(agg, trend_data, range),
+            "first_reading": agg.get("first_reading"),
+            "last_reading": agg.get("last_reading"),
+        }
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
 

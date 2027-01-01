@@ -282,6 +282,147 @@ def test_ytd_filters_prior_year() -> None:
         svc.conn.close()
 
 
+def saved(start: datetime, end: datetime) -> str:
+    return f"saved-{int(start.timestamp() * 1000)}-{int(end.timestamp() * 1000)}"
+
+
+def test_rolling_durations_and_invalid_ranges() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        svc = SensorService(data_dir=tmp)
+        now = datetime.now(timezone.utc)
+        insert(svc, [
+            (iso(now - timedelta(minutes=m)), 21.0, 60.0)
+            for m in (181, 91, 60, 2)
+        ])
+        for window, expected in (("3h", 3), ("90m", 2), ("2d", 4), ("525600m", 4), ("52w", 4)):
+            assert svc.get_aggregate_metrics(window)["count"] == expected
+        assert len(svc.get_historical_data("90m")) == 2
+        for invalid in (
+            "0h", "01m", "1.5h", "-3d", "53w", "366d", "525601m", "1H", "1d' OR 1=1",
+            "9" * 5000 + "m", "saved-1-2", "saved-1700000000000-1700000000000",
+            "saved-1700000000001-1700000000000",
+        ):
+            for read in (svc.get_historical_data, svc.get_aggregate_metrics):
+                try:
+                    read(invalid)
+                    raise AssertionError("Invalid range accepted")
+                except ValueError:
+                    pass
+        svc.conn.close()
+
+
+def test_saved_range_includes_selected_milliseconds_only() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        svc = SensorService(data_dir=tmp)
+        start = datetime(2026, 6, 3, 10, 0, tzinfo=timezone.utc)
+        end = start + timedelta(seconds=2)
+        times = [
+            start - timedelta(microseconds=1), start,
+            start + timedelta(microseconds=123456),
+            end - timedelta(microseconds=1), end + timedelta(microseconds=999),
+            end + timedelta(milliseconds=1),
+        ]
+        rows = [(iso(ts), 19.0 + i, 50.0) for i, ts in enumerate(times)]
+        insert(svc, rows)
+        window = saved(start, end)
+        points = svc.get_historical_data(window)
+        assert [p["timestamp"] for p in points] == [r[0] for r in rows[1:5]]
+        stats = svc.get_aggregate_metrics(window)
+        assert stats["count"] == stats["optimal_count"] == 4
+        assert stats["temperature_min"] == 20 and stats["temperature_max"] == 23
+        zoom = saved(start + timedelta(milliseconds=123), start + timedelta(milliseconds=124))
+        assert [p["timestamp"] for p in svc.get_historical_data(zoom)] == [rows[2][0]]
+        empty = saved(start + timedelta(milliseconds=124), start + timedelta(seconds=1))
+        assert svc.get_historical_data(empty) == []
+        assert svc.get_aggregate_metrics(empty) is None
+        svc.conn.close()
+
+
+def test_saved_window_downsamples_chart_only() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        svc = SensorService(data_dir=tmp)
+        start = datetime(2026, 6, 1, tzinfo=timezone.utc)
+        rows = [
+            (iso(start + timedelta(minutes=i)), float(i), 50)
+            for i in range(3000)
+        ]
+        insert(svc, rows)
+        window = saved(start + timedelta(minutes=5), start + timedelta(days=2))
+        points = svc.get_historical_data(window)
+        assert 2 <= len(points) <= 1200
+        assert points[0]["timestamp"] == rows[5][0]
+        assert points[-1]["timestamp"] == rows[2880][0]
+        assert svc.get_aggregate_metrics(window)["count"] == 2876
+        svc.conn.close()
+
+
+def test_long_saved_window_clips_partial_hours() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        svc = SensorService(data_dir=tmp)
+        start = datetime(2026, 1, 1, 2, 30, tzinfo=timezone.utc)
+        middle = start + timedelta(days=6)
+        end = start + timedelta(days=11, minutes=30)
+        insert(svc, [
+            (iso(start - timedelta(minutes=1)), 0.0, 0.0),
+            (iso(start), 20.0, 40.0),
+            (iso(start + timedelta(minutes=3)), 22.0, 50.0),
+            (iso(middle), 18.0, 45.0),
+            (iso(end), 25.0, 60.0),
+            (iso(end + timedelta(minutes=1)), 80.0, 100.0),
+        ])
+        window = saved(start, end)
+        points = svc.get_historical_data(window)
+        assert [p["temperature"] for p in points] == [21, 18, 25]
+        assert points[0]["timestamp"] == iso(start)
+        assert points[-1]["timestamp"] == iso(end)
+        stats = svc.get_aggregate_metrics(window)
+        assert stats["count"] == 4 and stats["optimal_count"] == 2
+        assert stats["temperature_min"] == 18 and stats["temperature_max"] == 25
+        assert stats["temperature_avg"] == 21.25
+        # Exactly one week keeps the same resolution as the 1w preset.
+        week = saved(start, start + timedelta(days=7))
+        assert [p["temperature"] for p in svc.get_historical_data(week)] == [20, 22, 18]
+        assert stats["humidity_sqsum"] == 40**2 + 50**2 + 45**2 + 60**2
+        svc.conn.close()
+
+
+def test_hourly_metrics_include_exact_readings_and_cache_them_with_all() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        svc = SensorService(data_dir=tmp)
+        start = datetime(datetime.now(timezone.utc).year, 1, 1, 10, 57, tzinfo=timezone.utc)
+        end = start + timedelta(days=8)
+        first = start + timedelta(seconds=1)
+        last = end - timedelta(seconds=1)
+        insert(svc, [
+            (iso(start - timedelta(minutes=1)), 4.0, 0.0),
+            (iso(first), 19.0, 46.0),
+            (iso(start + timedelta(minutes=2)), 23.0, 48.0),
+            (iso(end.replace(minute=0, second=2)), 20.0, 48.0),
+            (iso(last), 30.0, 60.0),
+            (iso(end + timedelta(minutes=1)), 34.0, 90.0),
+        ])
+        window = saved(start, end)
+        series, stats = svc.get_metrics_data(window)
+        assert [p["temperature"] for p in series] == [21, 25]
+        assert stats["first_reading"] == {
+            "timestamp": iso(first), "temperature": 19.0, "humidity": 46.0,
+        }
+        assert stats["last_reading"] == {
+            "timestamp": iso(last), "temperature": 30.0, "humidity": 60.0,
+        }
+        assert svc.get_historical_data(window) == series
+        assert svc.get_aggregate_metrics("ytd")["last_reading"]["temperature"] == 34
+        fetch_all(svc)
+        insert(svc, [(iso(end + timedelta(minutes=2)), 38.0, 60.0)])
+        cached = svc.get_aggregate_metrics("all")
+        assert cached["count"] == 6 and cached["last_reading"]["temperature"] == 34
+        fetch_all(svc)
+        fresh = svc.get_aggregate_metrics("all")
+        assert fresh["count"] == 7 and fresh["last_reading"]["temperature"] == 38
+        assert fresh["first_reading"]["temperature"] == 4
+        svc.conn.close()
+
+
 def test_unknown_range_raises() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         svc = SensorService(data_dir=tmp)
