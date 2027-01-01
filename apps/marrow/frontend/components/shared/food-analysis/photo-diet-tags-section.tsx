@@ -1,80 +1,53 @@
 'use client'
 
-import { cn } from '@f0rge/ui'
+import { Button, FetchError } from '@f0rge/ui'
+import { Check, ChevronDown } from 'lucide-react'
 import { handleMutationError } from '@f0rge/ui/api'
 import { useDietTagCatalog } from '@/lib/api/hooks/catalogs'
 import { useUpdatePhotoDietTags } from '@/lib/api/hooks/entries'
 import type { Photo } from '@/lib/api/types'
+import styles from '@/components/checkin/meal-logging.module.css'
 
 interface PhotoDietTagsSectionProps {
   photo: Photo
+  readOnly?: boolean
 }
 
-/**
- * Diet tags for one photo. The user's non-archived catalog tags render as
- * toggle chips reflecting the photo's explicit tag set (each toggle PATCHes
- * the full replacement array). Derived tags come from the confirmed analysis
- * and are display-only, marked "auto".
- */
-export function PhotoDietTagsSection({ photo }: PhotoDietTagsSectionProps) {
+export function PhotoDietTagsSection({ photo, readOnly }: PhotoDietTagsSectionProps) {
   const catalog = useDietTagCatalog()
   const updateTags = useUpdatePhotoDietTags()
-
-  // Derived from props, not mirrored into state: the mutation invalidates
-  // ['photos']/['entry'] and the chips re-render from the refetch. Mirroring
-  // needs a setState-in-effect, which react-hooks/set-state-in-effect rejects.
   const explicit = photo.diet_tags ?? []
   const derived = photo.derived_diet_tags ?? []
   const items = catalog.data ?? []
-  const labelFor = (key: string) => items.find((t) => t.key === key)?.label ?? key
+  const label = (key: string) => items.find((item) => item.key === key)?.label ?? key
+  const all = [...new Set([...explicit, ...derived])]
+  const options = items.filter((item) => !derived.includes(item.key) || explicit.includes(item.key))
 
-  const toggle = async (key: string) => {
-    const next = explicit.includes(key)
-      ? explicit.filter((k) => k !== key)
-      : [...explicit, key]
-    try {
-      await updateTags.mutateAsync({ photoId: photo.id, dietTags: next })
-    } catch (err) {
-      handleMutationError(err, 'Could not update diet tags')
-    }
+  function toggle(key: string) {
+    const dietTags = explicit.includes(key) ? explicit.filter((k) => k !== key) : [...explicit, key]
+    updateTags.mutate({ photoId: photo.id, dietTags }, {
+      onError: (reason) => handleMutationError(reason, 'Couldn’t update diet tags.'),
+    })
   }
 
-  if (items.length === 0 && derived.length === 0) return null
+  if (catalog.isError) return <FetchError message="Couldn’t load diet tags." onRetry={() => void catalog.refetch()} />
+  if ((!items.length || readOnly) && !all.length) return null
 
   return (
-    <div className="mb-3 space-y-2 rounded-lg border border-border bg-muted/30 p-3">
-      <p className="text-xs font-medium text-muted-foreground">Diet tags</p>
-      <div className="flex flex-wrap gap-1.5">
-        {items.map((tag) => {
-          const active = explicit.includes(tag.key)
-          return (
-            <button
-              key={tag.key}
-              type="button"
-              onClick={() => void toggle(tag.key)}
-              disabled={updateTags.isPending}
-              aria-pressed={active}
-              className={cn(
-                'rounded-full border px-2.5 py-1 text-xs font-medium transition-colors disabled:opacity-50',
-                active
-                  ? 'border-primary bg-primary text-primary-foreground'
-                  : 'border-border bg-background text-muted-foreground hover:text-foreground',
-              )}
-            >
-              {tag.label}
-            </button>
-          )
-        })}
-        {derived.map((key) => (
-          <span
-            key={`derived-${key}`}
-            className="inline-flex items-center gap-1 rounded-full border border-dashed border-border bg-muted px-2.5 py-1 text-xs text-muted-foreground"
-          >
-            {labelFor(key)}
-            <span className="text-[10px] uppercase tracking-wide">auto</span>
-          </span>
-        ))}
+    <details className={styles.disclosure}>
+      <summary>Diet tags <small>{all.map(label).join(', ') || 'Add tags'}</small><ChevronDown size={16} /></summary>
+      <div className={styles.group}>
+        {!!derived.length && <p className={styles.support}>From ingredients — {derived.map(label).join(', ')}</p>}
+        {readOnly ? <p>{explicit.map(label).join(', ')}</p> :
+          <div role="group" aria-label="Meal diet tags" className={styles.pills}>
+            {options.map((item) => (
+              <Button key={item.key} variant="ghost" type="button" disabled={updateTags.isPending}
+                aria-pressed={explicit.includes(item.key)} onClick={() => toggle(item.key)}>
+                <Check size={15} aria-hidden />{item.label}
+              </Button>
+            ))}
+          </div>}
       </div>
-    </div>
+    </details>
   )
 }

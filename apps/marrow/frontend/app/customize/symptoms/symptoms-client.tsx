@@ -8,12 +8,12 @@
  */
 
 import { useState, useCallback } from 'react'
-import Link from 'next/link'
 import {
   DndContext,
   DragOverlay,
   closestCenter,
   PointerSensor,
+  KeyboardSensor,
   TouchSensor,
   useSensor,
   useSensors,
@@ -22,16 +22,15 @@ import {
 } from '@dnd-kit/core'
 import {
   SortableContext,
+  sortableKeyboardCoordinates,
   arrayMove,
   verticalListSortingStrategy,
 } from '@dnd-kit/sortable'
-import { ArrowLeft, Plus } from 'lucide-react'
 import { toast } from 'sonner'
-import { Button } from '@f0rge/ui'
+import { Button, FetchError } from '@f0rge/ui'
 import { TierBanner } from '@/components/customize/tier-banner'
 import { SymptomFormModal } from '@/components/customize/symptom-form-modal'
-import { PageShell } from '@/components/layout/page-shell'
-import { PageHeader } from '@/components/layout/page-header'
+import { CustomizeDetail } from '@/components/customize/customize-detail'
 import {
   SortableSymptomRow,
   GhostRow,
@@ -45,7 +44,7 @@ import {
 import type { SymptomCatalogItem } from '@/lib/api/types'
 
 export default function SymptomsClient() {
-  const { data: allSymptoms = [] } = useSymptomCatalog(true)
+  const { data: allSymptoms = [], isLoading, isError, refetch } = useSymptomCatalog(true)
   const updateSymptom = useUpdateSymptomCatalogItem()
   const reorderSymptoms = useReorderSymptomCatalog()
 
@@ -65,6 +64,7 @@ export default function SymptomsClient() {
   const activeSymptom = active.find((s) => s.key === activeId) ?? null
 
   const sensors = useSensors(
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
     useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
     useSensor(TouchSensor, { activationConstraint: { delay: 150, tolerance: 8 } }),
   )
@@ -124,50 +124,18 @@ export default function SymptomsClient() {
   }
 
   return (
-    <PageShell>
-      <PageHeader
-        className="mb-4"
-        leading={
-          <Link
-            href="/customize"
-            className="inline-flex items-center gap-1 text-sm text-muted-foreground transition-colors hover:text-foreground"
-          >
-            <ArrowLeft className="size-4" />
-            Customize
-          </Link>
-        }
-        title="Custom symptoms"
-        actions={
-          <Button
-            variant="ghost"
-            size="sm"
-            className="gap-1.5 text-xs"
-            onClick={handleOpenCreate}
-          >
-            <Plus className="size-3.5" />
-            New symptom
-          </Button>
-        }
-      />
+    <CustomizeDetail page="symptoms" section="symptoms" actions={<Button onClick={handleOpenCreate}>New symptom</Button>}>
 
       <TierBanner tier="custom">
-        Add, edit, archive, and reorder your personal symptom list. Drag rows to set the
-        order they appear on your daily check-in.
+        Drag to set the order on your check-in. Archive a symptom to keep its history and hide it from new entries.
       </TierBanner>
 
-      {/* Active list */}
-      {active.length === 0 ? (
-        <p className="py-6 text-center text-sm text-muted-foreground">
-          No custom symptoms yet.{' '}
-          <button
-            type="button"
-            className="underline underline-offset-2 hover:text-foreground transition-colors"
-            onClick={handleOpenCreate}
-          >
-            Add one
-          </button>
-          .
-        </p>
+      {isError ? (
+        <FetchError message="Could not load symptoms." onRetry={() => refetch()} />
+      ) : isLoading ? (
+        <div className="h-16 animate-pulse rounded-lg bg-muted" />
+      ) : active.length === 0 ? (
+        <p className="py-6 text-sm text-muted-foreground">No custom symptoms yet.</p>
       ) : (
         <DndContext
           sensors={sensors}
@@ -180,7 +148,7 @@ export default function SymptomsClient() {
             items={active.map((s) => s.key)}
             strategy={verticalListSortingStrategy}
           >
-            <div className="rounded-lg border border-border bg-card">
+            <div>
               {active.map((symptom) => (
                 <SortableSymptomRow
                   key={symptom.key}
@@ -204,13 +172,13 @@ export default function SymptomsClient() {
 
       <ArchivedSymptomsList archived={archived} onRestore={handleRestore} />
 
-      {/* key resets useState initializers when switching between create/edit mode */}
-      <SymptomFormModal
+      {/* Reopen from the saved values after cancelling an edit. */}
+      {modalOpen && <SymptomFormModal
         key={editingSymptom?.key ?? 'new'}
         open={modalOpen}
         onClose={() => setModalOpen(false)}
         symptom={editingSymptom}
-      />
-    </PageShell>
+      />}
+    </CustomizeDetail>
   )
 }

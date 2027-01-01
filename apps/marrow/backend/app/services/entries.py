@@ -14,7 +14,7 @@ from app.cache.invalidation import invalidate_user_insights_cache
 from app.cache.keys import entry_key
 from app.config import settings
 from f0rge_core.exceptions import ConflictError, NotFoundError
-from app.models.entry import Entry
+from app.models.entry import CURRENT_SCHEMA_VERSION, Entry
 from app.models.photo import Photo
 from app.schemas.entry import EntryCreate, EntryResponse, EntryStatsResponse, EntryUpdate
 from app.schemas.photo import PhotoResponse
@@ -26,10 +26,6 @@ from app.services.diet_flags import (
 from app.services.photo_storage import delete_photo
 from app.utils.dates import local_today
 from f0rge_db.tenant import current_user_id
-
-# Bump whenever Entry's column shape changes; both entry-creation paths below
-# (form submit and photo-first skeleton) must always stamp the same value.
-CURRENT_SCHEMA_VERSION = 4
 
 # _period_of_day hour boundaries (24h clock, half-open [start, next)).
 _MORNING_START_HOUR = 5
@@ -65,6 +61,7 @@ def _photo_response(photo: Photo, companion_handles: list[str] | None = None) ->
         has_image=bool(photo.filename),
         icon_key=icon_key,
         label=photo.label,
+        dish_name=analysis.dish_name if analysis else None,
         meal_time=photo.meal_time,
         created_at=photo.created_at,
         hidden_at=photo.hidden_at,

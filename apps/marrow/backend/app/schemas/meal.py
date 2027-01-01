@@ -1,9 +1,18 @@
 from __future__ import annotations
 
 import datetime
-from typing import Optional
+from typing import Annotated, Optional
 
-from pydantic import BaseModel, ConfigDict, field_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    field_validator,
+)
+
+from app.services.ingredient_resolver import MAX_INGREDIENTS_PER_CALL
 
 
 class RecentMealResponse(BaseModel):
@@ -41,32 +50,47 @@ class PlatformMealResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
+def _naive_utc(value: datetime.datetime) -> datetime.datetime:
+    # The meal timestamp columns are TIMESTAMP WITHOUT TIME ZONE.
+    utc_offset = value.utcoffset()
+    if utc_offset is None:
+        return value
+    try:
+        return (value - utc_offset).replace(tzinfo=None)
+    except OverflowError as exc:
+        raise ValueError("meal_time is outside the supported UTC range") from exc
+
+
+MealTime = Annotated[datetime.datetime, AfterValidator(_naive_utc)]
+MealName = Annotated[
+    str,
+    StringConstraints(strip_whitespace=True, min_length=1, max_length=200, pattern=r"^[^\x00]+$"),
+]
+
+
 class MealFromLibraryCreate(BaseModel):
     platform_meal_id: int
-    meal_time: Optional[datetime.datetime] = None
+    meal_time: Optional[MealTime] = None
 
-    @field_validator("meal_time", mode="after")
+
+class MealManualCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: MealName
+    meal_time: MealTime
+    ingredients: list[MealName] = Field(default_factory=list, max_length=MAX_INGREDIENTS_PER_CALL)
+
+    @field_validator("meal_time", mode="before")
     @classmethod
-    def strip_meal_time_tz(cls, v: Optional[datetime.datetime]) -> Optional[datetime.datetime]:
-        if v is None or v.tzinfo is None:
-            return v
-        utc_offset = v.utcoffset()
-        naive_utc = (v - utc_offset).replace(tzinfo=None)
-        return naive_utc
+    def require_date_time(cls, value: object) -> object:
+        # Pydantic also accepts numeric Unix timestamps and date-only strings.
+        if isinstance(value, datetime.datetime):
+            return value
+        if not isinstance(value, str) or ":" not in value:
+            raise ValueError("meal_time must be an ISO date and time")
+        return value
 
 
 class MealCloneCreate(BaseModel):
     source_photo_id: int
-    meal_time: Optional[datetime.datetime] = None
-
-    @field_validator("meal_time", mode="after")
-    @classmethod
-    def strip_meal_time_tz(cls, v: Optional[datetime.datetime]) -> Optional[datetime.datetime]:
-        # Postgres column is TIMESTAMP WITHOUT TIME ZONE; asyncpg refuses to
-        # bind an offset-aware datetime to it. Convert to UTC then drop tzinfo.
-        # Same normalization as PhotoMealTimeUpdate.
-        if v is None or v.tzinfo is None:
-            return v
-        utc_offset = v.utcoffset()
-        naive_utc = (v - utc_offset).replace(tzinfo=None)
-        return naive_utc
+    meal_time: Optional[MealTime] = None

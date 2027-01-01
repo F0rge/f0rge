@@ -1,3 +1,4 @@
+import { TreatmentResponse } from '@/components/insights/treatment-response'
 import { Loader2 } from 'lucide-react'
 import { FetchError, TabsContent } from '@f0rge/ui'
 import { InsufficientDataBanner } from '@/components/signals/insufficient-data'
@@ -49,11 +50,7 @@ export function SignalsFetchStatus({
           className="mb-3 flex items-center justify-between gap-2 rounded-lg border border-warn/40 bg-warn/10 px-3 py-2 text-xs"
         >
           <span>Signals are taking longer than expected.</span>
-          <button
-            type="button"
-            className="font-medium underline-offset-4 hover:underline"
-            onClick={onRetry}
-          >
+          <button type="button" className="font-medium underline-offset-4 hover:underline" onClick={onRetry}>
             Keep waiting
           </button>
         </div>
@@ -64,21 +61,13 @@ export function SignalsFetchStatus({
           className="mb-3 flex items-center justify-between gap-2 rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive"
         >
           <span>Signals compute failed. Retry to try again.</span>
-          <button
-            type="button"
-            className="font-medium underline-offset-4 hover:underline"
-            onClick={onRetry}
-          >
+          <button type="button" className="font-medium underline-offset-4 hover:underline" onClick={onRetry}>
             Retry
           </button>
         </div>
       )}
       {isPending && !hasData && !computing && (
-        <div
-          role="status"
-          className="flex items-center justify-center py-12"
-          aria-label="Loading signals"
-        >
+        <div role="status" className="flex items-center justify-center py-12" aria-label="Loading signals">
           <Loader2 className="size-6 animate-spin text-muted-foreground" />
         </div>
       )}
@@ -93,18 +82,12 @@ export function SignalsFetchStatus({
           className="flex items-center justify-between gap-2 rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive"
         >
           <span>Couldn&apos;t refresh signals.</span>
-          <button
-            type="button"
-            className="font-medium underline-offset-4 hover:underline"
-            onClick={onRetry}
-          >
+          <button type="button" className="font-medium underline-offset-4 hover:underline" onClick={onRetry}>
             Retry
           </button>
         </div>
       )}
-      {isError && !hasData && (
-        <FetchError message="Failed to load signals." onRetry={onRetry} />
-      )}
+      {isError && !hasData && <FetchError message="Failed to load signals." onRetry={onRetry} />}
     </>
   )
 }
@@ -121,34 +104,25 @@ export function SignalsTabPanels({ data, goodDirection }: PanelsProps) {
 
       <TabsContent value="today" className="mt-0 space-y-6">
         {data.meta.insufficient_data ? (
-          <p className="text-sm text-muted-foreground">
-            Today&apos;s breakdown unlocks after more check-ins.
-          </p>
+          <p className="text-sm text-muted-foreground">Today&apos;s breakdown unlocks after more check-ins.</p>
         ) : (
           <>
             <TodayWaterfall today={data.today} goodDirection={goodDirection} />
             <CalibrationStrip series={data.today.calibration_series ?? []} />
             <ModelQuality model={data.model} />
-            <UnexplainedDays
-              unexplained={data.unexplained}
-              hideRelearning={data.model.relearning}
-            />
+            <UnexplainedDays unexplained={data.unexplained} hideRelearning={data.model.relearning} />
           </>
         )}
       </TabsContent>
 
       <TabsContent value="drivers" className="mt-0 space-y-4">
         {data.meta.insufficient_data ? (
-          <p className="text-sm text-muted-foreground">
-            Drivers unlock after more check-ins.
-          </p>
+          <p className="text-sm text-muted-foreground">Drivers unlock after more check-ins.</p>
         ) : (
           <>
             <div className="space-y-2">
               {data.drivers.length === 0 ? (
-                <p className="text-sm text-muted-foreground">
-                  No drivers identified yet.
-                </p>
+                <p className="text-sm text-muted-foreground">No drivers identified yet.</p>
               ) : (
                 data.drivers.map((d) => <DriverCard key={d.feature} driver={d} />)
               )}
@@ -159,6 +133,10 @@ export function SignalsTabPanels({ data, goodDirection }: PanelsProps) {
       </TabsContent>
 
       <TabsContent value="trends" className="mt-0">
+        <TreatmentResponse
+          outcome={data.meta.outcome}
+          label={data.trends.series.find((s) => s.key === data.meta.outcome)?.label ?? 'Outcome'}
+        />
         <SignalsTrendGrid series={data.trends.series} />
       </TabsContent>
     </>

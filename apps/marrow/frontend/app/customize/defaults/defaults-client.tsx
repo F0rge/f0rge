@@ -1,14 +1,11 @@
 'use client'
 
 import { useState, useMemo } from 'react'
-import Link from 'next/link'
-import { ArrowLeft } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button, FetchError } from '@f0rge/ui'
 import { handleMutationError } from '@f0rge/ui/api'
 import { CheckinDefaultsForm } from '@/components/customize/checkin-defaults-form'
-import { PageShell } from '@/components/layout/page-shell'
-import { PageHeader } from '@/components/layout/page-header'
+import { CustomizeDetail } from '@/components/customize/customize-detail'
 import {
   useUserSettings,
   useUpdateCheckinDefaults,
@@ -19,8 +16,10 @@ import {
 export default function DefaultsClient() {
   const settings = useUserSettings()
   const updateDefaults = useUpdateCheckinDefaults()
-  const { data: allSupplements = [], isLoading: supplementsLoading } = useSupplementCatalog(false)
-  const { data: allSymptoms = [], isLoading: symptomsLoading } = useSymptomCatalog(false)
+  const supplements = useSupplementCatalog(false)
+  const { data: allSupplements = [], isLoading: supplementsLoading } = supplements
+  const symptoms = useSymptomCatalog(false)
+  const { data: allSymptoms = [], isLoading: symptomsLoading } = symptoms
 
   const activeSupplements = useMemo(
     () => allSupplements.filter((s) => !s.archived),
@@ -77,32 +76,26 @@ export default function DefaultsClient() {
     }
   }
 
-  if (settings.isError) {
+  if (settings.isError || supplements.isError || symptoms.isError) {
     return (
-      <PageShell>
-        <FetchError message="Failed to load settings." onRetry={() => settings.refetch()} />
-      </PageShell>
+      <CustomizeDetail page="defaults">
+        <FetchError message="Failed to load settings." onRetry={() => {
+          void settings.refetch()
+          void supplements.refetch()
+          void symptoms.refetch()
+        }} />
+      </CustomizeDetail>
     )
   }
 
   const draftReady = selectedSupplements !== null && symptomDefaults !== null
 
   return (
-    <PageShell>
-      <PageHeader
-        leading={
-          <Link
-            href="/customize"
-            className="inline-flex items-center gap-1 text-sm text-muted-foreground transition-colors hover:text-foreground"
-          >
-            <ArrowLeft className="size-4" />
-            Back
-          </Link>
-        }
-        title="Check-in defaults"
-        subtitle="Prefills empty check-in days. Does not create a day until you change something."
-      />
+    <CustomizeDetail page="defaults">
 
+      <p className="mb-6 text-sm leading-relaxed text-muted-foreground">
+        New check-ins start with these values. The day is saved when you make a change.
+      </p>
       {draftReady ? (
         <>
           <CheckinDefaultsForm
@@ -117,11 +110,11 @@ export default function DefaultsClient() {
           />
           <div className="mt-8">
             <Button
-              className="w-full"
+              className="min-h-11 rounded-full px-6"
               onClick={() => void handleSave()}
               disabled={updateDefaults.isPending}
             >
-              {updateDefaults.isPending ? 'Saving…' : 'Save'}
+              {updateDefaults.isPending ? 'Saving…' : 'Save defaults'}
             </Button>
           </div>
         </>
@@ -135,6 +128,6 @@ export default function DefaultsClient() {
           </div>
         </div>
       )}
-    </PageShell>
+    </CustomizeDetail>
   )
 }

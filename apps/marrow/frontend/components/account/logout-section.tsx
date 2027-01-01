@@ -1,9 +1,9 @@
 'use client'
 
 import { useRouter } from 'next/navigation'
-import { LogOut } from 'lucide-react'
+import Link from 'next/link'
 import { Button } from '@f0rge/ui'
-import { SettingsCard } from '@/components/settings/settings-card'
+import { SettingsSection } from '@/components/settings/settings-section'
 import { useLogout } from '@/lib/api/hooks'
 import { handleMutationError } from '@f0rge/ui/api'
 
@@ -21,18 +21,14 @@ export function LogoutSection() {
   }
 
   return (
-    <SettingsCard title="Log out">
-      <p className="text-sm text-muted-foreground">End your session on this device.</p>
-      <Button
-        type="button"
-        variant="outline"
-        onClick={handleLogout}
-        disabled={logout.isPending}
-        className="w-full sm:w-auto"
-      >
-        <LogOut className="size-4" />
-        Log out
-      </Button>
-    </SettingsCard>
+    <SettingsSection>
+      <p>End your session on this device?</p>
+      <div className="flex items-center gap-4">
+        <Button type="button" onClick={handleLogout} disabled={logout.isPending}>
+          {logout.isPending ? 'Logging out…' : 'Log out'}
+        </Button>
+        {!logout.isPending && <Link className="py-2 text-sm text-muted-foreground" href="/settings">Cancel</Link>}
+      </div>
+    </SettingsSection>
   )
 }

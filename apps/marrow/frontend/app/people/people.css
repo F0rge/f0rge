@@ -1,0 +1,17 @@
+.people-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 52px;
+  padding-block: 4px;
+  overflow-wrap: anywhere;
+}
+.people-row + .people-row { border-top: 1px solid var(--line); padding-block: 10px }
+.people-row img { flex: none }
+.people-row p { min-width: 0 }
+.people-row button[data-slot="button"] { padding-inline: 14px }
+@media (max-width: 480px) {
+  .people-row { flex-wrap: wrap; gap: 8px }
+  .people-row > .flex-1 { min-width: 10ch }
+  .people-row > .shrink-0 { flex-wrap: wrap }
+}

@@ -1,10 +1,9 @@
 'use client'
 
 import { toast } from 'sonner'
-import { KeyRound } from 'lucide-react'
 import { Button } from '@f0rge/ui'
 import { PasswordInput, useForm } from '@f0rge/ui/forms'
-import { SettingsCard } from '@/components/settings/settings-card'
+import { SettingsSection } from '@/components/settings/settings-section'
 import { useChangePassword } from '@/lib/api/hooks'
 import { handleMutationError } from '@f0rge/ui/api'
 
@@ -40,7 +39,7 @@ export function PasswordSection() {
   })
 
   return (
-    <SettingsCard icon={KeyRound} title="Password">
+    <SettingsSection id="account-password" title="Password">
       <form onSubmit={handleSubmit} className="space-y-3">
         <PasswordInput
           key={form.key('currentPassword')}
@@ -70,6 +69,6 @@ export function PasswordSection() {
           {changePassword.isPending ? 'Saving...' : 'Change password'}
         </Button>
       </form>
-    </SettingsCard>
+    </SettingsSection>
   )
 }

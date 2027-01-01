@@ -22,12 +22,12 @@ export type CardId =
 export type CollapseId = CardId | 'protocol'
 
 export const DEFAULT_CARD_ORDER: readonly CardId[] = [
-  'food',
   'wellbeing',
   'gut',
+  'symptoms',
+  'food',
   'supplements',
   'medications',
-  'symptoms',
   'trackers',
   'notes',
 ]

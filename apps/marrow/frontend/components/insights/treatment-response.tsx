@@ -1,123 +1,96 @@
 'use client'
 
-import { cn, FetchError } from '@f0rge/ui'
-import { Loader2 } from 'lucide-react'
-import {
-  BarChart,
-  Bar,
-  XAxis,
-  YAxis,
-  Tooltip,
-  ResponsiveContainer,
-  Cell,
-} from 'recharts'
+import Link from 'next/link'
+import { useState } from 'react'
+import { ArrowUpRight, ChevronDown } from 'lucide-react'
+import { Button, FetchError } from '@f0rge/ui'
 import { useInsightsTreatmentResponse } from '@/lib/api/hooks'
 import type { TreatmentResponseRow } from '@/lib/api/types'
-import { chartStroke, statusText } from '@/lib/ui/status'
+import { display } from '@/lib/signals/calendar'
 
-interface Props {
-  outcome: string
-}
+const date = (day: string) => display(day, { day: 'numeric', month: 'short', year: 'numeric' })
 
 function TreatmentBar({ row }: { row: TreatmentResponseRow }) {
-  const chartData = [
-    { phase: 'Baseline', value: row.baseline_mean, n: row.baseline_n },
-    { phase: 'During', value: row.during_mean, n: row.during_n },
-    ...(row.after_mean !== null
-      ? [{ phase: 'After', value: row.after_mean, n: row.after_n }]
-      : []),
-  ].filter((d) => d.value !== null)
-
-  const deltaLabel =
-    row.delta_during_vs_baseline !== null
-      ? `${row.delta_during_vs_baseline > 0 ? '+' : ''}${row.delta_during_vs_baseline.toFixed(2)}`
-      : null
-
+  const phases = [
+    { label: 'Before', mean: row.baseline_mean, count: row.baseline_n },
+    { label: 'During', mean: row.during_mean, count: row.during_n },
+    ...(row.end_date ? [{ label: 'After', mean: row.after_mean, count: row.after_n }] : []),
+  ]
+  const max = Math.max(1, ...phases.map((p) => p.mean ?? 0))
+  const delta = row.delta_during_vs_baseline
   return (
-    <div className="rounded-xl bg-card p-3 ring-1 ring-foreground/10">
-      <div className="mb-2 flex items-center justify-between">
-        <div>
-          <p className="text-sm font-semibold">{row.name}</p>
-          <p className="text-xs text-muted-foreground capitalize">{row.type}</p>
-        </div>
-        {deltaLabel && (
-          <span
-            className={cn(
-              'text-sm font-semibold',
-              row.delta_during_vs_baseline! > 0 ? statusText.ok : statusText.destructive,
-            )}
-          >
-            {deltaLabel}
-          </span>
-        )}
-      </div>
-
-      <ResponsiveContainer width="100%" height={120}>
-        <BarChart data={chartData} margin={{ top: 4, right: 4, left: -24, bottom: 0 }}>
-          <XAxis dataKey="phase" tick={{ fontSize: 11 }} />
-          <YAxis tick={{ fontSize: 11 }} />
-          <Tooltip
-            contentStyle={{ fontSize: 12 }}
-            formatter={(val) =>
-              typeof val === 'number' ? val.toFixed(2) : val
-            }
-          />
-          <Bar dataKey="value" name="Mean" radius={[4, 4, 0, 0]}>
-            {chartData.map((entry, idx) => (
-              <Cell
-                key={idx}
-                fill={
-                  entry.phase === 'Baseline'
-                    ? chartStroke.muted
-                    : entry.phase === 'During'
-                      ? chartStroke[1]
-                      : chartStroke.ok
-                }
-              />
-            ))}
-          </Bar>
-        </BarChart>
-      </ResponsiveContainer>
-
-      <div className="mt-1 flex gap-3 text-xs text-muted-foreground">
-        <span>n baseline={row.baseline_n}</span>
-        <span>n during={row.during_n}</span>
-        {row.after_mean !== null && <span>n after={row.after_n}</span>}
-      </div>
-    </div>
+    <article>
+      <h3>{row.name}</h3>
+      <p>
+        {row.type} · {date(row.start_date)} – {row.end_date ? date(row.end_date) : 'ongoing'}
+      </p>
+      <dl>
+        {phases.map(({ label, mean, count }) => (
+          <div key={label}>
+            <dt>{label}</dt>
+            <dd>
+              <span className="ratio-rail" aria-hidden>
+                <i style={{ width: (100 * (mean ?? 0)) / max + '%' }} />
+              </span>
+              <strong>{mean === null ? '—' : mean.toFixed(2)}</strong>
+              <span>
+                {count} {count === 1 ? 'day' : 'days'}
+              </span>
+            </dd>
+          </div>
+        ))}
+      </dl>
+      {delta !== null && (
+        <p>
+          Change from before to during treatment{' '}
+          <strong>
+            {delta > 0 ? '+' : ''}
+            {delta.toFixed(2)}
+          </strong>
+        </p>
+      )}
+    </article>
   )
 }
 
-export function TreatmentResponse({ outcome }: Props) {
-  const { data, isLoading, isError, refetch } = useInsightsTreatmentResponse(outcome)
-
-  if (isLoading) {
-    return (
-      <div className="flex items-center justify-center py-6">
-        <Loader2 className="size-5 animate-spin text-muted-foreground" />
-      </div>
-    )
-  }
-
-  if (isError) {
-    return (
-      <FetchError message="Failed to load treatment data." onRetry={() => refetch()} />
-    )
-  }
-
-  if (!data || data.rows.length === 0) {
-    return (
-      <p className="py-4 text-sm text-muted-foreground">
-        No treatments with sufficient data yet.
-      </p>
-    )
-  }
-
+function TreatmentRows({ outcome }: { outcome: string }) {
+  const { data, isPending, isError, refetch } = useInsightsTreatmentResponse(outcome)
+  if (isPending) return <p role="status">Loading treatment history…</p>
+  if (isError) return <FetchError message="Couldn’t load your treatment history." onRetry={() => void refetch()} />
   return (
-    <div className="space-y-3">
-      {data.rows.map((row) => (
-        <TreatmentBar key={row.treatment_id} row={row} />
-      ))}
-    </div>
+    <>
+      {data.rows.length ? (
+        <>
+          <p>
+            Each row compares averages over the 30 days before treatment, the full treatment period and up to 30
+            days afterward. This uses all treatment dates. Other changes can also affect the scores.
+          </p>
+          {data.rows.map((row) => (
+            <TreatmentBar key={row.treatment_id} row={row} />
+          ))}
+        </>
+      ) : (
+        <p>A comparison needs five or more readings in the 30 days before a treatment starts.</p>
+      )}
+      <Link href="/treatments" className="soft-link">
+        Review treatments
+        <ArrowUpRight size={16} />
+      </Link>
+    </>
+  )
+}
+
+export function TreatmentResponse({ outcome, label }: { outcome: string; label: string }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <section className="treatment-comparisons">
+      <h2>
+        <Button variant="ghost" className="action-row" aria-expanded={open} onClick={() => setOpen(!open)}>
+          {label} around treatments
+          <ChevronDown size={16} />
+        </Button>
+      </h2>
+      {open && <TreatmentRows outcome={outcome} />}
+    </section>
   )
 }

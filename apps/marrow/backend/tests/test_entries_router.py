@@ -126,7 +126,9 @@ async def test_create_entry_201_shape(authed_client: AsyncClient) -> None:
     body = resp.json()
     assert body["date"] == "2026-02-01"
     assert body["overall"] == 3
-    assert body["schema_version"] == 4
+    assert body["schema_version"] == 5
+    assert body["flare"] is None
+    assert body["meals_complete"] is None
     assert body["photos"] == []
     assert body["effective_flags"] == []
     assert body["photo_derived_flags"] == []
@@ -134,6 +136,84 @@ async def test_create_entry_201_shape(authed_client: AsyncClient) -> None:
     assert "id" in body
     assert "created_at" in body
     assert "updated_at" in body
+
+
+@pytest.mark.usefixtures("memory_redis")
+async def test_day_confirmations_round_trip_and_clear_independently(
+    authed_client: AsyncClient,
+) -> None:
+    url = "/api/v1/entries/2026-02-01"
+    created = await authed_client.post(
+        "/api/v1/entries", json={**_VALID_PAYLOAD, "flare": False, "meals_complete": True}
+    )
+    assert created.status_code == 201
+    assert created.json()["flare"] is False
+    assert created.json()["meals_complete"] is True
+
+    fetched = await authed_client.get(url)
+    assert fetched.status_code == 200
+    assert fetched.json()["flare"] is False
+    assert fetched.json()["meals_complete"] is True
+
+    # An older client edits the same entry without either new key.
+    edited = await authed_client.put(url, json={"overall": 4})
+    assert edited.status_code == 200
+    assert edited.json()["flare"] is False
+    assert edited.json()["meals_complete"] is True
+
+    updated = await authed_client.put(url, json={"flare": True, "meals_complete": False})
+    assert updated.status_code == 200
+    listed = await authed_client.get("/api/v1/entries", params={"month": "2026-02"})
+    assert listed.status_code == 200
+    assert listed.json()[0]["flare"] is True
+    assert listed.json()[0]["meals_complete"] is False
+
+    cleared = await authed_client.put(url, json={"flare": None})
+    assert cleared.status_code == 200
+    assert cleared.json()["flare"] is None
+    assert cleared.json()["meals_complete"] is False
+    assert (await authed_client.put(url, json={"meals_complete": None})).status_code == 200
+    final = await authed_client.get(url)
+    assert final.json()["flare"] is None
+    assert final.json()["meals_complete"] is None
+
+
+async def test_day_confirmations_preserve_v4_ratings(authed_client: AsyncClient) -> None:
+    payload = {
+        **_VALID_PAYLOAD,
+        "schema_version": 4,
+        "overall": 5,
+        "stool_completeness": "complete",
+    }
+    created = await authed_client.post("/api/v1/entries", json=payload)
+    assert created.status_code == 201
+    assert created.json()["schema_version"] == 4
+    assert created.json()["flare"] is None
+    assert created.json()["meals_complete"] is None
+
+    updated = await authed_client.put(
+        "/api/v1/entries/2026-02-01", json={"meals_complete": False, "flare": True}
+    )
+    assert updated.status_code == 200
+    body = updated.json()
+    assert body["schema_version"] == 4
+    assert body["overall"] == 5
+    assert body["stool_completeness"] == "complete"
+    assert body["flare"] is True
+    assert body["meals_complete"] is False
+
+
+@pytest.mark.parametrize("field", ["flare", "meals_complete"])
+async def test_day_confirmations_require_boolean_or_null(
+    authed_client: AsyncClient, field: str
+) -> None:
+    invalid = await authed_client.post("/api/v1/entries", json={**_VALID_PAYLOAD, field: "false"})
+    assert invalid.status_code == 422
+    created = await authed_client.post("/api/v1/entries", json={**_VALID_PAYLOAD, field: None})
+    assert created.status_code == 201
+    assert created.json()[field] is None
+    updated = await authed_client.put("/api/v1/entries/2026-02-01", json={field: 1})
+    assert updated.status_code == 422
 
 
 async def test_create_duplicate_date_409(authed_client: AsyncClient) -> None:

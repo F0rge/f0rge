@@ -1,8 +1,8 @@
 'use client'
 
-import { useRef, useState, useEffect, useCallback } from 'react'
-import { useQueryClient, useMutation } from '@tanstack/react-query'
-import { apiPost, apiPut, ApiError } from '@f0rge/ui/api'
+import { useEffect, useMemo, useSyncExternalStore } from 'react'
+import { type QueryClient, useQueryClient, useMutation } from '@tanstack/react-query'
+import { apiPost, apiPut, ApiError, getErrorDetail, apiRequestHeaders } from '@f0rge/ui/api'
 import type { Entry, EntryCreate } from '@/lib/api/types'
 import { invalidateSignals } from '@/lib/api/hooks/signals'
 
@@ -12,6 +12,7 @@ export interface AutosaveState {
   status: AutosaveStatus
   lastSavedAt: number | null
   errorMessage: string | null
+  conflict: boolean
 }
 
 interface UseAutosaveEntryArgs {
@@ -23,11 +24,13 @@ interface UseAutosaveEntryArgs {
 }
 
 type PayloadPatch = Partial<EntryCreate>
+type EntryWrite = { method: 'POST'; data: EntryCreate } | { method: 'PUT'; data: PayloadPatch }
 
 interface UseAutosaveEntryReturn extends AutosaveState {
   flush: (patch?: PayloadPatch) => void
   forceFlush: (patch?: PayloadPatch) => Promise<void>
   retry: () => void
+  keepChanges: () => Promise<void>
   flushBeacon: (patch?: PayloadPatch) => void
 }
 
@@ -35,49 +38,265 @@ const DEBOUNCE_MS = 500
 const MAX_RETRY_ATTEMPTS = 5
 const BACKOFF_BASE_MS = 1000
 
-/** Optimistic local state after sendBeacon POST create (same session must not POST again). */
-export function recordBeaconCreateLocalState(
-  entryCreatedRef: { current: boolean },
-  lastSerializedRef: { current: string | null },
-  serialized: string,
-): void {
-  entryCreatedRef.current = true
-  lastSerializedRef.current = serialized
+// EntryUpdate applies only fields included in the PUT. In particular, keep explicit
+// nulls (clearing an answer) separate from missing fields (another tab's edits).
+function changedFields(payload: EntryCreate, baseline: PayloadPatch): PayloadPatch {
+  return Object.fromEntries(
+    Object.entries(payload).filter(
+      ([field, value]) =>
+        field !== 'date' && JSON.stringify(value) !== JSON.stringify(baseline[field as keyof EntryCreate]),
+    ),
+  )
 }
 
-// Silent create — sets query data instead of invalidating, preventing hydration re-run.
-// networkMode:'always' ensures mutateAsync rejects immediately when offline instead of
-// suspending in React Query's pause queue (which would block our retry chain).
-function useCreateEntrySilent(date: string) {
-  const queryClient = useQueryClient()
-  return useMutation({
-    mutationFn: (data: EntryCreate) => apiPost('/entries', data) as Promise<Entry>,
-    networkMode: 'always',
-    onSuccess: (serverEntry: Entry) => {
-      queryClient.setQueryData(['entry', date], serverEntry)
-      // Still refresh the list so history view updates.
-      queryClient.invalidateQueries({ queryKey: ['entries'] })
-      queryClient.invalidateQueries({ queryKey: ['weather'] })
-      queryClient.invalidateQueries({ queryKey: ['enriched'] })
-      invalidateSignals(queryClient)
-    },
-  })
+class UnconfirmedAnswers extends Error {}
+
+// An older API can accept the rest of the day and silently ignore these fields.
+// Keep unconfirmed answers dirty without replaying the other fields on retry.
+function acknowledgedDraft(
+  payload: EntryCreate,
+  sent: PayloadPatch,
+  previous: PayloadPatch,
+  entry: Entry,
+) {
+  const confirmed = { ...payload }
+  for (const field of ['flare', 'meals_complete'] as const) {
+    // Null on a blank day is a default. Clearing an existing Yes or No needs an explicit null back.
+    if (sent[field] === undefined || (sent[field] === null && previous[field] == null)) continue
+    confirmed[field] = entry?.[field] === undefined ? previous[field] ?? null : entry[field]
+  }
+  return JSON.stringify(confirmed)
 }
 
-// Silent update — same pattern as create.
-function useUpdateEntrySilent(date: string) {
-  const queryClient = useQueryClient()
-  return useMutation({
-    mutationFn: (data: EntryCreate) => apiPut(`/entries/${date}`, data) as Promise<Entry>,
-    networkMode: 'always',
-    onSuccess: (serverEntry: Entry) => {
-      queryClient.setQueryData(['entry', date], serverEntry)
-      queryClient.invalidateQueries({ queryKey: ['entries'] })
-      queryClient.invalidateQueries({ queryKey: ['weather'] })
-      queryClient.invalidateQueries({ queryKey: ['enriched'] })
-      invalidateSignals(queryClient)
-    },
-  })
+function retryable(error: unknown) {
+  if (error instanceof UnconfirmedAnswers) return false
+  return !(error instanceof ApiError) || error.status >= 500 || error.status === 408 || error.status === 429
+}
+
+/** One queue per mounted day. A forced flush and background autosave share the same write sequence. */
+export function createEntryAutosave(
+  client: QueryClient,
+  date: string,
+  write: (request: EntryWrite) => Promise<Entry>,
+) {
+  const key = ['entry', date]
+  const currentQuery = () => client.getQueryCache().find({ queryKey: key, exact: true })
+  const owner = currentQuery()
+  // Signing out clears the cache. A new session can have the same date and a different Query.
+  const current = () => currentQuery() === owner
+  let created = false
+  let saved: string | null = null
+  let pending: EntryCreate | null = null
+  let inFlight: Promise<void> | null = null
+  let useKeepalive = false
+  let conflict: ApiError | null = null
+  let lastFailed: string | null = null
+  let attempts = 0
+  let timer: ReturnType<typeof setTimeout> | null = null
+  let state: AutosaveState = { status: 'idle', lastSavedAt: null, errorMessage: null, conflict: false }
+  const listeners = new Set<() => void>()
+
+  function publish(patch: Partial<AutosaveState>) {
+    state = { ...state, ...patch }
+    listeners.forEach((notify) => notify())
+  }
+
+  function cancelTimer() {
+    if (timer !== null) clearTimeout(timer)
+    timer = null
+  }
+
+  function subscribe(notify: () => void) {
+    listeners.add(notify)
+    return () => {
+      listeners.delete(notify)
+      if (!listeners.size) cancelTimer()
+    }
+  }
+
+  function schedule(delay: number) {
+    cancelTimer()
+    if (!listeners.size || conflict || !current()) return
+    timer = setTimeout(backgroundSave, delay)
+  }
+
+  function settleUndo() {
+    if (conflict || lastFailed === saved || (!lastFailed && state.status !== 'saving')) return
+    lastFailed = null
+    attempts = 0
+    publish({ status: state.lastSavedAt === null ? 'idle' : 'saved', errorMessage: null })
+  }
+
+  function stage(payload: EntryCreate | null, enabled: boolean, existing: boolean) {
+    if (existing) created = true
+    const serialized = JSON.stringify(payload)
+    const same = serialized === JSON.stringify(pending)
+    pending = payload
+    if (same && lastFailed && timer !== null) return
+    cancelTimer()
+    if (!payload || conflict) return
+    // Initial hydration and defaults can be used by photo-first creation, but
+    // aren't an edit. Undo may also restore the baseline before debounce expires.
+    if (!enabled) saved = serialized
+    if (!enabled || serialized === saved || inFlight) {
+      if (!inFlight && serialized === saved) settleUndo()
+      return
+    }
+    if (state.status === 'saved') publish({ status: 'saving' })
+    schedule(DEBOUNCE_MS)
+  }
+
+  function applyPatch(patch?: PayloadPatch) {
+    if (patch && pending) pending = { ...pending, ...patch }
+  }
+
+  function assertCurrent() {
+    if (!current()) throw new Error('Your session changed. Reload this day.')
+  }
+
+  async function drain() {
+    while (pending) {
+      assertCurrent()
+      const payload = pending
+      const serialized = JSON.stringify(payload)
+      const previous: PayloadPatch = created && saved ? JSON.parse(saved) : {}
+      const changes = created ? changedFields(payload, previous) : null
+      if (changes && !Object.keys(changes).length) return settleUndo()
+      cancelTimer()
+      publish({ status: 'saving', errorMessage: null })
+      try {
+        const send = useKeepalive ? writeOnPageHide : write
+        const entry = await send(changes ? { method: 'PUT', data: changes } : { method: 'POST', data: payload })
+        assertCurrent()
+        created = true
+        saved = acknowledgedDraft(payload, changes ?? payload, previous, entry)
+        // Even a partial response confirms the day exists. Cache the server's
+        // row, keeping any unconfirmed answers only in the pending draft.
+        if (owner) client.setQueryData(key, entry)
+        for (const list of ['entries', 'weather', 'enriched'])
+          void client.invalidateQueries({ queryKey: [list] })
+        void invalidateSignals(client)
+        if (saved !== serialized) {
+          throw new UnconfirmedAnswers('Some answers weren’t saved. Keep this day open and try again later.')
+        }
+        attempts = 0
+        lastFailed = null
+      } catch (error) {
+        if (!current()) throw error
+        lastFailed = serialized
+        attempts++
+        if (error instanceof ApiError && error.status === 409) {
+          conflict = error
+          if (getErrorDetail(error, '') === 'Account changed. Reload Marrow.') {
+            client.clear()
+            window.location.reload()
+            throw error
+          }
+        }
+        if (!conflict && serialized !== saved && JSON.stringify(pending) === saved) {
+          settleUndo()
+          throw error
+        }
+        const again = retryable(error) && attempts < MAX_RETRY_ATTEMPTS && listeners.size > 0
+        publish({
+          status: again ? 'saving' : 'error',
+          conflict: !!conflict,
+          errorMessage: conflict
+            ? 'This day changed elsewhere. Reload before editing again.'
+            : error instanceof UnconfirmedAnswers
+              ? error.message
+              : getErrorDetail(error, 'Could not save your check-in.'),
+        })
+        if (again) schedule(Math.min(BACKOFF_BASE_MS * 2 ** (attempts - 1), 30_000))
+        // Meal uploads must stop immediately, even when the day will retry later.
+        throw error
+      }
+      // A newer edit (including undo) arrived during the request. Drain it now,
+      // with no second debounce and no window in which a meal can start early.
+      if (JSON.stringify(pending) === serialized) {
+        publish({ status: 'saved', lastSavedAt: Date.now(), errorMessage: null })
+        return
+      }
+    }
+  }
+
+  function save() {
+    cancelTimer()
+    if (conflict) return Promise.reject(conflict)
+    if (inFlight) return inFlight
+    if (current() && created && JSON.stringify(pending) === saved) return Promise.resolve()
+    inFlight = drain().finally(() => {
+      useKeepalive = false
+      inFlight = null
+    })
+    return inFlight
+  }
+
+  function backgroundSave() {
+    // Background errors are surfaced through the status and manual retry control.
+    void save().catch(() => {})
+  }
+
+  function flush(patch?: PayloadPatch) {
+    applyPatch(patch)
+    cancelTimer()
+    if (!pending || conflict || !current() || inFlight) return
+    const serialized = JSON.stringify(pending)
+    if (serialized === saved || (!listeners.size && serialized === lastFailed)) return
+    backgroundSave()
+  }
+
+  function forceFlush(patch?: PayloadPatch): Promise<void> {
+    applyPatch(patch)
+    if (!pending && !inFlight) return Promise.reject(new Error('Wait for this day to load before saving.'))
+    return save()
+  }
+
+  function retry() {
+    if (!listeners.size || conflict || inFlight) return
+    attempts = 0
+    backgroundSave()
+  }
+
+  async function keepChanges() {
+    // A competing POST must never become an automatic full replacement. After
+    // explicit confirmation, send just this tab's edits to the existing day.
+    if (!conflict || !pending || !listeners.size) return
+    assertCurrent()
+    created = true
+    conflict = null
+    lastFailed = null
+    attempts = 0
+    publish({ status: 'saving', errorMessage: null, conflict: false })
+    await save()
+    assertCurrent()
+  }
+
+  // A page can resume from the back/forward cache. Keep the same acknowledgement
+  // and session checks, even when the browser sends the request on page exit.
+  async function writeOnPageHide({ method, data }: EntryWrite): Promise<Entry> {
+    const response = await fetch(method === 'POST' ? '/api/v1/entries' : '/api/v1/entries/' + date, {
+      method,
+      headers: { ...apiRequestHeaders(), 'Content-Type': 'application/json' },
+      credentials: 'include',
+      keepalive: true,
+      body: JSON.stringify(data),
+    })
+    if (!response.ok) throw new ApiError(await response.text(), response.status)
+    return response.json()
+  }
+
+  function flushBeacon(patch?: PayloadPatch) {
+    applyPatch(patch)
+    if (!pending || conflict || !current()) return
+    if (!inFlight && JSON.stringify(pending) === saved) return
+    // Keep page-exit edits on the same queue. An overlapping PUT can finish
+    // before the earlier request and leave the server with the older answer.
+    useKeepalive = true
+    backgroundSave()
+  }
+
+  return { subscribe, snapshot: () => state, stage, flush, forceFlush, retry, keepChanges, flushBeacon }
 }
 
 export function useAutosaveEntry({
@@ -87,236 +306,29 @@ export function useAutosaveEntry({
   blocked,
   hasExistingEntry,
 }: UseAutosaveEntryArgs): UseAutosaveEntryReturn {
-  const createMutation = useCreateEntrySilent(date)
-  const updateMutation = useUpdateEntrySilent(date)
-
-  // Refs — do not trigger re-renders.
-  const lastSerializedRef = useRef<string | null>(null)
-  const pendingPayloadRef = useRef<EntryCreate | null>(null)
-  const inFlightRef = useRef(false)
-  const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const retryAttemptRef = useRef(0)
-  const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  // Track whether entry has been created during this session (even if prop hasn't updated yet).
-  const entryCreatedRef = useRef(hasExistingEntry)
-
-  // React state — drives re-renders only when these change.
-  const [status, setStatus] = useState<AutosaveStatus>('idle')
-  const [lastSavedAt, setLastSavedAt] = useState<number | null>(null)
-  const [errorMessage, setErrorMessage] = useState<string | null>(null)
-
-  // Keep ref in sync with prop so we pick up server-confirmed existence.
-  useEffect(() => {
-    if (hasExistingEntry) entryCreatedRef.current = true
-  }, [hasExistingEntry])
-
-  const clearDebounce = useCallback(() => {
-    if (debounceTimerRef.current !== null) {
-      clearTimeout(debounceTimerRef.current)
-      debounceTimerRef.current = null
-    }
-  }, [])
-
-  const clearRetry = useCallback(() => {
-    if (retryTimerRef.current !== null) {
-      clearTimeout(retryTimerRef.current)
-      retryTimerRef.current = null
-    }
-  }, [])
-
-  // fireRef allows the fire function to call itself recursively without
-  // needing to be listed in its own useCallback dependency array.
-  const fireRef = useRef<() => Promise<void>>(async () => { /* initialised below */ })
-
-  const fire = useCallback(async () => {
-    const toSend = pendingPayloadRef.current
-    if (!toSend) return
-
-    const serialized = JSON.stringify(toSend)
-    inFlightRef.current = true
-    setStatus('saving')
-
-    try {
-      // Use create (POST) if entry hasn't been created yet, PUT otherwise.
-      if (!entryCreatedRef.current) {
-        await createMutation.mutateAsync(toSend)
-        entryCreatedRef.current = true
-      } else {
-        await updateMutation.mutateAsync(toSend)
-      }
-
-      lastSerializedRef.current = serialized
-      retryAttemptRef.current = 0
-      setStatus('saved')
-      setLastSavedAt(Date.now())
-      setErrorMessage(null)
-
-      // If payload drifted during the in-flight request, fire again immediately.
-      const currentSerialized = JSON.stringify(pendingPayloadRef.current)
-      if (currentSerialized !== serialized) {
-        inFlightRef.current = false
-        void fireRef.current()
-        return
-      }
-    } catch (err) {
-      let msg = 'Unknown error'
-      if (err instanceof ApiError) {
-        if (err.status === 409) {
-          // Entry already exists — flip to update mode and retry.
-          entryCreatedRef.current = true
-          inFlightRef.current = false
-          void fireRef.current()
-          return
-        }
-        msg = err.message
-      } else if (err instanceof Error) {
-        msg = err.message
-      }
-
-      retryAttemptRef.current += 1
-      setErrorMessage(msg)
-
-      if (retryAttemptRef.current >= MAX_RETRY_ATTEMPTS) {
-        setStatus('error')
-        inFlightRef.current = false
-        return
-      }
-
-      // Exponential backoff: 1s, 2s, 4s, capped at 30s.
-      const backoffMs = Math.min(
-        BACKOFF_BASE_MS * Math.pow(2, retryAttemptRef.current - 1),
-        30_000,
-      )
-      clearRetry()
-      retryTimerRef.current = setTimeout(() => {
-        inFlightRef.current = false
-        void fireRef.current()
-      }, backoffMs)
-      return
-    }
-
-    inFlightRef.current = false
-  }, [createMutation, updateMutation, clearRetry])
-
-  // Keep the ref current so recursive calls always use the latest version.
-  // Must be in a layout effect (not render) to satisfy react-hooks/refs.
-  useEffect(() => {
-    fireRef.current = fire
+  const client = useQueryClient()
+  const { mutateAsync } = useMutation({
+    mutationFn: (request: EntryWrite) =>
+      (request.method === 'POST'
+        ? apiPost('/entries', request.data)
+        : apiPut('/entries/' + date, request.data)) as Promise<Entry>,
+    networkMode: 'always',
+    retry: false,
   })
+  const queue = useMemo(() => createEntryAutosave(client, date, mutateAsync), [client, date, mutateAsync])
+  const state = useSyncExternalStore(queue.subscribe, queue.snapshot, queue.snapshot)
 
-  // React to payload/enabled changes.
   useEffect(() => {
-    if (payload === null) {
-      clearDebounce()
-      return
-    }
+    queue.stage(payload, enabled, hasExistingEntry)
+  }, [queue, payload, enabled, hasExistingEntry])
 
-    const serialized = JSON.stringify(payload)
-    if (serialized === lastSerializedRef.current) return
-
-    // Not dirty yet: hydration / check-in defaults are settling into form state.
-    // Stage the payload so forceFlush (photo-first) can still create a row, but
-    // also baseline lastSerializedRef so flush()/flushBeacon() (pagehide) do
-    // not persist an empty-day visit just because defaults prefilled the form.
-    // Once `enabled` flips true (a real edit), staging resumes for autosave.
-    if (!enabled) {
-      pendingPayloadRef.current = payload
-      lastSerializedRef.current = serialized
-      clearDebounce()
-      return
-    }
-
-    // Stage the payload and debounce-save when dirty.
-    pendingPayloadRef.current = payload
-    clearDebounce()
-
-    // setStatus is called inside the timer callback (not synchronously in the
-    // effect body) to satisfy react-hooks/set-state-in-effect.
-    debounceTimerRef.current = setTimeout(() => {
-      setStatus('saving')
-      if (!inFlightRef.current) {
-        void fireRef.current()
-      }
-    }, DEBOUNCE_MS)
-  }, [payload, enabled, clearDebounce])
-
-  // Cleanup on unmount.
-  useEffect(() => {
-    return () => {
-      clearDebounce()
-      clearRetry()
-    }
-  }, [clearDebounce, clearRetry])
-
-  const applyPayloadPatch = useCallback((patch?: PayloadPatch) => {
-    if (!patch || !pendingPayloadRef.current) return
-    pendingPayloadRef.current = { ...pendingPayloadRef.current, ...patch }
-  }, [])
-
-  // flush: clear debounce and fire now if there's something pending.
-  const flush = useCallback((patch?: PayloadPatch) => {
-    applyPayloadPatch(patch)
-    clearDebounce()
-    if (pendingPayloadRef.current && !inFlightRef.current) {
-      const serialized = JSON.stringify(pendingPayloadRef.current)
-      if (serialized !== lastSerializedRef.current) {
-        void fire()
-      }
-    }
-  }, [applyPayloadPatch, clearDebounce, fire])
-
-  // forceFlush: fires even if payload matches last sent — used by photo upload to ensure
-  // an entry row exists before uploading a photo.
-  const forceFlush = useCallback(async (patch?: PayloadPatch) => {
-    applyPayloadPatch(patch)
-    clearDebounce()
-    if (pendingPayloadRef.current && !inFlightRef.current) {
-      await fire()
-    }
-  }, [applyPayloadPatch, clearDebounce, fire])
-
-  const retry = useCallback(() => {
-    clearRetry()
-    retryAttemptRef.current = 0
-    inFlightRef.current = false
-    void fire()
-  }, [clearRetry, fire])
-
-  // flushBeacon: safe to call during pagehide — uses keepalive fetch (PUT) or
-  // sendBeacon (POST) so the request survives page teardown. No-ops when
-  // pendingPayload matches the last successfully serialized value.
-  const flushBeacon = useCallback((patch?: PayloadPatch) => {
-    applyPayloadPatch(patch)
-    const toSend = pendingPayloadRef.current
-    if (!toSend) return
-
-    const serialized = JSON.stringify(toSend)
-    if (serialized === lastSerializedRef.current) return
-
-    if (entryCreatedRef.current) {
-      // Entry exists — use keepalive PUT (browser keeps socket open after page teardown).
-      fetch(`/api/v1/entries/${date}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'include',
-        keepalive: true,
-        body: serialized,
-      })
-      lastSerializedRef.current = serialized
-    } else {
-      // Entry doesn't exist yet — sendBeacon is POST-only, which matches our create endpoint.
-      navigator.sendBeacon(
-        '/api/v1/entries',
-        new Blob([serialized], { type: 'application/json' }),
-      )
-      recordBeaconCreateLocalState(entryCreatedRef, lastSerializedRef, serialized)
-    }
-  }, [applyPayloadPatch, date])
-
-  // Derive blocked state at render time. `blocked` is a first-class prop (the
-  // Bristol-gate flag) — not inferred from `enabled` — so clean page load
-  // (enabled=false, blocked=false) correctly yields `status` ('idle'), not 'blocked'.
-  const computedStatus: AutosaveStatus = blocked ? 'blocked' : status
-
-  return { status: computedStatus, lastSavedAt, errorMessage, flush, forceFlush, retry, flushBeacon }
+  return {
+    ...state,
+    status: blocked ? 'blocked' : state.status,
+    flush: queue.flush,
+    forceFlush: queue.forceFlush,
+    retry: queue.retry,
+    keepChanges: queue.keepChanges,
+    flushBeacon: queue.flushBeacon,
+  }
 }

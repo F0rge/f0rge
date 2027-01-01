@@ -1,7 +1,7 @@
 'use client'
 
 import { toast } from 'sonner'
-import { RefreshCw, Sparkles } from 'lucide-react'
+import { RefreshCw } from 'lucide-react'
 import {
   useUserSettings,
   useUpdateLLMSettings,
@@ -11,9 +11,9 @@ import {
 } from '@/lib/api/hooks'
 import { handleMutationError } from '@f0rge/ui/api'
 import { PasswordInput, useForm } from '@f0rge/ui/forms'
-import { SettingsCard } from './settings-card'
+import { SettingsSection } from './settings-section'
 import { ModelPicker } from './model-picker'
-import { BUTTON_CLASS } from './constants'
+import { Button, FetchError } from '@f0rge/ui'
 
 const LLM_MODELS = [
   { value: 'google/gemini-3-flash-preview', label: 'Gemini 3 Flash Preview (default)' },
@@ -38,7 +38,7 @@ export function AiSettingsSection() {
   const testEmbedding = useTestEmbeddingConnection()
 
   const form = useForm({
-    mode: 'uncontrolled',
+    mode: 'controlled',
     initialValues: {
       llmApiKey: '',
       llmModel: '',
@@ -89,8 +89,8 @@ export function AiSettingsSection() {
           await updateEmbedding.mutateAsync({
             embedding_model: previous.embedding_model,
           })
-        } catch {
-          // Best-effort rollback
+        } catch (rollbackError) {
+          handleMutationError(rollbackError, 'Could not restore the previous embedding model')
         }
       }
       handleMutationError(err, 'Failed to save AI settings')
@@ -103,7 +103,7 @@ export function AiSettingsSection() {
       if (result.ok) {
         toast.success('Analysis connection works')
       } else {
-        toast.error(`Analysis connection failed: ${result.detail ?? 'unknown error'}`)
+        toast.error(result.detail || 'Analysis connection failed')
       }
     } catch (err) {
       handleMutationError(err, 'Analysis connection test failed')
@@ -116,15 +116,20 @@ export function AiSettingsSection() {
       if (result.ok) {
         toast.success('Embedding connection works')
       } else {
-        toast.error(`Embedding connection failed: ${result.detail ?? 'unknown error'}`)
+        toast.error(result.detail || 'Embedding connection failed')
       }
     } catch (err) {
       handleMutationError(err, 'Embedding connection test failed')
     }
   }
 
+  if (userSettings.isError) {
+    return <FetchError message="Could not load AI settings." onRetry={() => userSettings.refetch()} />
+  }
+  if (!userSettings.data) return <div className="h-52 animate-pulse rounded-xl bg-muted" />
+
   return (
-    <SettingsCard icon={Sparkles} iconClassName="text-muted-foreground" title="AI & Embeddings">
+    <SettingsSection>
       <div className="space-y-1">
         <p className="text-xs font-medium text-muted-foreground">Provider</p>
         <p className="text-sm">OpenRouter</p>
@@ -133,7 +138,8 @@ export function AiSettingsSection() {
       <div>
         <PasswordInput
           key={form.key('llmApiKey')}
-          label="API Key"
+          label="API key"
+          autoComplete="new-password"
           placeholder="sk-or-..."
           {...form.getInputProps('llmApiKey')}
         />
@@ -145,16 +151,16 @@ export function AiSettingsSection() {
         </p>
       </div>
 
-      <div className="grid gap-4 lg:grid-cols-2 lg:gap-6">
+      <div className="grid min-w-0 grid-cols-1 gap-5">
         <ModelPicker
           label="Analysis model"
           options={LLM_MODELS}
           currentModel={userSettings.data?.llm_model}
-          model={form.getValues().llmModel}
+          model={form.values.llmModel}
           onModelChange={(value) => form.setFieldValue('llmModel', value)}
-          customModel={form.getValues().llmCustomModel}
+          customModel={form.values.llmCustomModel}
           onCustomModelChange={(value) => form.setFieldValue('llmCustomModel', value)}
-          useCustom={form.getValues().llmUseCustom}
+          useCustom={form.values.llmUseCustom}
           onUseCustomChange={(value) => form.setFieldValue('llmUseCustom', value)}
           customPlaceholder="e.g. mistralai/mistral-7b-instruct"
         />
@@ -163,43 +169,43 @@ export function AiSettingsSection() {
           label="Embedding model"
           options={EMBEDDING_MODELS}
           currentModel={userSettings.data?.embedding_model}
-          model={form.getValues().embeddingModel}
+          model={form.values.embeddingModel}
           onModelChange={(value) => form.setFieldValue('embeddingModel', value)}
-          customModel={form.getValues().embeddingCustomModel}
+          customModel={form.values.embeddingCustomModel}
           onCustomModelChange={(value) => form.setFieldValue('embeddingCustomModel', value)}
-          useCustom={form.getValues().embeddingUseCustom}
+          useCustom={form.values.embeddingUseCustom}
           onUseCustomChange={(value) => form.setFieldValue('embeddingUseCustom', value)}
           customPlaceholder="e.g. cohere/embed-v4"
         />
       </div>
 
       <p className="text-xs text-muted-foreground">
-        Embeddings power future RAG / semantic search. The pipeline is not fully populated yet.
+        Embeddings support meal search. Tests use your saved settings.
       </p>
 
       <div className="flex flex-wrap gap-2">
-        <button type="button" onClick={handleSave} disabled={saving} className={BUTTON_CLASS}>
-          {saving ? 'Saving...' : 'Save'}
-        </button>
-        <button
+        <Button type="button" onClick={handleSave} disabled={saving}>
+          {saving ? 'Saving…' : 'Save settings'}
+        </Button>
+        <Button
+          variant="outline"
           type="button"
           onClick={handleTestLLM}
-          disabled={testLLM.isPending}
-          className={BUTTON_CLASS}
+          disabled={saving || testLLM.isPending}
         >
           <RefreshCw className={`size-4 ${testLLM.isPending ? 'animate-spin' : ''}`} />
-          {testLLM.isPending ? 'Testing...' : 'Test analysis'}
-        </button>
-        <button
+          {testLLM.isPending ? 'Testing…' : 'Test analysis'}
+        </Button>
+        <Button
+          variant="outline"
           type="button"
           onClick={handleTestEmbedding}
-          disabled={testEmbedding.isPending}
-          className={BUTTON_CLASS}
+          disabled={saving || testEmbedding.isPending}
         >
           <RefreshCw className={`size-4 ${testEmbedding.isPending ? 'animate-spin' : ''}`} />
-          {testEmbedding.isPending ? 'Testing...' : 'Test embeddings'}
-        </button>
+          {testEmbedding.isPending ? 'Testing…' : 'Test embeddings'}
+        </Button>
       </div>
-    </SettingsCard>
+    </SettingsSection>
   )
 }

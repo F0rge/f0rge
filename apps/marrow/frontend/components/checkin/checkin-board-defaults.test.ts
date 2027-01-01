@@ -1,183 +1,53 @@
 import { describe, expect, it } from 'vitest'
+import type { Entry } from '@/lib/api/types'
+import { resolveEmptyDayDefaults } from './checkin-board-defaults'
+import { entryDraft, revise } from './entry-draft'
 
-import { shouldApplyEntryHydration } from './checkin-board-entry-sync'
-import { resolveEmptyDayDefaults, type EmptyDayDefaultsInput } from './checkin-board-defaults'
+const date = '2026-12-31'
+const ready = { defaultsReady: true, defaultSupplements: 'example', defaultSymptoms: { example: 0 } }
+const defaults = resolveEmptyDayDefaults(ready)
 
-const ready: EmptyDayDefaultsInput = {
-  defaultsReady: true,
-  defaultSupplements: 'magnesium',
-  defaultSymptoms: { example_symptom: 4 },
-}
-
-/**
- * Mirrors the two effects in useCheckinBoardState for supplement and symptom
- * fields. The defaults seed runs first. The no-entry reset runs second and
- * must write resolveEmptyDayDefaults, not blanks.
- */
-function supplementsAfterBoardEffects(
-  input: EmptyDayDefaultsInput & {
-    hasEntry: boolean
-    isDirty: boolean
-    supplementsTouched: boolean
-    symptomsTouched: boolean
-    currentSupplements: string
-    currentSymptoms: Record<string, number>
-    entrySupplements?: string
-    entrySymptoms?: Record<string, number>
-  },
-) {
-  let supplements = input.currentSupplements
-  let symptoms = input.currentSymptoms
-
-  const canSeed =
-    !input.hasEntry &&
-    !input.isDirty &&
-    !input.supplementsTouched &&
-    !input.symptomsTouched &&
-    input.defaultsReady
-  if (canSeed) {
-    const seeded = resolveEmptyDayDefaults(input)
-    supplements = seeded.supplements
-    symptoms = seeded.symptoms
-  }
-
-  if (!shouldApplyEntryHydration(input.isDirty)) {
-    return { supplements, symptoms }
-  }
-  if (input.hasEntry) {
-    return {
-      supplements: input.entrySupplements ?? '',
-      symptoms: input.entrySymptoms ?? {},
-    }
-  }
-  return resolveEmptyDayDefaults(input)
-}
-
-const untouched = {
-  hasEntry: false,
-  isDirty: false,
-  supplementsTouched: false,
-  symptomsTouched: false,
-  currentSupplements: '',
-  currentSymptoms: {} as Record<string, number>,
-}
-
-describe('resolveEmptyDayDefaults', () => {
-  it('returns saved defaults once settings and catalogs are ready', () => {
-    expect(resolveEmptyDayDefaults(ready)).toEqual({
-      supplements: 'magnesium',
-      symptoms: { example_symptom: 4 },
+describe('Daybook drafts', () => {
+  it('waits for loaded catalogs and keeps zero severities', () => {
+    expect(resolveEmptyDayDefaults({ ...ready, defaultsReady: false })).toEqual({
+      supplements: '',
+      symptoms: {},
+    })
+    const draft = entryDraft(date, null, defaults)
+    expect(draft.supplements).toBe('example')
+    expect(draft.symptoms_json).toEqual({ example: 0 })
+    expect(draft.flare).toBeNull()
+    expect(draft.meals_complete).toBeNull()
+    expect(draft.alcohol_units).toBeNull()
+  })
+  it('keeps existing answers, including empty selections, separate from defaults', () => {
+    const saved = {
+      date,
+      supplements: '',
+      symptoms_json: {},
+      user_added_flags: [],
+      diet_risk: 'derived',
+      flare: false,
+      meals_complete: false,
+      alcohol_units: 0,
+    } as unknown as Entry
+    expect(entryDraft(date, saved, defaults)).toMatchObject({
+      supplements: '',
+      symptoms_json: {},
+      diet_risk: '',
+      flare: false,
+      meals_complete: false,
+      alcohol_units: 0,
     })
   })
-
-  it('keeps a saved severity of 0', () => {
-    expect(
-      resolveEmptyDayDefaults({
-        ...ready,
-        defaultSymptoms: { example_symptom: 0 },
-      }).symptoms,
-    ).toEqual({ example_symptom: 0 })
-  })
-
-  it('returns blanks until defaults are ready', () => {
-    expect(
-      resolveEmptyDayDefaults({
-        ...ready,
-        defaultsReady: false,
-      }),
-    ).toEqual({ supplements: '', symptoms: {} })
-  })
-
-  it('returns blanks when the saved defaults are empty', () => {
-    expect(
-      resolveEmptyDayDefaults({
-        defaultsReady: true,
-        defaultSupplements: '',
-        defaultSymptoms: {},
-      }),
-    ).toEqual({ supplements: '', symptoms: {} })
-  })
-})
-
-describe('supplements after the seed and the no-entry reset', () => {
-  it('keeps cached defaults when the reset runs after the seed', () => {
-    expect(
-      supplementsAfterBoardEffects({
-        ...ready,
-        ...untouched,
-      }),
-    ).toEqual({
-      supplements: 'magnesium',
-      symptoms: { example_symptom: 4 },
+  it('retains the snapshot for undo and clears dependent fields when stool status changes', () => {
+    const first = entryDraft(date, null, defaults)
+    const next = revise(first, { stool_status: 'abnormal', bristol_type: 3, stool_completeness: 'complete' })
+    expect(revise(next, { stool_status: 'none' })).toMatchObject({
+      bristol_type: null,
+      stool_completeness: null,
     })
-  })
-
-  it('stays blank until defaults load, then the seed fills them in', () => {
-    expect(
-      supplementsAfterBoardEffects({
-        ...ready,
-        ...untouched,
-        defaultsReady: false,
-      }),
-    ).toEqual({ supplements: '', symptoms: {} })
-
-    expect(resolveEmptyDayDefaults(ready)).toEqual({
-      supplements: 'magnesium',
-      symptoms: { example_symptom: 4 },
-    })
-  })
-
-  it('puts defaults back when a clean entry is removed', () => {
-    expect(
-      supplementsAfterBoardEffects({
-        ...ready,
-        hasEntry: false,
-        isDirty: false,
-        // Hydration had marked the fields touched, so the seed no-ops this commit.
-        supplementsTouched: true,
-        symptomsTouched: true,
-        currentSupplements: 'zinc',
-        currentSymptoms: { example_symptom: 9 },
-      }),
-    ).toEqual({
-      supplements: 'magnesium',
-      symptoms: { example_symptom: 4 },
-    })
-  })
-
-  it('does not overwrite an in-progress edit', () => {
-    expect(
-      supplementsAfterBoardEffects({
-        ...ready,
-        hasEntry: false,
-        isDirty: true,
-        supplementsTouched: true,
-        symptomsTouched: true,
-        currentSupplements: 'zinc',
-        currentSymptoms: { example_symptom: 9 },
-      }),
-    ).toEqual({
-      supplements: 'zinc',
-      symptoms: { example_symptom: 9 },
-    })
-  })
-
-  it('hydrates a saved entry instead of the defaults', () => {
-    expect(
-      supplementsAfterBoardEffects({
-        ...ready,
-        hasEntry: true,
-        isDirty: false,
-        supplementsTouched: true,
-        symptomsTouched: true,
-        currentSupplements: '',
-        currentSymptoms: {},
-        entrySupplements: 'zinc',
-        entrySymptoms: { example_symptom: 9 },
-      }),
-    ).toEqual({
-      supplements: 'zinc',
-      symptoms: { example_symptom: 9 },
-    })
+    expect(next.bristol_type).toBe(3)
+    expect(first.stool_status).toBeNull()
   })
 })

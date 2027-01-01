@@ -1,6 +1,5 @@
 'use client'
 
-import { useEffect } from 'react'
 import { toast } from 'sonner'
 import {
   Dialog,
@@ -11,20 +10,13 @@ import {
   DialogFooter,
 } from '@f0rge/ui'
 import { Button, cn } from '@f0rge/ui'
-import { Checkbox, NumberInput, Textarea, TextInput, useForm } from '@f0rge/ui/forms'
+import { Checkbox, NumberInput, Select, Textarea, TextInput, useForm } from '@f0rge/ui/forms'
 import { useCreateTreatment } from '@/lib/api/hooks'
 import { statusText } from '@/lib/ui/status'
 import { handleMutationError } from '@f0rge/ui/api'
-import type { ExtractedTreatmentCandidate, TreatmentType } from '@/lib/api/types'
+import type { ExtractedTreatmentCandidate } from '@/lib/api/types'
 
-const TREATMENT_TYPES: { value: TreatmentType; label: string }[] = [
-  { value: 'antibiotic', label: 'Antibiotic' },
-  { value: 'antimicrobial', label: 'Antimicrobial' },
-  { value: 'prescription', label: 'Prescription' },
-  { value: 'intervention', label: 'Intervention' },
-  { value: 'protocol', label: 'Protocol' },
-  { value: 'other', label: 'Other' },
-]
+import { treatmentTypes } from './treatment-form'
 
 interface EditableCandidate extends ExtractedTreatmentCandidate {
   id: string
@@ -62,12 +54,6 @@ export function TreatmentReviewDialog({
     },
   })
 
-  useEffect(() => {
-    if (!open) return
-    form.setValues({ rows: candidates.map(toEditable) })
-    // form object identity changes after setValues in Mantine 8
-  }, [open, candidates])
-
   const handleSave = form.onSubmit(async ({ rows }) => {
     const selected = rows.filter((r) => r.selected)
     if (selected.length === 0) {
@@ -84,11 +70,15 @@ export function TreatmentReviewDialog({
         toast.error('Every selected treatment needs a start date')
         return
       }
-      if (row.doses_per_day != null && (row.doses_per_day < 1 || row.doses_per_day > 12)) {
+      if (row.doses_per_day != null && (!Number.isInteger(row.doses_per_day) || row.doses_per_day < 1 || row.doses_per_day > 12)) {
         toast.error('Doses per day must be between 1 and 12')
         return
       }
       const endDate = row.ongoing ? null : row.end_date
+      if (!row.ongoing && !endDate) {
+        toast.error('Enter an end date or select Ongoing.')
+        return
+      }
       if (endDate && endDate < row.start_date) {
         toast.error('End date must be on or after start date')
         return
@@ -136,7 +126,7 @@ export function TreatmentReviewDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[85vh] w-[calc(100vw-2rem)] max-w-lg overflow-y-auto sm:max-w-lg">
+      <DialogContent className="prescription-review sm:max-w-xl">
         <DialogHeader>
           <DialogTitle>Review extracted treatments</DialogTitle>
           <DialogDescription>
@@ -150,12 +140,13 @@ export function TreatmentReviewDialog({
             confidence {Math.round(extractionMeta.confidence * 100)}% &middot; attempt
             {extractionMeta.attempts > 1 ? `s ${extractionMeta.attempts}` : ' 1'}
             {extractionMeta.confidence < 0.7 && (
-              <span className={cn('ml-1.5 font-medium', statusText.warn)}>— marked for review</span>
+              <span className={cn('ml-1.5 font-medium', statusText.warn)}>· Check all details</span>
             )}
           </div>
         )}
 
         <form onSubmit={handleSave} className="space-y-4">
+          {!rows.length && <p role="status">No treatments were found. Try a clearer document or add the treatment manually.</p>}
           {rows.map((row, index) => (
             <div
               key={row.id}
@@ -177,28 +168,10 @@ export function TreatmentReviewDialog({
                 {...form.getInputProps(`rows.${index}.name`)}
               />
 
-              <div className="space-y-1.5">
-                <p className="text-sm font-medium leading-none">Type</p>
-                <div className="grid grid-cols-3 gap-1.5">
-                  {TREATMENT_TYPES.map((t) => (
-                    <button
-                      key={t.value}
-                      type="button"
-                      onClick={() => form.setFieldValue(`rows.${index}.type`, t.value)}
-                      className={cn(
-                        'rounded-lg border px-2 py-1.5 text-xs font-medium transition-colors',
-                        row.type === t.value
-                          ? 'border-primary bg-primary/10 text-primary'
-                          : 'border-border text-muted-foreground hover:bg-muted',
-                      )}
-                    >
-                      {t.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
+              <Select label="Type" allowDeselect={false} comboboxProps={{ withinPortal: false }}
+                data={treatmentTypes} {...form.getInputProps(`rows.${index}.type`)} />
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid gap-3 sm:grid-cols-2">
                 <TextInput
                   label="Start date"
                   type="date"
@@ -236,6 +209,7 @@ export function TreatmentReviewDialog({
 
               <NumberInput
                 label="Doses per day"
+                allowDecimal={false}
                 min={1}
                 max={12}
                 className="max-w-24"
@@ -264,9 +238,9 @@ export function TreatmentReviewDialog({
             </div>
           ))}
 
-          <DialogFooter>
-            <Button type="submit" disabled={createMutation.isPending || selectedCount === 0}>
-              {createMutation.isPending
+          <DialogFooter className="sticky -bottom-4 z-10 bg-popover">
+            <Button className="min-h-11 rounded-full px-5" type="submit" disabled={form.submitting || selectedCount === 0}>
+              {form.submitting
                 ? 'Saving...'
                 : `Save ${selectedCount} treatment${selectedCount === 1 ? '' : 's'}`}
             </Button>

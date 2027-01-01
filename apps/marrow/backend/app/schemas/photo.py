@@ -14,8 +14,7 @@ class PhotoResponse(BaseModel):
     has_image: bool = True
     icon_key: Optional[str] = None
     label: Optional[str] = None
-    # AI dish name from the meal's analysis; `label` stays the user-facing override.
-    # Populated by PhotoService.list_photos only — see the note there.
+    # The meal analysis supplies the dish name. A user label overrides it for display.
     dish_name: Optional[str] = None
     meal_time: Optional[datetime.datetime] = None
     created_at: datetime.datetime

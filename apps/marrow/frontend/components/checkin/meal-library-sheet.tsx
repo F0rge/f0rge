@@ -1,241 +1,104 @@
 'use client'
 
-import { useEffect, useRef, useState } from 'react'
-import { ArrowLeft, Loader2, Search } from 'lucide-react'
-import { toast } from 'sonner'
-import {
-  Button,
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-  Input,
-} from '@f0rge/ui'
-import { handleMutationError } from '@f0rge/ui/api'
-import { useLogFromLibrary, usePlatformMeals } from '@/lib/api/hooks'
-import type { PlatformMeal } from '@/lib/api/types'
-import { DietFlagPills } from './diet-flag-pills'
-import { MealIconThumb } from './meal-icon-thumb'
-import { MealTimeChips } from './meal-time-chips'
-import { useClampedHeightBelow, useFocusScrollIntoView } from '@/hooks/keyboard-viewport'
-import { useKeyboardOpen } from '@/hooks/use-keyboard-open'
-import { defaultMealTimeForEntry, entryLocalDate } from '@/lib/checkin/meal-time'
+import { useState } from 'react'
+import { Button, FetchError, Input } from '@f0rge/ui'
+import { ArrowRight, ChevronRight, Search } from 'lucide-react'
+import { usePlatformMeals, useRecentMeals } from '@/lib/api/hooks'
+import { useFocusScrollIntoView } from '@/hooks/keyboard-viewport'
+import type { MealSource } from './meal-draft'
+import { MealThumbnail } from './meal-thumbnail'
+import { LogAgainRow } from './log-again-sheet'
+import styles from './meal-logging.module.css'
 
-interface MealLibrarySheetProps {
-  open: boolean
-  onOpenChange: (open: boolean) => void
-  date: string
-  ensureEntryExists: () => Promise<void>
-  onEntryEnsured?: () => void
+export type Shelf = 'library' | 'recent'
+
+interface MealLibraryProps {
+  initial: Shelf
+  onSelect: (source: MealSource) => void
 }
 
-function ingredientPreview(ingredients: string[]): string {
-  if (ingredients.length === 0) return ''
-  const first = ingredients.slice(0, 3).join(' · ')
-  const rest = ingredients.length - 3
-  return rest > 0 ? `${first} +${rest}` : first
-}
-
-export function MealLibrarySheet({
-  open,
-  onOpenChange,
-  date,
-  ensureEntryExists,
-  onEntryEnsured,
-}: MealLibrarySheetProps) {
-  const [query, setQuery] = useState('')
-  const [debouncedQuery, setDebouncedQuery] = useState('')
-  const [selected, setSelected] = useState<PlatformMeal | null>(null)
-  const [mealTime, setMealTime] = useState<Date | null>(() => defaultMealTimeForEntry(date))
-  const searchAnchorRef = useRef<HTMLDivElement>(null)
+export function MealLibrary({ initial, onSelect }: MealLibraryProps) {
+  const [source, setSource] = useState(initial)
+  const [filter, setFilter] = useState('')
+  const [category, setCategory] = useState('')
+  const [limit, setLimit] = useState(7)
   const onFocusScroll = useFocusScrollIntoView()
-  const keyboardOpen = useKeyboardOpen()
-  const listMaxHeight = useClampedHeightBelow(searchAnchorRef, {
-    enabled: open && !selected && keyboardOpen,
-  })
+  const recent = source === 'recent'
+  const query = filter.toLowerCase().trim()
+  const history = useRecentMeals(100)
+  const library = usePlatformMeals({ enabled: !recent })
+  const current = recent ? history : library
+  const categories = [...new Set(library.data?.map((dish) => dish.cuisine).filter(Boolean))].sort()
+  const match = (fields: string[]) => fields.some((name) => name.toLowerCase().includes(query))
+  const previous = (history.data ?? []).filter((item) =>
+    match([item.dish_name, ...(item.ingredients ?? []), ...item.diet_flags]))
+  const dishes = (library.data ?? []).filter((item) =>
+    (!category || category === item.cuisine) && match([item.name, item.slug, item.cuisine, ...item.ingredients, ...item.diet_flags]))
+  const count = recent ? previous.length : dishes.length
 
-  useEffect(() => {
-    const handle = window.setTimeout(() => setDebouncedQuery(query.trim()), 250)
-    return () => window.clearTimeout(handle)
-  }, [query])
-
-  const mealsQuery = usePlatformMeals({
-    q: debouncedQuery || undefined,
-    enabled: open,
-  })
-  const meals = mealsQuery.data ?? []
-  const isLoading = mealsQuery.isPending || (mealsQuery.isFetching && meals.length === 0)
-  const logFromLibrary = useLogFromLibrary()
-
-  const handleOpenChange = (next: boolean) => {
-    if (!next) {
-      setSelected(null)
-      setQuery('')
-      setDebouncedQuery('')
-      setMealTime(defaultMealTimeForEntry(date))
-    }
-    onOpenChange(next)
-  }
-
-  const handleLog = async () => {
-    if (!selected) return
-    try {
-      await ensureEntryExists()
-      onEntryEnsured?.()
-      await logFromLibrary.mutateAsync({
-        date,
-        platformMealId: selected.id,
-        mealTime: mealTime?.toISOString(),
-      })
-      toast.success(`Logged: ${selected.name}`)
-      handleOpenChange(false)
-    } catch (err) {
-      handleMutationError(err, 'Failed to log meal')
-    }
+  function browse(next: Shelf) {
+    setSource(next)
+    setLimit(7)
+    setCategory('')
   }
 
   return (
-    <Dialog open={open} onOpenChange={handleOpenChange}>
-      <DialogContent className="gap-3">
-        {selected ? (
-          <>
-            <DialogHeader>
-              <DialogTitle>Log meal</DialogTitle>
-              <DialogDescription>
-                Ingredients and diet flags come from the library recipe.
-              </DialogDescription>
-            </DialogHeader>
-
-            <div className="flex items-start gap-3">
-              <MealIconThumb iconKey={selected.icon_key} size="lg" className="shrink-0 rounded-xl" />
-              <div className="min-w-0 flex-1">
-                <div className="text-base font-semibold">{selected.name}</div>
-                <div className="mt-1.5">
-                  <DietFlagPills flags={selected.diet_flags} />
-                </div>
-                {selected.ingredients.length > 0 && (
-                  <p className="mt-2 text-xs leading-relaxed text-muted-foreground">
-                    {selected.ingredients.join(' · ')}
-                  </p>
-                )}
-              </div>
-            </div>
-
-            <div>
-              <p className="mb-1.5 text-xs font-medium text-muted-foreground">Meal time</p>
-              <MealTimeChips
-                value={mealTime}
-                referenceDate={entryLocalDate(date)}
-                onChange={setMealTime}
-              />
-            </div>
-
-            <div className="flex gap-2">
-              <Button
-                type="button"
-                variant="outline"
-                className="min-h-[44px] flex-1"
-                onClick={() => setSelected(null)}
-                disabled={logFromLibrary.isPending}
-              >
-                <ArrowLeft className="mr-1.5 size-4" />
-                Back
-              </Button>
-              <Button
-                type="button"
-                className="min-h-[44px] flex-1"
-                onClick={() => void handleLog()}
-                disabled={logFromLibrary.isPending}
-              >
-                {logFromLibrary.isPending ? (
-                  <Loader2 className="size-4 animate-spin" />
-                ) : (
-                  'Log meal'
-                )}
-              </Button>
-            </div>
-          </>
-        ) : (
-          <>
-            <DialogHeader>
-              <DialogTitle>Meal library</DialogTitle>
-              <DialogDescription>
-                Platform dishes built from the ingredient catalog. Tap to log — no photo.
-              </DialogDescription>
-            </DialogHeader>
-
-            <div ref={searchAnchorRef} className="relative">
-              <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-              <Input
-                autoFocus
-                value={query}
-                onFocus={onFocusScroll}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder="Search meals…"
-                className="pl-9"
-              />
-            </div>
-
-            <div
-              className="-mx-1 overflow-y-auto px-1"
-              style={{ maxHeight: listMaxHeight != null ? listMaxHeight : '50vh' }}
-            >
-              {mealsQuery.isError ? (
-                <div className="flex flex-col items-center gap-3 py-6 text-center">
-                  <p className="text-sm text-muted-foreground">
-                    Could not load the meal library. Check your connection and try again.
-                  </p>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    className="min-h-[44px]"
-                    onClick={() => {
-                      void mealsQuery.refetch()
-                    }}
-                  >
-                    Retry
-                  </Button>
-                </div>
-              ) : isLoading ? (
-                <div className="flex justify-center py-8 text-muted-foreground">
-                  <Loader2 className="size-5 animate-spin" />
-                </div>
-              ) : meals.length === 0 ? (
-                <p className="py-6 text-center text-sm text-muted-foreground">
-                  No library meals match. Try Take Photo instead.
-                </p>
-              ) : (
-                <div className="grid grid-cols-2 gap-2">
-                  {meals.map((meal) => (
-                    <button
-                      key={meal.id}
-                      type="button"
-                      onClick={() => {
-                        setSelected(meal)
-                        setMealTime(defaultMealTimeForEntry(date))
-                      }}
-                      className="flex min-h-[44px] flex-col gap-2 rounded-xl border border-border bg-background p-2.5 text-left transition-colors hover:border-primary"
-                      aria-label={`Log ${meal.name}`}
-                    >
-                      <MealIconThumb iconKey={meal.icon_key} size="md" className="aspect-square w-full rounded-lg" />
-                      <div className="min-w-0">
-                        <div className="truncate text-sm font-medium">{meal.name}</div>
-                        <p className="mt-0.5 line-clamp-2 text-[10px] leading-tight text-muted-foreground">
-                          {ingredientPreview(meal.ingredients)}
-                        </p>
-                        <div className="mt-1">
-                          <DietFlagPills flags={meal.diet_flags} />
-                        </div>
-                      </div>
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-          </>
+    <div className={styles.sources}>
+      <div className={styles.segment} role="group" aria-label="Meal source">
+        <Button type="button" variant="ghost" aria-pressed={recent} onClick={() => browse('recent')}>Recent meals</Button>
+        <Button type="button" variant="ghost" aria-pressed={!recent} onClick={() => browse('library')}>Meal library</Button>
+      </div>
+      <div className={styles.search}>
+        <div>
+          <Search size={17} aria-hidden />
+          <Input type="search" autoComplete="off" aria-label="Find a meal or ingredient"
+            placeholder="Search meals or ingredients" value={filter} onFocus={onFocusScroll}
+            onChange={(event) => { setFilter(event.currentTarget.value); setLimit(7) }}
+            onKeyDown={(event) => {
+              if (event.key === 'Escape' && filter) {
+                event.preventDefault()
+                event.stopPropagation()
+                setFilter('')
+              }
+            }} />
+        </div>
+        {!recent && categories.length > 1 && (
+          <select aria-label="Cuisine" value={category}
+            onChange={(event) => { setCategory(event.currentTarget.value); setLimit(7) }}>
+            <option value="">All cuisines</option>
+            {categories.map((name) => <option key={name}>{name}</option>)}
+          </select>
         )}
-      </DialogContent>
-    </Dialog>
+      </div>
+      {current.isError ? <FetchError message="Couldn’t load meals." onRetry={() => void current.refetch()} /> :
+        current.isPending ? <p className={styles.loading} role="status">Loading meals…</p> :
+          count === 0 ? <div>
+            <p role="status">No {recent ? 'recent ' : ''}meals found.</p>
+            {recent ? <Button type="button" className={styles.link} variant="ghost" onClick={() => browse('library')}>
+              Search the library<ArrowRight />
+            </Button> : (filter || category) && (
+              <Button type="button" className={styles.link} variant="ghost"
+                onClick={() => { setFilter(''); setCategory('') }}>Clear filters</Button>
+            )}
+          </div> : (
+            <div className={styles.list}>
+              {recent ? previous.slice(0, limit).map((meal) => (
+                <LogAgainRow key={meal.source_photo_id} meal={meal} onSelect={() => onSelect({ kind: 'recent', meal })} />
+              )) : dishes.slice(0, limit).map((meal) => (
+                <Button type="button" key={meal.id} variant="ghost" className={styles.row}
+                  onClick={() => onSelect({ kind: 'library', meal })}>
+                  <MealThumbnail iconKey={meal.icon_key} />
+                  <span className={styles.title}>
+                    <strong>{meal.name}</strong>
+                    <small>{meal.ingredients.join(', ')}</small>
+                  </span>
+                  <ChevronRight className="size-4" aria-hidden />
+                </Button>
+              ))}
+              {count > limit && <Button variant="ghost" type="button" className={styles.link}
+                onClick={() => setLimit(limit + 12)}>Show more</Button>}
+            </div>
+          )}
+    </div>
   )
 }

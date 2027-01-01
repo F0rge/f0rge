@@ -4,8 +4,9 @@ import datetime
 import re
 from typing import Optional
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator
 
+from app.models.entry import CURRENT_SCHEMA_VERSION
 from app.schemas.photo import PhotoResponse
 from app.services.diet_flags import PhotoSignal
 
@@ -42,9 +43,10 @@ class SymptomEvent(BaseModel):
 class EntryCreate(BaseModel):
     date: datetime.date
     # v4 = 5-point core scales (overall/sleep_quality/stress/neuro) + stool_completeness.
+    # v5 adds optional flare and meal logging confirmations.
     # Existing rows keep whatever schema_version they were written with -- this default
     # only affects newly-created entries.
-    schema_version: Optional[int] = 4
+    schema_version: Optional[int] = CURRENT_SCHEMA_VERSION
     entry_time: Optional[datetime.datetime] = None
     period_of_day: Optional[str] = None
     overall: Optional[int] = None
@@ -68,6 +70,8 @@ class EntryCreate(BaseModel):
     diet_risk: str
     supplements: str
     sick: bool
+    flare: Optional[StrictBool] = None
+    meals_complete: Optional[StrictBool] = None
     hot_shower: Optional[bool] = False
     alcohol_units: Optional[int] = Field(default=None, ge=0, le=10)
     caffeine_servings: Optional[int] = Field(default=None, ge=0, le=10)
@@ -128,6 +132,14 @@ class EntryUpdate(BaseModel):
     diet_risk: Optional[str] = None
     supplements: Optional[str] = None
     sick: Optional[bool] = None
+    flare: Optional[StrictBool] = Field(
+        default=None,
+        description="Whether a flare occurred. Omit to keep the answer, null to clear it.",
+    )
+    meals_complete: Optional[StrictBool] = Field(
+        default=None,
+        description="Whether all meals were logged. Omit to keep the answer, null to clear it.",
+    )
     hot_shower: Optional[bool] = None
     alcohol_units: Optional[int] = Field(default=None, ge=0, le=10)
     caffeine_servings: Optional[int] = Field(default=None, ge=0, le=10)
@@ -186,6 +198,8 @@ class EntryResponse(BaseModel):
     diet_risk: str
     supplements: str
     sick: bool
+    flare: Optional[bool] = None
+    meals_complete: Optional[bool] = None
     hot_shower: bool = False
     alcohol_units: Optional[int] = None
     caffeine_servings: Optional[int] = None

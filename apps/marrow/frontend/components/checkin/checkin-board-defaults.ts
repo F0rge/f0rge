@@ -12,13 +12,7 @@ export interface EmptyDayDefaults {
   symptoms: Record<string, number>
 }
 
-/**
- * Supplements and symptoms for a day with no saved check-in.
- *
- * The board seeds these, then the no-entry reset runs in the same commit.
- * The reset must write this result. Writing blanks used to win whenever
- * settings and catalogs were already cached, so the seed never ran again.
- */
+/** Seed only days without a saved entry, once both active catalogs are ready. */
 export function resolveEmptyDayDefaults(input: EmptyDayDefaultsInput): EmptyDayDefaults {
   if (!input.defaultsReady) {
     return { supplements: '', symptoms: {} }

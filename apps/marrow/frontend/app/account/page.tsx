@@ -1,47 +1,26 @@
-'use client'
-
-import { ArrowLeft } from 'lucide-react'
 import Link from 'next/link'
-import { PageShell } from '@/components/layout/page-shell'
-import { PageHeader } from '@/components/layout/page-header'
+import { ChevronRight } from 'lucide-react'
+import { AccountNavigation } from '@/components/account/account-navigation'
 import { ProfileSection } from '@/components/account/profile-section'
 import { PasswordSection } from '@/components/account/password-section'
 import { ExportDataSection } from '@/components/account/export-data-section'
-import { LogoutSection } from '@/components/account/logout-section'
 import { DeleteAccountSection } from '@/components/account/delete-account-section'
+import { SettingsSection } from '@/components/settings/settings-section'
+import { SettingsDetail } from '@/components/settings/settings-detail'
+import './account.css'
 
 export default function AccountPage() {
   return (
-    <PageShell className="pb-2">
-      <PageHeader
-        className="mb-6"
-        title={
-          <div className="flex items-center gap-3">
-            <Link href="/settings" className="text-muted-foreground hover:text-foreground">
-              <ArrowLeft className="size-5" />
-            </Link>
-            <h1 className="text-xl font-bold">Account</h1>
-          </div>
-        }
-      />
-
-      <div className="grid grid-cols-12 gap-6">
-        <div className="col-span-12 lg:col-span-6">
-          <ProfileSection />
-        </div>
-        <div className="col-span-12 lg:col-span-6">
-          <PasswordSection />
-        </div>
-        <div className="col-span-12 lg:col-span-6">
-          <ExportDataSection />
-        </div>
-        <div className="col-span-12 lg:col-span-6">
-          <LogoutSection />
-        </div>
-        <div className="col-span-12">
-          <DeleteAccountSection />
-        </div>
-      </div>
-    </PageShell>
+    <SettingsDetail title="Account" sidebar={<AccountNavigation />}>
+      <ProfileSection />
+      <PasswordSection />
+      <ExportDataSection />
+      <SettingsSection title="Session" id="account-session">
+        <Link href="/settings?panel=logout" className="flex min-h-11 items-center justify-between hover:text-primary">
+          Log out <ChevronRight size={17} aria-hidden />
+        </Link>
+      </SettingsSection>
+      <DeleteAccountSection />
+    </SettingsDetail>
   )
 }

@@ -28,9 +28,10 @@
     },
     "audit": {
       "executor": "nx:run-commands",
+      "cache": false,
       "options": {
         "cwd": "apps/marrow/backend",
-        "command": "uv export --frozen --no-dev --no-hashes --no-emit-local -o /tmp/marrow-req.txt && uvx pip-audit -r /tmp/marrow-req.txt --no-deps --disable-pip"
+        "command": "uv run --no-project --python 3.11 --with packaging==26.2 python audit_dependencies.py"
       }
     },
     "lock": {

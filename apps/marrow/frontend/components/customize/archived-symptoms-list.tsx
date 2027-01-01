@@ -23,19 +23,21 @@ export function ArchivedSymptomsList({ archived, onRestore }: ArchivedSymptomsLi
 
   return (
     <div className="mt-6">
-      <button
+      <Button
+        variant="ghost"
+        aria-expanded={open}
         type="button"
         onClick={() => setOpen((v) => !v)}
-        className="flex w-full items-center justify-between text-xs text-muted-foreground hover:text-foreground transition-colors py-2"
+        className="flex w-full items-center justify-between text-sm text-muted-foreground hover:text-foreground"
       >
-        <span className="font-semibold uppercase tracking-wider">
+        <span className="font-semibold">
           Archived ({archived.length})
         </span>
         <ChevronDown className={`size-4 transition-transform ${open ? 'rotate-180' : ''}`} />
-      </button>
+      </Button>
 
       {open && (
-        <div className="mt-1 rounded-lg border border-border bg-muted/30">
+        <div className="mt-1 divide-y border-t border-border">
           {archived.map((symptom) => (
             <RowItem
               key={symptom.key}

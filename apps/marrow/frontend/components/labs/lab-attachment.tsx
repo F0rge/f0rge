@@ -23,7 +23,7 @@ function DownloadButton({ labId, className }: { labId: number; className?: strin
     <Button
       variant="outline"
       nativeButton={false}
-      className={cn('min-h-[44px] w-full sm:w-auto', className)}
+      className={cn('min-h-11 w-full rounded-full px-5 sm:w-auto', className)}
       render={<a href={labAttachmentSrc(labId, true)} />}
     >
       <Download />
@@ -54,9 +54,11 @@ function LabImageAttachment({ lab }: { lab: Lab }) {
           href={src}
           target="_blank"
           rel="noopener noreferrer"
-          className="-mx-4 block min-w-0 overflow-hidden bg-muted/30 lg:mx-0 lg:rounded-lg lg:border lg:border-border"
+          className="block min-w-0 overflow-hidden rounded-xl border border-border bg-muted/30"
           aria-label="View original image"
         >
+          {/* A private same-origin scan requires the signed-in session cookie. */}
+          {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
             key={lab.id}
             src={src}
@@ -82,7 +84,7 @@ function LabPdfAttachment({ lab, preview }: { lab: Lab; preview: boolean }) {
       <div className="flex min-w-0 flex-col gap-2 sm:flex-row sm:flex-wrap">
         <Button
           nativeButton={false}
-          className="min-h-[44px] w-full sm:w-auto"
+          className="min-h-11 w-full rounded-full px-5 sm:w-auto"
           render={<a href={inlineSrc} target="_blank" rel="noopener noreferrer" />}
         >
           <FileText />
@@ -115,7 +117,7 @@ function LabFileAttachment({ lab }: { lab: Lab }) {
 interface LabAttachmentProps {
   lab: Lab
   className?: string
-  /** Desktop inline panel only — skip iframe PDF on the mobile sheet. */
+  /** Only mount the inline preview after the user expands the attachment. */
   pdfPreview?: boolean
 }
 

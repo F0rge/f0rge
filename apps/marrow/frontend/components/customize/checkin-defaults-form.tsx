@@ -1,5 +1,7 @@
 'use client'
 
+import Link from 'next/link'
+import { Button } from '@f0rge/ui'
 import { Loader2 } from 'lucide-react'
 import type { SupplementCatalogItem, SymptomCatalogItem } from '@/lib/api/types'
 
@@ -56,20 +58,20 @@ export function CheckinDefaultsForm({
           <h2 className="text-sm font-semibold">Supplements</h2>
           {!supplementsLoading && supplements.length > 0 && (
             <div className="flex gap-3 text-xs">
-              <button
+              <Button variant="ghost"
                 type="button"
                 onClick={() => onSupplementsChange(supplements.map((s) => s.key))}
                 className="text-muted-foreground underline"
               >
                 All
-              </button>
-              <button
+              </Button>
+              <Button variant="ghost"
                 type="button"
                 onClick={() => onSupplementsChange([])}
                 className="text-muted-foreground underline"
               >
                 None
-              </button>
+              </Button>
             </div>
           )}
         </div>
@@ -82,7 +84,7 @@ export function CheckinDefaultsForm({
 
         {!supplementsLoading && supplements.length === 0 && (
           <p className="text-sm text-muted-foreground">
-            No active supplements in your catalog. Add some under Catalogs first.
+            <Link className="underline" href="/customize/catalogs">Choose supplements</Link> before setting defaults.
           </p>
         )}
 
@@ -90,27 +92,27 @@ export function CheckinDefaultsForm({
           <>
             {selectedSupplements.length === 0 && (
               <p className="mb-2 text-sm text-muted-foreground">
-                None selected — empty days start with no supplements checked.
+                New days start with no supplements checked.
               </p>
             )}
-            <div className="grid grid-cols-3 gap-2">
+            <div className="flex flex-wrap gap-2">
               {supplements.map((supp) => {
                 const selected = selectedSuppSet.has(supp.key)
                 return (
-                  <button
+                  <Button variant="ghost"
                     key={supp.key}
                     type="button"
                     aria-pressed={selected}
                     onClick={() => toggleSupplement(supp.key)}
                     className={[
-                      'min-h-[48px] w-full rounded-xl border px-2 py-2.5 text-sm font-medium transition-all',
+                      'min-h-11 rounded-full border px-4 py-2.5 text-sm font-medium transition-colors',
                       selected
-                        ? 'border-primary bg-primary text-primary-foreground shadow-sm'
-                        : 'border-border bg-background text-muted-foreground',
+                        ? 'border-primary bg-primary text-primary-foreground hover:bg-primary hover:text-primary-foreground'
+                        : 'border-border bg-muted text-muted-foreground',
                     ].join(' ')}
                   >
                     {supp.label}
-                  </button>
+                  </Button>
                 )
               })}
             </div>
@@ -129,7 +131,7 @@ export function CheckinDefaultsForm({
 
         {!symptomsLoading && symptoms.length === 0 && (
           <p className="text-sm text-muted-foreground">
-            No active symptoms in your catalog. Add some under Custom symptoms first.
+            <Link className="underline" href="/customize/symptoms">Add a symptom</Link> before setting its default.
           </p>
         )}
 
@@ -140,14 +142,14 @@ export function CheckinDefaultsForm({
               const severity = symptomDefaults[symptom.key]
               return (
                 <div key={symptom.key}>
-                  <button
+                  <Button variant="ghost"
                     type="button"
                     aria-pressed={selected}
                     onClick={() => toggleSymptom(symptom.key)}
-                    className={`min-h-[48px] w-full rounded-xl border px-3 py-2.5 text-left text-sm font-medium transition-all ${
+                    className={`min-h-[48px] w-full rounded-xl border px-3 py-2.5 text-left text-sm font-medium transition-colors ${
                       selected
-                        ? 'border-primary bg-primary text-primary-foreground shadow-sm'
-                        : 'border-border bg-background text-muted-foreground'
+                        ? 'border-primary bg-primary text-primary-foreground hover:bg-primary hover:text-primary-foreground'
+                        : 'border-border bg-muted text-muted-foreground'
                     }`}
                   >
                     {symptom.label}
@@ -156,25 +158,26 @@ export function CheckinDefaultsForm({
                         {severity}/10
                       </span>
                     )}
-                  </button>
+                  </Button>
 
                   {selected && (
-                    <div className="mt-1.5 overflow-x-auto px-0.5 pb-1">
-                      <div className="flex gap-1">
+                    <div className="mt-1.5 px-0.5 pb-1">
+                      <div className="flex flex-wrap gap-1">
                         {SEVERITY_VALUES.map((v) => (
-                          <button
+                          <Button variant="ghost"
                             key={v}
                             type="button"
-                            aria-label={`Severity ${v}`}
+                            aria-label={`${symptom.label} severity ${v}`}
+                            aria-pressed={severity === v}
                             onClick={() => setSeverity(symptom.key, v)}
-                            className={`min-h-[36px] min-w-[34px] flex-shrink-0 rounded-lg border text-xs font-semibold transition-all ${
+                            className={`min-h-11 min-w-10 flex-shrink-0 rounded-lg border text-xs font-semibold transition-colors ${
                               severity === v
-                                ? 'border-primary bg-primary text-primary-foreground'
-                                : 'border-border bg-background text-muted-foreground'
+                                ? 'border-primary bg-primary text-primary-foreground hover:bg-primary hover:text-primary-foreground'
+                                : 'border-border bg-muted text-muted-foreground'
                             }`}
                           >
                             {v}
-                          </button>
+                          </Button>
                         ))}
                       </div>
                     </div>

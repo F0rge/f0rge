@@ -1,97 +1,87 @@
 'use client'
 
-/**
- * CheckinBoard — V2 cards dashboard state owner.
- *
- * Pure data-entry surface. No reorder mode (that lives in /customize/reorder).
- * Cards render in the order saved in localStorage (ht.cards-v2.order), with
- * cards in ht.cards-v2.hidden filtered out.
- */
-
-import { useMemo } from 'react'
+import { Fragment } from 'react'
 import Link from 'next/link'
-import type { AutosaveState } from '@/lib/hooks/use-autosave-entry'
-import { EmptyBoard } from '@/components/shared/color-artifact'
+import { ArrowUpRight, Check } from 'lucide-react'
+import { Button } from '@f0rge/ui'
+import { useProtocol } from '@/lib/api/hooks'
 import type { Entry } from '@/lib/api/types'
-import { computeCardColSpans } from '@/lib/checkin/compute-card-col-spans'
 import { ProtocolCard } from './cards'
 import { buildCheckinCardRenderers } from './checkin-card-registry'
 import { useCheckinBoardState } from './use-checkin-board-state'
-
-interface AutosaveFns {
-  flush: () => void
-  forceFlush: () => Promise<void>
-  retry: () => void
-  flushBeacon: () => void
-}
+import { JournalHeader } from './journal-header'
+import { useWeek } from './use-week'
+import { DatePanel } from './date-panel'
+import { WeekView } from './week-view'
 
 interface CheckinBoardProps {
   date: string
-  existingEntry?: Entry | null
-  onAutosaveStateChange?: (state: AutosaveState) => void
-  onAutosaveFnsReady?: (fns: AutosaveFns) => void
+  today: string
+  existingEntry: Entry | null
   onOpenPhotoFocus: (photoId: number) => void
 }
 
-export function CheckinBoard({
-  date,
-  existingEntry,
-  onAutosaveStateChange,
-  onAutosaveFnsReady,
-  onOpenPhotoFocus,
-}: CheckinBoardProps) {
-  const state = useCheckinBoardState({
-    date,
-    existingEntry,
-    onAutosaveStateChange,
-    onAutosaveFnsReady,
-  })
-
-  const cardRenderers = buildCheckinCardRenderers({
-    date,
-    existingEntry,
-    state,
-    onOpenPhotoFocus,
-  })
-
-  const visibleIds = useMemo(
-    () => state.cardOrder.filter((id) => !state.hiddenCards.includes(id)),
-    [state.cardOrder, state.hiddenCards],
+export function CheckinBoard({ date, today, existingEntry, onOpenPhotoFocus }: CheckinBoardProps) {
+  const state = useCheckinBoardState(date, existingEntry)
+  const { visible } = state
+  const render = buildCheckinCardRenderers({ date, existingEntry, state, onOpenPhotoFocus })
+  const week = useWeek(date, today, state.scores)
+  const { data: protocol } = useProtocol(date)
+  const hasProtocol = !!protocol?.items.length
+  const plan = hasProtocol && (
+    <section id="section-protocol" className="entry-part">
+      <ProtocolCard
+        date={date}
+        collapsed={state.isCardCollapsed('protocol')}
+        onToggleCollapsed={() => state.toggleCardCollapsed('protocol')}
+      />
+    </section>
   )
-
-  const colSpans = useMemo(() => computeCardColSpans(visibleIds), [visibleIds])
-
+  const defaults = state.seeded && (
+    <div className="defaults-notice">
+      <p>Starting with your defaults</p>
+      <Button variant="ghost" onClick={state.keepDefaults}>
+        Keep defaults
+      </Button>
+      <Button variant="ghost" onClick={state.startBlank}>
+        Start blank
+      </Button>
+    </div>
+  )
+  if (week.expanded) return <WeekView defaults={defaults} week={week} state={state} render={render} />
   return (
-    <div className="space-y-4 pb-8">
-      <div className="em-stagger checkin-board grid grid-cols-12 gap-4 auto-rows-min">
-        <ProtocolCard
-          date={date}
-          collapsed={state.isCardCollapsed('protocol')}
-          onToggleCollapsed={() => state.toggleCardCollapsed('protocol')}
-        />
-
-        {visibleIds.length === 0 ? (
-          <div className="col-span-12" data-tour="checkin-empty-sections">
-            <EmptyBoard
-              title="No check-in sections visible"
-              body="Every section is hidden. Open Reorder & visibility to show sections on your daily check-in again."
-              action={
-                <Link
-                  href="/customize/reorder"
-                  className="inline-flex h-9 items-center rounded-full bg-primary px-4 text-sm font-medium text-primary-foreground"
-                >
-                  Reorder &amp; visibility
-                </Link>
-              }
-            />
+    <div className="journal-layout">
+      <DatePanel week={week} />
+      <div className="journal-entry">
+        <JournalHeader date={date} state={state} hasProtocol={hasProtocol} />
+        {defaults}
+        {!visible.includes('wellbeing') && plan}
+        {visible.length === 0 && (
+          <div className="py-10" data-tour="checkin-empty-sections">
+            <h2 className="mb-5 text-xl">All sections are hidden</h2>
+            <Link href="/customize/reorder" className="journal-primary">
+              Choose sections
+            </Link>
           </div>
-        ) : (
-          visibleIds.map((id) => (
-            <div key={id} className={colSpans[id]} data-tour={`checkin-${id}`}>
-              {cardRenderers[id]()}
-            </div>
-          ))
         )}
+        {visible.map((id) => (
+          <Fragment key={id}>
+            <section id={'section-' + id} className="entry-part" data-tour={'checkin-' + id}>
+              {render[id]()}
+            </section>
+            {id === 'wellbeing' && plan}
+          </Fragment>
+        ))}
+        <div className="journal-end">
+          <Link href={'/signals?tab=day&date=' + date}>
+            View signals
+            <ArrowUpRight size={16} />
+          </Link>
+          <Link className="journal-primary" href={'/history/' + date}>
+            <Check size={17} />
+            Review entry
+          </Link>
+        </div>
       </div>
     </div>
   )

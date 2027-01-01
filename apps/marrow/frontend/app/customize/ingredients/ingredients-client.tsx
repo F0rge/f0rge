@@ -1,13 +1,11 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import Link from 'next/link'
-import { ArrowLeft, Plus, Search } from 'lucide-react'
+import { Search } from 'lucide-react'
 import { Badge, Button, FetchError, Input } from '@f0rge/ui'
 import { TierBanner } from '@/components/customize/tier-banner'
 import { IngredientFormDialog } from '@/components/customize/ingredient-form-dialog'
-import { PageShell } from '@/components/layout/page-shell'
-import { PageHeader } from '@/components/layout/page-header'
+import { CustomizeDetail } from '@/components/customize/customize-detail'
 import { useIngredientCatalog, useArchiveDietaryIngredient } from '@/lib/api/hooks'
 import { handleMutationError } from '@f0rge/ui/api'
 import type { DietaryIngredient } from '@/lib/api/types'
@@ -32,7 +30,7 @@ function IngredientRow({
 }) {
   const highFodmap = highFodmapAxes(ing)
   return (
-    <div className="flex items-center gap-3 rounded-lg border border-muted p-3">
+    <article>
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-2">
           <span
@@ -65,24 +63,26 @@ function IngredientRow({
         </div>
       </div>
       <div className="flex shrink-0 items-center gap-1.5">
-        <Button variant="outline" size="sm" className="min-h-[44px]" onClick={onEdit}>
+        <Button variant="outline" size="sm" className="min-h-[44px]" aria-label={`Edit ${ing.canonical_name}`} onClick={onEdit}>
           Edit
         </Button>
         <Button
           variant="ghost"
           size="sm"
           className="min-h-[44px]"
+          aria-label={`${ing.archived ? 'Restore' : 'Archive'} ${ing.canonical_name}`}
           onClick={onToggleArchive}
           disabled={archivePending}
         >
           {ing.archived ? 'Restore' : 'Archive'}
         </Button>
       </div>
-    </div>
+    </article>
   )
 }
 
 export default function IngredientsClient() {
+  const [limit, setLimit] = useState(RENDER_CAP)
   const [searchInput, setSearchInput] = useState('')
   const search = useDebouncedValue(searchInput, 300)
   const [includeArchived, setIncludeArchived] = useState(false)
@@ -107,7 +107,7 @@ export default function IngredientsClient() {
   }, [editingId, editing, isLoading, isError])
 
   const hasSearch = search.trim().length > 0
-  const shown = hasSearch ? ingredients : ingredients.slice(0, RENDER_CAP)
+  const shown = ingredients.slice(0, limit)
   const hiddenCount = ingredients.length - shown.length
 
   function handleToggleArchive(ing: DietaryIngredient) {
@@ -118,30 +118,11 @@ export default function IngredientsClient() {
   }
 
   return (
-    <PageShell>
-      <PageHeader
-        leading={
-          <Link
-            href="/customize"
-            className="inline-flex items-center gap-1 text-sm text-muted-foreground transition-colors hover:text-foreground"
-          >
-            <ArrowLeft className="size-4" />
-            Customize
-          </Link>
-        }
-        title="Dietary ingredients"
-        actions={
-          <Button size="sm" className="min-h-[44px]" onClick={() => setAddOpen(true)}>
-            <Plus className="size-4" />
-            Add
-          </Button>
-        }
-      />
+    <CustomizeDetail page="ingredients" section="food" actions={<Button onClick={() => setAddOpen(true)}>Add ingredient</Button>}>
 
       <TierBanner tier="catalog">
-        Edit the FODMAP, histamine, gluten and dairy classifications used to score your meals.
-        Ingredients can be archived (hidden) but not deleted, so past scores stay intact. Names
-        can&apos;t be renamed — archive and add a new one instead.
+        Edit the tags used to score meals. To change a name, archive the ingredient and add a new one.
+        Past scores stay the same.
       </TierBanner>
 
       {/* Search + show archived */}
@@ -149,8 +130,13 @@ export default function IngredientsClient() {
         <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
         <Input
           value={searchInput}
-          onChange={(e) => setSearchInput(e.target.value)}
-          placeholder="Search ingredients (e.g. cheese)..."
+          type="search"
+          aria-label="Search ingredients"
+          onChange={(e) => {
+            setSearchInput(e.target.value)
+            setLimit(RENDER_CAP)
+          }}
+          placeholder="Search ingredients"
           className="min-h-[44px] pl-9"
         />
       </div>
@@ -166,7 +152,7 @@ export default function IngredientsClient() {
 
       {isError ? (
         <FetchError message="Couldn't load ingredients." onRetry={() => refetch()} />
-      ) : isLoading ? (
+      ) : isLoading || searchInput !== search ? (
         <div className="mt-4 flex flex-col gap-2">
           {Array.from({ length: 5 }).map((_, i) => (
             <div key={i} className="h-16 w-full animate-pulse rounded-lg bg-muted" />
@@ -178,13 +164,8 @@ export default function IngredientsClient() {
         </p>
       ) : (
         <>
-          {!hasSearch && hiddenCount > 0 && (
-            <p className="mt-4 text-xs text-muted-foreground">
-              Showing the first {RENDER_CAP} of {ingredients.length}. Search to find a specific
-              ingredient.
-            </p>
-          )}
-          <div className="mt-3 grid grid-cols-1 gap-2 lg:grid-cols-2">
+
+          <div className="customize-ingredients">
             {shown.map((ing) => (
               <IngredientRow
                 key={ing.id}
@@ -195,6 +176,11 @@ export default function IngredientsClient() {
               />
             ))}
           </div>
+          {hiddenCount > 0 && (
+            <Button className="mt-4" variant="outline" onClick={() => setLimit(limit + RENDER_CAP)}>
+              Show more ({hiddenCount} left)
+            </Button>
+          )}
         </>
       )}
 
@@ -217,6 +203,6 @@ export default function IngredientsClient() {
           }}
         />
       )}
-    </PageShell>
+    </CustomizeDetail>
   )
 }

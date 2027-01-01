@@ -1,138 +1,101 @@
 'use client'
 
-/**
- * MedicationsCard — catalog pill picker + per-intake log list.
- *
- * Tap a catalog pill to open the log dialog (dose/reason/time). No dashed
- * "+ Add" CTA — matches the Customize-Hub daily-card visual contract.
- */
-
-import { useState } from 'react'
-import { Loader2, Pill, X } from 'lucide-react'
-import { Card, CardContent } from '@f0rge/ui'
+import { useRef, useState } from 'react'
+import Link from 'next/link'
+import { ChevronRight } from 'lucide-react'
+import { Button, Card, CardContent, FetchError, nowHHMM } from '@f0rge/ui'
 import { CheckinCardHeader } from '@/components/checkin/checkin-card-header'
 import type { CheckinCardCollapseProps } from '@/components/checkin/checkin-card-collapse'
-import { MedicationQuickAddDialog } from '@/components/checkin/medication-quick-add-dialog'
+import { MedicationIntakeEditor } from '@/components/checkin/medication-quick-add-dialog'
 import { useMedicationCatalog } from '@/lib/api/hooks'
-import { cn } from '@f0rge/ui'
 import type { MedicationIntake } from '@/lib/api/types'
-import { statusPill } from '@/lib/ui/status'
+import styles from '../medication-intakes.module.css'
 
 interface MedicationsCardProps extends CheckinCardCollapseProps {
   value: MedicationIntake[]
   onChange: (v: MedicationIntake[]) => void
 }
 
-export function MedicationsCard({
-  value,
-  onChange,
-  collapsed,
-  onToggleCollapsed,
-}: MedicationsCardProps) {
-  const [dialogOpen, setDialogOpen] = useState(false)
-  const [presetKey, setPresetKey] = useState<string | null>(null)
-  const { data: catalog = [], isLoading } = useMedicationCatalog(true)
-  const activeCatalog = catalog.filter((m) => !m.archived)
+interface Selection {
+  initial: MedicationIntake
+  index: number | null
+}
 
-  const labelFor = (key: string) => catalog.find((m) => m.key === key)?.label ?? key
-
-  function handleAdd(intake: MedicationIntake) {
-    onChange([...value, intake])
+export function MedicationsCard({ value, onChange, collapsed, onToggleCollapsed }: MedicationsCardProps) {
+  const [selection, select] = useState<Selection | null>(null)
+  const { data: catalog = [], isPending, isError, refetch } = useMedicationCatalog(true)
+  const active = catalog.filter((c) => !c.archived)
+  const label = (key: string) => catalog.find((c) => c.key === key)?.label ?? key
+  const body = useRef<HTMLDivElement>(null)
+  function close() {
+    select(null)
+    requestAnimationFrame(() => body.current?.focus({ preventScroll: true }))
   }
-
-  function handleRemove(index: number) {
-    onChange(value.filter((_, i) => i !== index))
+  function save(items: MedicationIntake[]) {
+    onChange(items)
+    close()
   }
-
-  function openDialogFor(key: string) {
-    setPresetKey(key)
-    setDialogOpen(true)
-  }
-
-  function handleDialogOpenChange(open: boolean) {
-    if (!open) setPresetKey(null)
-    setDialogOpen(open)
-  }
-
   return (
     <Card className="h-full">
-      <CheckinCardHeader
-        title="Medications"
-        tier="catalog"
-        collapsed={collapsed}
-        onToggleCollapsed={onToggleCollapsed}
-      />
+      <CheckinCardHeader title="Medications" tier="catalog" {...{ collapsed, onToggleCollapsed }} />
       {!collapsed && (
-      <CardContent className="space-y-3">
-        {value.length === 0 ? (
-          <p className="py-1 text-sm text-muted-foreground">None taken today</p>
-        ) : (
-          <div className="space-y-2">
-            {value.map((intake, index) => (
-              <div
-                key={`${intake.key}-${index}`}
-                className="flex items-center gap-2.5 rounded-lg border border-border bg-background p-2.5"
-              >
-                <span className={cn('flex size-7 flex-none items-center justify-center rounded-full', statusPill.warn)}>
-                  <Pill className="size-3.5" />
-                </span>
-                <div className="min-w-0 flex-1">
-                  <div className="text-sm font-semibold">{labelFor(intake.key)}</div>
-                  <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-                    {intake.dose && <span>{intake.dose}</span>}
-                    {intake.dose && (intake.reason || intake.time) && <span aria-hidden>·</span>}
-                    {intake.reason && <span>{intake.reason}</span>}
-                    {intake.reason && intake.time && <span aria-hidden>·</span>}
-                    {intake.time && <span>{intake.time}</span>}
+        <CardContent>
+          <div ref={body} className={styles.intakes} tabIndex={-1} role="group" aria-label="Medications taken">
+            {selection ? (
+              <MedicationIntakeEditor {...selection} {...{ catalog, value, save, close }} />
+            ) : (
+              <>
+                {value.length > 0 && (
+                  <div>
+                    {value.map((intake, index) => {
+                      const time = intake.time || 'No time'
+                      const details = [label(intake.key), intake.dose, intake.reason].filter(Boolean).join(', ')
+                      return (
+                        <Button
+                          key={index}
+                          type="button"
+                          className={styles.row}
+                          variant="ghost"
+                          onClick={() => select({ initial: intake, index })}
+                        >
+                          <span>
+                            <span className="sr-only">Edit </span>
+                            {time}
+                          </span>
+                          <span>{details}</span>
+                          <ChevronRight size={16} aria-hidden />
+                        </Button>
+                      )
+                    })}
                   </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => handleRemove(index)}
-                  aria-label={`Remove ${labelFor(intake.key)}`}
-                  className="flex-none text-muted-foreground transition-colors hover:text-foreground"
-                >
-                  <X className="size-4" />
-                </button>
-              </div>
-            ))}
-          </div>
-        )}
-
-        {isLoading ? (
-          <div className="flex items-center justify-center py-3 text-muted-foreground">
-            <Loader2 className="size-4 animate-spin" />
-          </div>
-        ) : activeCatalog.length === 0 ? (
-          <p className="text-sm text-muted-foreground">
-            No medications in your catalog — pick them in Customize → Catalogs.
-          </p>
-        ) : (
-          <div className="flex flex-wrap gap-1.5">
-            {activeCatalog.map((med) => (
-              <button
-                key={med.key}
-                type="button"
-                onClick={() => openDialogFor(med.key)}
-                className={cn(
-                  'rounded-full border border-border px-3 py-1.5 text-sm text-muted-foreground transition-colors hover:bg-muted',
                 )}
-              >
-                {med.label}
-              </button>
-            ))}
+                {isPending ? (
+                  <p role="status">Loading medications…</p>
+                ) : isError ? (
+                  <FetchError message="Couldn’t load your medications." onRetry={() => void refetch()} />
+                ) : active.length ? (
+                  <div className={styles.picker} role="group" aria-label="Record an intake">
+                    {active.map((m) => (
+                      <Button
+                        variant="ghost"
+                        type="button"
+                        key={m.key}
+                        onClick={() => select({ initial: { key: m.key, time: nowHHMM() }, index: null })}
+                      >
+                        {m.label}
+                      </Button>
+                    ))}
+                  </div>
+                ) : (
+                  <Link className={styles.choose} href="/customize/catalogs?catalog=medications">
+                    Choose medications
+                  </Link>
+                )}
+              </>
+            )}
           </div>
-        )}
-      </CardContent>
+        </CardContent>
       )}
-
-      <MedicationQuickAddDialog
-        key={presetKey ?? 'med-dialog'}
-        open={dialogOpen}
-        onOpenChange={handleDialogOpenChange}
-        onAdd={handleAdd}
-        initialKey={presetKey}
-      />
     </Card>
   )
 }

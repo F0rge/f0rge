@@ -13,7 +13,7 @@
 
 import { useSortable } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
-import { GripVertical, Pencil, Trash2 } from 'lucide-react'
+import { GripVertical, Pencil, Archive } from 'lucide-react'
 import { Button } from '@f0rge/ui'
 import { RowItem } from '@/components/customize/row-item'
 import type { SymptomCatalogItem } from '@/lib/api/types'
@@ -35,12 +35,12 @@ export function SortableSymptomRow({ symptom, onEdit, onArchive }: SortableSympt
   }
 
   return (
-    <div ref={setNodeRef} style={style} className={isDragging ? 'opacity-30' : undefined}>
+    <div ref={setNodeRef} style={style} className={isDragging ? 'customize-item opacity-30' : 'customize-item'}>
       <RowItem
         dragHandle={
           <button
             type="button"
-            aria-label="Drag to reorder"
+            aria-label={`Drag to reorder ${symptom.label}`}
             className="touch-none cursor-grab active:cursor-grabbing text-muted-foreground/40 hover:text-muted-foreground"
             {...listeners}
             {...attributes}
@@ -67,7 +67,7 @@ export function SortableSymptomRow({ symptom, onEdit, onArchive }: SortableSympt
               aria-label={`Archive ${symptom.label}`}
               onClick={() => onArchive(symptom)}
             >
-              <Trash2 className="size-3.5" />
+              <Archive className="size-3.5" />
             </Button>
           </>
         }

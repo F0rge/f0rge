@@ -15,7 +15,7 @@ import {
 } from 'lucide-react'
 import { cn } from '@f0rge/ui'
 import type { Photo } from '@/lib/api/types'
-import { mealThumbBg, mealThumbBgFallback } from '@/lib/ui/status'
+import styles from './meal-logging.module.css'
 
 const ICON_MAP: Record<string, LucideIcon> = {
   duck: Bird,
@@ -28,8 +28,6 @@ const ICON_MAP: Record<string, LucideIcon> = {
   soup: Soup,
   bowl: Soup,
 }
-
-const BG_MAP = mealThumbBg
 
 const SIZE_MAP = {
   sm: { box: 'size-10', icon: 'size-4' },
@@ -123,20 +121,19 @@ interface MealIconThumbProps {
 
 export function MealIconThumb({ iconKey, className, size = 'md' }: MealIconThumbProps) {
   const Icon = ICON_MAP[iconKey] ?? Utensils
-  const bg = BG_MAP[iconKey] ?? mealThumbBgFallback
   const dims = SIZE_MAP[size]
 
   return (
-    <div
+    <span data-dish={iconKey}
       className={cn(
-        'flex items-center justify-center rounded-xl bg-gradient-to-br',
+        'flex items-center justify-center rounded-xl',
         dims.box,
-        bg,
+        styles.symbol,
         className,
       )}
       aria-hidden
     >
-      <Icon className={cn(dims.icon, 'text-foreground/70')} />
-    </div>
+      <Icon className={dims.icon} />
+    </span>
   )
 }

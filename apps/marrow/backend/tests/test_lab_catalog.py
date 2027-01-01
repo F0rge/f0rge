@@ -127,7 +127,7 @@ async def test_add_alias_happy_path(
 ) -> None:
     item = await _seed_catalog(async_db, "hemoglobin", "Hemoglobin")
     alias = await service.add_alias(item.id, "Hb", language="en")
-    await async_db.commit()
+    assert not async_db.in_transaction()
     assert alias.alias == "hb"  # stored lowercased
     assert alias.language == "en"
 
@@ -159,7 +159,7 @@ async def test_create_catalog_item_normalizes_canonical(
         common_units=["ng/mL"],
     )
     item = await service.create_catalog_item(body)
-    await async_db.commit()
+    assert not async_db.in_transaction()
     assert item.canonical_name == "vitamin_d"
 
 

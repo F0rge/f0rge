@@ -9,6 +9,7 @@ from app.middleware.auth import get_current_session
 from app.schemas.meal import (
     MealCloneCreate,
     MealFromLibraryCreate,
+    MealManualCreate,
     PlatformMealResponse,
     RecentMealResponse,
 )
@@ -50,6 +51,19 @@ async def log_meal_from_library(
     service: MealService = Depends(get_meal_service),
 ) -> PhotoResponse:
     return await service.log_from_library(date, body.platform_meal_id, body.meal_time)
+
+
+@router.post(
+    "/entries/{date}/meals/manual",
+    response_model=PhotoResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def log_manual_meal(
+    date: datetime.date,
+    body: MealManualCreate,
+    service: MealService = Depends(get_meal_service),
+) -> PhotoResponse:
+    return await service.log_manual(date, body)
 
 
 @router.post(

@@ -24,19 +24,21 @@ export function ArchivedTrackersList({ archived, onRestore }: ArchivedTrackersLi
 
   return (
     <div className="mt-6">
-      <button
+      <Button
+        variant="ghost"
+        aria-expanded={open}
         type="button"
         onClick={() => setOpen((v) => !v)}
-        className="flex w-full items-center justify-between text-xs text-muted-foreground hover:text-foreground transition-colors py-2"
+        className="flex w-full items-center justify-between text-sm text-muted-foreground hover:text-foreground"
       >
-        <span className="font-semibold uppercase tracking-wider">
+        <span className="font-semibold">
           Archived ({archived.length})
         </span>
         <ChevronDown className={`size-4 transition-transform ${open ? 'rotate-180' : ''}`} />
-      </button>
+      </Button>
 
       {open && (
-        <div className="mt-1 rounded-lg border border-border bg-muted/30">
+        <div className="mt-1 divide-y border-t border-border">
           {archived.map((tracker) => {
             const IconComponent = tracker.icon ? ICON_COMPONENT_MAP[tracker.icon] : null
             return (
@@ -50,8 +52,8 @@ export function ArchivedTrackersList({ archived, onRestore }: ArchivedTrackersLi
                 tier="custom"
                 label={tracker.name}
                 meta={
-                  <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-                    {tracker.kind}
+                  <span className="text-sm text-muted-foreground">
+                    {tracker.kind === 'counter' ? 'Counter' : 'Yes or no'}
                     {tracker.unit ? ` · ${tracker.unit}` : ''}
                   </span>
                 }

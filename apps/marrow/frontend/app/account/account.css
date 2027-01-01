@@ -1,0 +1,38 @@
+.account-navigation { position: relative; margin-top: 24px }
+.account-navigation > button { display: none }
+#account-sections {
+  display: grid;
+  justify-items: start;
+  border-inline-start: 1px solid var(--line);
+  padding-left: 20px;
+}
+#account-sections a {
+  display: flex;
+  align-items: center;
+  font-size: 14px;
+  font-weight: 550;
+  min-height: 40px;
+  color: var(--sub);
+}
+#account-sections a:is(:hover, :focus-visible) { color: var(--blue) }
+@media (max-width: 760px) {
+  .account-navigation { margin-top: 0 }
+  .account-navigation > button { display: inline-flex; min-height: 42px; border-radius: 24px; padding-inline: 16px }
+  #account-sections {
+    position: absolute;
+    z-index: 4;
+    right: 0;
+    top: calc(100% + 6px);
+    padding: 8px 18px;
+    width: min(224px, 86vw);
+    max-height: 54dvh;
+    overflow-y: auto;
+    border-radius: 16px;
+    border: 1px solid var(--line);
+    background: var(--panel);
+    box-shadow: 0 10px 24px rgb(22 20 18 / .1);
+  }
+  #account-sections[data-open="false"] { display: none }
+  #account-sections a { min-height: 44px; color: var(--ink); width: 100% }
+  #account-sections a + a { border-top: 1px solid var(--line) }
+}

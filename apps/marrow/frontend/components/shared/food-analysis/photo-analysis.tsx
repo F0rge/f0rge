@@ -1,360 +1,112 @@
 'use client'
 
-import { useState } from 'react'
-import { Loader2, X, RefreshCw, Check } from 'lucide-react'
-import {
-  usePhotoAnalysis,
-  useRetryAnalysis,
-  useDeleteIngredient,
-  useUpdateIngredient,
-  useUpdateDietaryConfirm,
-} from '@/lib/api/hooks'
+import { useQueryClient } from '@tanstack/react-query'
+import { Button, FetchError } from '@f0rge/ui'
 import { handleMutationError } from '@f0rge/ui/api'
-import { cn } from '@f0rge/ui'
+import { Check, RefreshCw } from 'lucide-react'
+import { usePhotoAnalysis, useRetryAnalysis, useUpdateDietaryConfirm, useConfirmAnalysis } from '@/lib/api/hooks'
 import { IngredientEditor } from './ingredient-editor'
-import { DietaryBadges } from './dietary-badges'
-import type { PhotoIngredient } from '@/lib/api/types'
-import { statusText } from '@/lib/ui/status'
-
-type PhotoAnalysisMode = 'view' | 'edit'
+import { IngredientRow } from './meal-ingredient-row'
+import styles from '@/components/checkin/meal-logging.module.css'
 
 interface PhotoAnalysisProps {
   photoId: number
-  mode?: PhotoAnalysisMode
-  /** Shared meal placement (delivered tag copy) — show waiting state instead of empty body. */
+  mode?: 'view' | 'edit'
   isSharedMeal?: boolean
-  /** Hide the dish-name/confidence header row — used by PhotoFocusOverlay,
-   * which already shows the title in its own header. */
   hideTitle?: boolean
 }
 
-function IngredientRow({
-  ingredient,
-  canEdit,
-  glutenFreeConfirmed,
-  lactoseFreeConfirmed,
-}: {
-  ingredient: PhotoIngredient
-  canEdit: boolean
-  glutenFreeConfirmed: boolean
-  lactoseFreeConfirmed: boolean
-}) {
-  const deleteIngredient = useDeleteIngredient()
-  const updateIngredient = useUpdateIngredient()
-  const [editing, setEditing] = useState(false)
-  const [draft, setDraft] = useState(ingredient.name)
-
-  const startEdit = () => {
-    setDraft(ingredient.name)
-    setEditing(true)
-  }
-
-  const cancelEdit = () => {
-    setEditing(false)
-    setDraft(ingredient.name)
-  }
-
-  const saveEdit = async () => {
-    if (updateIngredient.isPending) return
-    const trimmed = draft.trim()
-    if (!trimmed || trimmed === ingredient.name) {
-      cancelEdit()
-      return
-    }
-    try {
-      await updateIngredient.mutateAsync({
-        ingredientId: ingredient.id,
-        data: { name: trimmed },
-      })
-      setEditing(false)
-    } catch (err) {
-      // Keep the input open on failure so the user can retry or cancel.
-      handleMutationError(err, 'Failed to update ingredient')
-    }
-  }
-
-  if (editing && canEdit) {
-    return (
-      <div className="flex items-center gap-1.5 py-0.5">
-        <input
-          type="text"
-          value={draft}
-          onChange={(e) => setDraft(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') {
-              e.preventDefault()
-              saveEdit()
-            } else if (e.key === 'Escape') {
-              e.preventDefault()
-              cancelEdit()
-            }
-          }}
-          onBlur={saveEdit}
-          disabled={updateIngredient.isPending}
-          autoFocus
-          aria-label="Edit ingredient name"
-          className="min-h-[44px] flex-1 rounded border border-border bg-background px-2 text-sm placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-ring disabled:opacity-50"
-        />
-        {updateIngredient.isPending && (
-          <Loader2 className="size-4 animate-spin text-muted-foreground" />
-        )}
-      </div>
-    )
-  }
-
-  return (
-    <div className="flex items-center gap-1.5 py-0.5">
-      {canEdit ? (
-        <button
-          type="button"
-          onClick={startEdit}
-          className="min-h-[44px] flex-1 text-left text-sm text-foreground hover:underline"
-          aria-label={`Edit ingredient ${ingredient.name}`}
-        >
-          {ingredient.name}
-        </button>
-      ) : (
-        <span className="text-sm text-foreground">{ingredient.name}</span>
-      )}
-      <DietaryBadges
-        ingredient={ingredient}
-        glutenFreeConfirmed={glutenFreeConfirmed}
-        lactoseFreeConfirmed={lactoseFreeConfirmed}
-      />
-      {canEdit && (
-        <button
-          type="button"
-          onClick={() =>
-            deleteIngredient.mutate(ingredient.id, {
-              onError: (err) => handleMutationError(err, 'Failed to remove ingredient'),
-            })
-          }
-          className="ml-auto flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded text-muted-foreground hover:text-foreground transition-colors"
-          aria-label={`Remove ingredient ${ingredient.name}`}
-        >
-          <X className="size-4" />
-        </button>
-      )}
-    </div>
-  )
-}
-
-export function PhotoAnalysis({
-  photoId,
-  mode = 'edit',
-  isSharedMeal = false,
-  hideTitle = false,
-}: PhotoAnalysisProps) {
+export function PhotoAnalysis({ photoId, mode = 'edit', isSharedMeal = false, hideTitle = false }: PhotoAnalysisProps) {
   const { data: analysis, isLoading, isError, refetch } = usePhotoAnalysis(photoId, { sharedMeal: isSharedMeal })
-  const retryAnalysis = useRetryAnalysis()
-  const updateDietaryConfirm = useUpdateDietaryConfirm()
-
+  const retry = useRetryAnalysis()
+  const dietary = useUpdateDietaryConfirm()
+  const confirm = useConfirmAnalysis()
+  const client = useQueryClient()
   const canEdit = mode === 'edit'
 
-  if (isLoading) {
-    return (
-      <div className="mt-2 rounded-lg border border-border p-2.5">
-        <div className="flex items-center gap-2">
-          <Loader2 className="size-3.5 animate-spin text-muted-foreground" />
-          <span className="text-xs text-muted-foreground">Loading saved analysis…</span>
-        </div>
-      </div>
-    )
-  }
-
-  if (isError) {
-    return (
-      <div className="mt-2 rounded-lg border border-border p-2.5">
-        <p className="text-xs text-muted-foreground">Couldn’t load meal analysis.</p>
-        <button
-          type="button"
-          onClick={() => void refetch()}
-          className="mt-1.5 flex items-center gap-1 text-xs font-medium text-primary hover:text-primary/80 transition-colors"
-        >
-          <RefreshCw className="size-3" />
-          Retry
-        </button>
-      </div>
-    )
-  }
-
+  if (isLoading) return <p className={styles.loading} role="status">Loading ingredients…</p>
+  if (isError) return <FetchError message="Couldn’t load meal analysis." onRetry={() => void refetch()} />
   if (!analysis) {
-    if (isSharedMeal) {
-      return (
-        <div className="mt-2 rounded-lg border border-border p-2.5">
-          <div className="flex items-center gap-2">
-            <Loader2 className="size-3.5 animate-spin text-muted-foreground" />
-            <span className="text-xs text-muted-foreground">Waiting for meal analysis…</span>
-          </div>
-        </div>
-      )
-    }
-    return null
+    return isSharedMeal ? <p className={styles.support} role="status">Waiting for meal analysis…</p> :
+      <p className={styles.support}>No analysis available.</p>
   }
-
   if (analysis.status === 'pending' || analysis.status === 'analyzing') {
-    return (
-      <div className="mt-2 rounded-lg border border-border p-2.5">
-        <div className="flex items-center gap-2">
-          <Loader2 className="size-3.5 animate-spin text-muted-foreground" />
-          <span className="text-xs text-muted-foreground">Analyzing...</span>
-        </div>
-        <div className="mt-2 space-y-1.5">
-          <div className="h-3 w-2/3 animate-pulse rounded bg-muted" />
-          <div className="h-3 w-1/2 animate-pulse rounded bg-muted" />
-          <div className="h-3 w-3/5 animate-pulse rounded bg-muted" />
-        </div>
-      </div>
-    )
+    return <p role="status" className={styles.loading}>Analyzing ingredients…</p>
   }
-
   if (analysis.status === 'failed') {
     return (
-      <div className="mt-2 rounded-lg border border-border p-2.5">
-        <p className="text-xs text-muted-foreground">
-          {analysis.error_message || 'Analysis failed'}
-        </p>
-        <button
-          type="button"
-          onClick={() => retryAnalysis.mutate(photoId)}
-          disabled={retryAnalysis.isPending}
-          className="mt-1.5 flex items-center gap-1 text-xs font-medium text-primary hover:text-primary/80 transition-colors disabled:opacity-50"
-        >
-          <RefreshCw className="size-3" />
-          Retry
-        </button>
+      <div className={styles.flex}>
+        <p role="alert" className={styles.error}>Couldn’t analyze the photo.</p>
+        {canEdit && <Button type="button" className={styles.link} variant="ghost" disabled={retry.isPending}
+          onClick={() => retry.mutate(photoId, {
+            onError: (reason) => handleMutationError(reason, 'Couldn’t restart analysis.'),
+          })}>
+          <RefreshCw />Retry
+        </Button>}
       </div>
     )
   }
-
-  const isConfirmed = analysis.status === 'confirmed'
-  const needsReview = analysis.status === 'needs_review'
-  const visibleIngredients = analysis.ingredients.filter((ing) => ing.visible)
-  const inferredIngredients = analysis.ingredients.filter((ing) => !ing.visible)
-
-  // In the original check-in flow (mode='edit'), edit affordances were gated
-  // behind !isConfirmed. Now canEdit is derived solely from mode, so the
-  // history page can unlock editing on confirmed analyses without a status change.
-  const showEditAffordances = canEdit
+  const confirmed = analysis.status === 'confirmed'
+  const visible = analysis.ingredients.filter((item) => item.visible)
+  const inferred = analysis.ingredients.filter((item) => !item.visible)
+  function refreshMeals() {
+    void client.invalidateQueries({ queryKey: ['meals', 'recent'] })
+    void client.invalidateQueries({ queryKey: ['photos'] })
+  }
+  const row = {
+    canEdit, onChanged: refreshMeals,
+    glutenFreeConfirmed: analysis.gluten_free_confirmed,
+    lactoseFreeConfirmed: analysis.lactose_free_confirmed,
+  }
+  const overrides = [
+    { field: 'gluten_free_confirmed', label: 'Gluten-free' },
+    { field: 'lactose_free_confirmed', label: 'Lactose-free' },
+  ] as const
 
   return (
-    <div className="mt-2 rounded-lg border border-border p-2.5">
-      {needsReview && (
-        <p className={cn('mb-2 rounded-md border border-warn/30 bg-warn/10 px-2 py-1.5 text-xs', statusText.warn)}>
-          Low confidence — review ingredients before confirming.
-        </p>
-      )}
-
+    <div className="grid min-w-0 gap-3">
       {!hideTitle && analysis.dish_name && (
-        <div className="flex items-center gap-1.5">
-          <span className="text-sm font-semibold text-foreground">{analysis.dish_name}</span>
-          {analysis.dish_confidence !== null && (
-            <span className="text-xs text-muted-foreground">
-              ({Math.round(analysis.dish_confidence * 100)}%)
-            </span>
-          )}
-          {isConfirmed && (
-            <Check className={cn('ml-auto size-3.5', statusText.ok)} />
-          )}
+        <div className={styles.flex}>
+          <strong>{analysis.dish_name}</strong>
+          {analysis.dish_confidence != null && <small>{Math.round(analysis.dish_confidence * 100)}% confidence</small>}
+          {confirmed && <Check size={16} aria-label="Confirmed" />}
         </div>
       )}
-
-      {showEditAffordances && (
-        <div className="mt-2 grid grid-cols-2 gap-2">
-          <button
-            type="button"
-            onClick={() =>
-              updateDietaryConfirm.mutate(
-                {
-                  photoId,
-                  gluten_free_confirmed: !analysis.gluten_free_confirmed,
-                },
-                {
-                  onError: (err) =>
-                    handleMutationError(err, 'Failed to update dietary confirmation'),
-                },
-              )
-            }
-            disabled={updateDietaryConfirm.isPending}
-            aria-pressed={analysis.gluten_free_confirmed}
-            className={[
-              'min-h-[48px] rounded-xl border px-2 py-2.5 text-sm font-medium transition-all disabled:opacity-50',
-              analysis.gluten_free_confirmed
-                ? 'border-primary bg-primary text-primary-foreground shadow-sm'
-                : 'border-border bg-background text-muted-foreground',
-            ].join(' ')}
-          >
-            Gluten-free
-          </button>
-          <button
-            type="button"
-            onClick={() =>
-              updateDietaryConfirm.mutate(
-                {
-                  photoId,
-                  lactose_free_confirmed: !analysis.lactose_free_confirmed,
-                },
-                {
-                  onError: (err) =>
-                    handleMutationError(err, 'Failed to update dietary confirmation'),
-                },
-              )
-            }
-            disabled={updateDietaryConfirm.isPending}
-            aria-pressed={analysis.lactose_free_confirmed}
-            className={[
-              'min-h-[48px] rounded-xl border px-2 py-2.5 text-sm font-medium transition-all disabled:opacity-50',
-              analysis.lactose_free_confirmed
-                ? 'border-primary bg-primary text-primary-foreground shadow-sm'
-                : 'border-border bg-background text-muted-foreground',
-            ].join(' ')}
-          >
-            Lactose-free
-          </button>
-        </div>
-      )}
-
-      {visibleIngredients.length > 0 && (
-        <div className="mt-1.5 space-y-0.5">
-          {visibleIngredients.map((ing) => (
-            <IngredientRow
-              key={ing.id}
-              ingredient={ing}
-              canEdit={showEditAffordances}
-              glutenFreeConfirmed={analysis.gluten_free_confirmed}
-              lactoseFreeConfirmed={analysis.lactose_free_confirmed}
-            />
-          ))}
-        </div>
-      )}
-
-      {inferredIngredients.length > 0 && (
-        <div className="mt-2 border-t border-dashed border-border pt-1.5">
-          <div className="mb-1 text-[10px] uppercase tracking-wide text-muted-foreground">
-            Inferred (counted but not visible in photo)
-          </div>
-          <div className="space-y-0.5 opacity-70">
-            {inferredIngredients.map((ing) => (
-              <IngredientRow
-                key={ing.id}
-                ingredient={ing}
-                canEdit={showEditAffordances}
-                glutenFreeConfirmed={analysis.gluten_free_confirmed}
-                lactoseFreeConfirmed={analysis.lactose_free_confirmed}
-              />
+      <strong>Ingredients</strong>
+      {!confirmed && <p className={styles.support}>Review the ingredients before confirming this meal.</p>}
+      <div>
+        {visible.map((item) => <IngredientRow key={item.id} ingredient={item} {...row} />)}
+        {inferred.length > 0 && (
+          <>
+            <p className={styles.support}>Inferred ingredients count toward diet tags.</p>
+            {inferred.map((item) => <IngredientRow key={item.id} ingredient={item} {...row} />)}
+          </>
+        )}
+        {!analysis.ingredients.length && <p className={styles.support}>No ingredients recorded.</p>}
+      </div>
+      {canEdit && (
+        <>
+          <IngredientEditor photoId={photoId} existingNames={analysis.ingredients.map((item) => item.name)}
+            onAdded={refreshMeals} />
+          <div className={styles.pills} role="group" aria-label="Dietary confirmations">
+            {overrides.map(({ field, label }) => (
+              <Button key={field} type="button" variant="ghost" disabled={dietary.isPending}
+                aria-pressed={analysis[field]} onClick={() => dietary.mutate({ photoId, [field]: !analysis[field] }, {
+                  onSuccess: refreshMeals,
+                  onError: (reason) => handleMutationError(reason, 'Couldn’t update dietary confirmation.'),
+                })}>
+                <Check size={15} aria-hidden />{label}
+              </Button>
             ))}
           </div>
-        </div>
-      )}
-
-      {showEditAffordances && (
-        <div className="mt-2 space-y-2">
-          <IngredientEditor
-            photoId={photoId}
-            existingNames={analysis.ingredients.map((ing) => ing.name)}
-            onAdded={() => {}}
-          />
-        </div>
+          {!confirmed && <Button type="button" className={styles.subtle} disabled={confirm.isPending}
+            onClick={() => confirm.mutate(photoId, {
+              onSuccess: () => void client.invalidateQueries({ queryKey: ['meals', 'recent'] }),
+              onError: (reason) => handleMutationError(reason, 'Couldn’t confirm the ingredients.'),
+            })}>
+            <Check />Confirm ingredients
+          </Button>}
+        </>
       )}
     </div>
   )

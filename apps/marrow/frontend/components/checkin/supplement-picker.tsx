@@ -1,78 +1,64 @@
 'use client'
 
-import { Loader2 } from 'lucide-react'
+import Link from 'next/link'
+import { Check } from 'lucide-react'
+import { Button, FetchError } from '@f0rge/ui'
 import { useSupplementCatalog } from '@/lib/api/hooks'
 
 interface SupplementPickerProps {
-  value: string // comma-separated supplement keys
+  value: string
   onChange: (value: string) => void
 }
 
 export function SupplementPicker({ value, onChange }: SupplementPickerProps) {
-  const { data: catalog = [], isLoading } = useSupplementCatalog(false)
-
-  const selectedKeys = new Set(
-    value.split(',').map((s) => s.trim()).filter(Boolean),
+  const { data: catalog = [], isLoading, isError, refetch } = useSupplementCatalog(false)
+  const selected = new Set(
+    value
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean),
   )
-
-  const toggle = (key: string) => {
-    const current = value.split(',').map((s) => s.trim()).filter(Boolean)
-    const next = current.includes(key)
-      ? current.filter((s) => s !== key)
-      : [...current, key]
-    onChange(next.join(','))
-  }
-
+  const active = catalog.filter((s) => !s.archived)
+  if (isLoading) return <p role="status">Loading supplements…</p>
+  if (isError) return <FetchError message="Couldn’t load supplements." onRetry={() => void refetch()} />
+  if (!active.length)
+    return (
+      <Link className="day-context-link" href="/customize/catalogs">
+        Choose supplements
+      </Link>
+    )
   return (
-    <div className="space-y-3">
-      <div className="flex items-center justify-between">
-        <label className="text-sm font-semibold">Supplements taken</label>
-        <div className="flex gap-3 text-xs">
-          <button
-            type="button"
-            onClick={() => onChange(catalog.map((s) => s.key).join(','))}
-            className="text-muted-foreground underline"
-          >
-            All
-          </button>
-          <button
-            type="button"
-            onClick={() => onChange('')}
-            className="text-muted-foreground underline"
-          >
-            None
-          </button>
-        </div>
+    <div className="supplement-picker">
+      <div>
+        <span>Supplements taken</span>
+        <Button
+          type="button"
+          variant="ghost"
+          onClick={() => onChange(active.map((item) => item.key).join(','))}
+        >
+          All
+        </Button>
+        <Button type="button" variant="ghost" onClick={() => onChange('')}>
+          None
+        </Button>
       </div>
-
-      {isLoading && (
-        <div className="flex items-center justify-center py-4 text-muted-foreground">
-          <Loader2 className="size-4 animate-spin" />
-        </div>
-      )}
-
-      {!isLoading && (
-        <div className="grid grid-cols-3 gap-2">
-          {catalog.map((supp) => {
-            const taken = selectedKeys.has(supp.key)
-            return (
-              <button
-                key={supp.key}
-                type="button"
-                onClick={() => toggle(supp.key)}
-                className={[
-                  'min-h-[48px] w-full rounded-xl border px-2 py-2.5 text-sm font-medium transition-all',
-                  taken
-                    ? 'border-primary bg-primary text-primary-foreground shadow-sm'
-                    : 'border-border bg-background text-muted-foreground',
-                ].join(' ')}
-              >
-                {supp.label}
-              </button>
-            )
-          })}
-        </div>
-      )}
+      <div role="group" aria-label="Supplements taken">
+        {active.map((item) => (
+          <Button
+            variant="ghost"
+            key={item.key}
+            aria-pressed={selected.has(item.key)}
+            onClick={() => {
+              if (selected.has(item.key)) selected.delete(item.key)
+              else selected.add(item.key)
+              onChange([...selected].join(','))
+            }}
+          >
+            {selected.has(item.key) && <Check />}
+            {item.label}
+          </Button>
+        ))}
+      </div>
     </div>
   )
 }

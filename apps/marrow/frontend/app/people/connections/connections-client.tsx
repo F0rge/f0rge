@@ -1,13 +1,11 @@
 'use client'
 
 import { useState } from 'react'
-import Link from 'next/link'
-import { ArrowLeft, UserPlus } from 'lucide-react'
-import { Button, Card, useDebouncedValue } from '@f0rge/ui'
+import { Button, FetchError, useDebouncedValue } from '@f0rge/ui'
 import { TextInput } from '@f0rge/ui/forms'
 import { PeerAvatar } from '@/components/people/peer-avatar'
-import { PageHeader } from '@/components/layout/page-header'
-import { PageShell } from '@/components/layout/page-shell'
+import { SettingsSection } from '@/components/settings/settings-section'
+import { SettingsDetail } from '@/components/settings/settings-detail'
 import {
   useAcceptConnection,
   useConnections,
@@ -40,27 +38,12 @@ export default function ConnectionsClient() {
   }
 
   const data = connections.data
-  const showResults = debouncedQuery.trim().length >= 3
+  const showResults = handle === debouncedQuery && debouncedQuery.trim().length >= 3
+  const onError = (err: unknown) => toast.error(getErrorDetail(err, 'Could not update connection'))
 
   return (
-    <PageShell>
-      <PageHeader
-        leading={
-          <Link href="/people" className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
-            <ArrowLeft className="size-4" />
-            Back
-          </Link>
-        }
-        title={
-          <div className="flex items-center gap-2">
-            <UserPlus className="size-5 text-muted-foreground" />
-            <h1 className="text-xl font-semibold tracking-tight">Connections</h1>
-          </div>
-        }
-        subtitle="Connect with people you want to tag on meals."
-      />
-
-      <Card className="space-y-3 p-4">
+    <SettingsDetail title="Connections">
+      <SettingsSection>
         <TextInput
           id="add-handle"
           label="Find by @handle"
@@ -69,15 +52,19 @@ export default function ConnectionsClient() {
             setHandle(e.currentTarget.value.toLowerCase().replace(/^@/, ''))
             setError(null)
           }}
-          placeholder="Search handle prefix (min 3 chars)"
+          placeholder="Enter at least 3 characters"
+          autoCapitalize="none"
+          autoComplete="off"
+          spellCheck={false}
+          maxLength={30}
         />
         {showResults && (
           <div className="space-y-2">
             {search.isLoading && (
-              <p className="text-sm text-muted-foreground">Searching...</p>
+              <p className="text-sm text-muted-foreground">Searching…</p>
             )}
             {search.isError && (
-              <p className="text-sm text-destructive">Could not search users.</p>
+              <p role="alert" className="text-sm text-destructive">Could not search users.</p>
             )}
             {search.data?.users.length === 0 && !search.isLoading && (
               <p className="text-sm text-muted-foreground">No users match that prefix.</p>
@@ -91,32 +78,35 @@ export default function ConnectionsClient() {
                 removePending={remove.isPending}
                 onSend={() => void onSend(user.handle)}
                 onAccept={() => {
-                  if (user.connection_id) accept.mutate(user.connection_id)
+                  if (user.connection_id) accept.mutate(user.connection_id, { onError })
                 }}
                 onCancelOutgoing={() => {
-                  if (user.connection_id) remove.mutate(user.connection_id)
+                  if (user.connection_id) remove.mutate(user.connection_id, { onError })
                 }}
               />
             ))}
           </div>
         )}
-        {error && <p className="text-sm text-destructive">{error}</p>}
-      </Card>
+        {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+      </SettingsSection>
 
-      <Section title="Incoming requests">
+      {connections.isError ? (
+        <FetchError message="Could not load connections." onRetry={() => connections.refetch()} />
+      ) : connections.isLoading && <div className="mt-5 h-16 animate-pulse rounded-lg bg-muted" />}
+      <SettingsSection title="Incoming requests">
         {data?.pending_incoming.map((item) => (
           <ConnectionRow
             key={item.id}
             item={item}
             actions={
               <>
-                <Button size="sm" onClick={() => accept.mutate(item.id)} disabled={accept.isPending}>
+                <Button size="sm" onClick={() => accept.mutate(item.id, { onError })} disabled={accept.isPending}>
                   Accept
                 </Button>
                 <Button
                   size="sm"
                   variant="outline"
-                  onClick={() => remove.mutate(item.id)}
+                  onClick={() => remove.mutate(item.id, { onError })}
                   disabled={remove.isPending}
                 >
                   Decline
@@ -125,45 +115,45 @@ export default function ConnectionsClient() {
             }
           />
         ))}
-        {(data?.pending_incoming.length ?? 0) === 0 && (
+        {data?.pending_incoming.length === 0 && (
           <p className="text-sm text-muted-foreground">No incoming requests.</p>
         )}
-      </Section>
+      </SettingsSection>
 
-      <Section title="Outgoing">
+      <SettingsSection title="Outgoing">
         {data?.pending_outgoing.map((item) => (
           <ConnectionRow
             key={item.id}
             item={item}
             actions={
-              <Button size="sm" variant="outline" onClick={() => remove.mutate(item.id)} disabled={remove.isPending}>
+              <Button size="sm" variant="outline" onClick={() => remove.mutate(item.id, { onError })} disabled={remove.isPending}>
                 Cancel
               </Button>
             }
           />
         ))}
-        {(data?.pending_outgoing.length ?? 0) === 0 && (
+        {data?.pending_outgoing.length === 0 && (
           <p className="text-sm text-muted-foreground">No pending outgoing requests.</p>
         )}
-      </Section>
+      </SettingsSection>
 
-      <Section title="Connected">
+      <SettingsSection title="Connected">
         {data?.accepted.map((item) => (
           <ConnectionRow
             key={item.id}
             item={item}
             actions={
-              <Button size="sm" variant="outline" onClick={() => remove.mutate(item.id)} disabled={remove.isPending}>
+              <Button size="sm" variant="outline" onClick={() => remove.mutate(item.id, { onError })} disabled={remove.isPending}>
                 Remove
               </Button>
             }
           />
         ))}
-        {(data?.accepted.length ?? 0) === 0 && (
+        {data?.accepted.length === 0 && (
           <p className="text-sm text-muted-foreground">No connections yet.</p>
         )}
-      </Section>
-    </PageShell>
+      </SettingsSection>
+    </SettingsDetail>
   )
 }
 
@@ -194,7 +184,7 @@ function SearchResultRow({
   })
 
   return (
-    <div className="flex items-center gap-3 rounded-lg border border-muted px-3 py-2">
+    <div className="people-row">
       <PeerAvatar
         handle={user.handle}
         avatarDefaultIndex={user.avatar_default_index}
@@ -228,7 +218,7 @@ function statusAction(
     case 'pending_outgoing':
       return (
         <Button size="sm" variant="outline" onClick={opts.onCancelOutgoing} disabled={opts.removePending}>
-          Pending
+          Cancel request
         </Button>
       )
     case 'pending_incoming':
@@ -240,19 +230,10 @@ function statusAction(
     default:
       return (
         <Button size="sm" onClick={opts.onSend} disabled={opts.sendPending}>
-          Send
+          Send request
         </Button>
       )
   }
-}
-
-function Section({ title, children }: { title: string; children: React.ReactNode }) {
-  return (
-    <section className="mt-6 space-y-3">
-      <h2 className="text-sm font-semibold">{title}</h2>
-      <Card className="space-y-2 p-3">{children}</Card>
-    </section>
-  )
 }
 
 function ConnectionRow({
@@ -263,7 +244,7 @@ function ConnectionRow({
   actions: React.ReactNode
 }) {
   return (
-    <div className="flex items-center gap-3 rounded-lg border border-muted px-3 py-2">
+    <div className="people-row">
       <PeerAvatar
         handle={item.user.handle}
         avatarDefaultIndex={item.user.avatar_default_index}

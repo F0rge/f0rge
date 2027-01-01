@@ -5,6 +5,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { apiGet, apiPost, apiPut, apiDelete, apiPostForm, ApiError } from '@f0rge/ui/api'
 import type { Photo, PhotoAnalysis } from '../types'
 import { invalidateSignals } from './signals'
+import { useMealSessionGuard } from './meals'
 
 export interface PhotoMealTagItem {
   id: string
@@ -69,7 +70,8 @@ export function usePhotoTags(photoId: number, enabled = true) {
   })
 }
 
-export function useAddPhotoTags() {
+export function useAddPhotoTags(day?: string) {
+  const current = useMealSessionGuard(day)
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: ({
@@ -80,8 +82,12 @@ export function useAddPhotoTags() {
       photoId: number
       handles: string[]
       groupIds?: string[]
-    }) => apiPost(`/photos/${photoId}/tags`, { handles, group_ids: groupIds }),
+    }) => {
+      if (!current()) throw new Error('Your session changed. Reload this meal.')
+      return apiPost(`/photos/${photoId}/tags`, { handles, group_ids: groupIds })
+    },
     onSuccess: (_data, { photoId }) => {
+      if (!current()) return
       queryClient.invalidateQueries({ queryKey: ['photo-tags', photoId] })
       queryClient.invalidateQueries({ queryKey: ['entry'] })
       invalidateSignals(queryClient)
@@ -92,7 +98,8 @@ export function useAddPhotoTags() {
   })
 }
 
-export function useUploadPhoto() {
+export function useUploadPhoto(day?: string) {
+  const current = useMealSessionGuard(day)
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: ({
@@ -110,6 +117,7 @@ export function useUploadPhoto() {
       taggedHandles?: string[]
       taggedGroupIds?: string[]
     }) => {
+      if (!current() || (day && date !== day)) throw new Error('Your session changed. Reload this day.')
       const formData = new FormData()
       formData.append('file', file)
       if (label) formData.append('label', label)
@@ -123,6 +131,7 @@ export function useUploadPhoto() {
       return apiPostForm(`/entries/${date}/photos`, formData) as Promise<Photo>
     },
     onSuccess: () => {
+      if (!current()) return
       queryClient.invalidateQueries({ queryKey: ['entry'] })
       invalidateSignals(queryClient)
       queryClient.invalidateQueries({ queryKey: ['entries'] })
@@ -136,6 +145,7 @@ export function useDeletePhoto() {
   return useMutation({
     mutationFn: (id: number) => apiDelete(`/photos/${id}`),
     onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['meals', 'recent'] })
       queryClient.invalidateQueries({ queryKey: ['entry'] })
       invalidateSignals(queryClient)
       queryClient.invalidateQueries({ queryKey: ['entries'] })

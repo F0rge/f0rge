@@ -1,31 +1,20 @@
 import { cn } from '@f0rge/ui'
 
-interface MarrowMarkProps {
-  className?: string
-  /** Pixel size — minimum 16 per brand kit. */
-  size?: number
+export function InkRings() {
+  return (
+    <>
+      <path fill="none" stroke="var(--ring-outer)" strokeWidth="8" strokeLinecap="round" strokeLinejoin="round" d="M83 31C98 59 79 87 49 91C25 94 7 77 9 53S25 10 51 9C64 8 77 18 83 31Z"/>
+      <path fill="none" stroke="var(--ring-inner)" strokeWidth="8" strokeLinecap="round" strokeLinejoin="round" d="M68 39C77 57 66 73 49 74C32 75 24 65 26 52S37 26 50 26Q62 26 68 39Z"/>
+      <circle cx="49" cy="50" r="11" fill="var(--ring-centre)"/>
+    </>
+  )
 }
 
-/** Open membrane mark — mono, nucleus uses `--marrow-nucleus`. */
-export function MarrowMark({ className, size = 24 }: MarrowMarkProps) {
+export function MarrowMark({ className, size = 24 }: { className?: string; size?: number }) {
   return (
-    <svg
-      xmlns="http://www.w3.org/2000/svg"
-      viewBox="0 0 100 100"
-      role="img"
-      aria-label="Marrow"
-      width={size}
-      height={size}
-      className={cn('shrink-0', className)}
-    >
-      <path
-        d="M84.38 39.47 C86.06 44.25 87 49.5 87 55 C87 72 69 86 47 86 C28 86 13 68 13 46 C13 29 31 15 54 15 C59.04 15 63.84 16.41 68.15 18.93"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="10"
-        strokeLinecap="round"
-      />
-      <circle cx="41" cy="58" r="12" fill="var(--marrow-nucleus)" />
+    <svg viewBox="0 0 100 100" role="img" aria-label="Marrow"
+      width={size} height={size} className={cn('shrink-0', className)}>
+      <InkRings />
     </svg>
   )
 }

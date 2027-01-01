@@ -23,7 +23,7 @@ from app.config import settings
 from f0rge_db.tenant import current_user_id, owned_by_user
 from app.utils.dates import local_today
 
-FEATURE_SCHEMA_VERSION = 4
+FEATURE_SCHEMA_VERSION = 5
 
 STATIC_COLUMNS = [
     "date",
@@ -35,6 +35,8 @@ STATIC_COLUMNS = [
     "sleep_quality",
     "stress",
     "sick",
+    "flare",
+    "meals_complete",
     "hot_shower",
     "alcohol_units",
     "caffeine_servings",
@@ -369,6 +371,8 @@ async def _build_feature_matrix_uncached(
                     "sleep_quality": entry.sleep_quality,
                     "stress": entry.stress,
                     "sick": entry.sick,
+                    "flare": entry.flare,
+                    "meals_complete": entry.meals_complete,
                     "hot_shower": entry.hot_shower,
                     "alcohol_units": entry.alcohol_units,
                     "caffeine_servings": entry.caffeine_servings,

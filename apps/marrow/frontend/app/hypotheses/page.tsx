@@ -1,82 +1,91 @@
 'use client'
 
-import { Loader2 } from 'lucide-react'
-import { FetchError } from '@f0rge/ui'
-import { handleMutationError } from '@f0rge/ui/api'
-import { PageHeader } from '@/components/layout/page-header'
+import { useEffect, useRef, useState } from 'react'
+import Link from 'next/link'
+import { ArrowLeft, ArrowUpRight, Plus } from 'lucide-react'
+import { Button, FetchError } from '@f0rge/ui'
 import { PageShell } from '@/components/layout/page-shell'
 import { HypothesisCard } from '@/components/hypotheses/hypothesis-card'
-import { HypothesisQuickAdd } from '@/components/hypotheses/hypothesis-quick-add'
+import { HypothesisQuickAdd, statuses } from '@/components/hypotheses/hypothesis-quick-add'
 import { NOf1Card } from '@/components/hypotheses/n-of-1-card'
-import { EmptyMark } from '@/components/shared/color-artifact'
-import { useHypotheses, useUpdateHypothesis } from '@/lib/api/hooks'
-import type { Hypothesis, HypothesisStatus } from '@/lib/api/types'
-
-const SECTIONS: { status: HypothesisStatus; title: string }[] = [
-  { status: 'live', title: 'Live' },
-  { status: 'weakening', title: 'Weakening' },
-  { status: 'parked', title: 'Parked' },
-  { status: 'killed', title: 'Killed' },
-]
+import { useHypotheses } from '@/lib/api/hooks'
+import type { Hypothesis } from '@/lib/api/types'
+import './scoreboard.css'
 
 export default function HypothesesPage() {
-  const { data: rows, isLoading, isError, refetch } = useHypotheses()
-  const update = useUpdateHypothesis()
-
-  async function onStatusChange(row: Hypothesis, status: HypothesisStatus) {
-    try {
-      await update.mutateAsync({ id: row.id, data: { status } })
-    } catch (err) {
-      handleMutationError(err, 'Could not update status.')
+  const { data: rows = [], isPending, isError, refetch } = useHypotheses()
+  const [draft, setDraft] = useState<Hypothesis | 'new' | null>(null)
+  const heading = useRef<HTMLHeadingElement>(null)
+  const previous = useRef(draft)
+  const initialJump = useRef(false)
+  useEffect(() => {
+    if (previous.current !== draft) {
+      previous.current = draft
+      window.scrollTo(0, 0)
+      heading.current?.focus({ preventScroll: true })
+      return
     }
-  }
-
+    if (initialJump.current || isPending || isError) return
+    initialJump.current = true
+    const target = rows.find((row) => window.location.hash === '#question-' + row.id)
+    if (target) {
+      const node = document.getElementById('question-' + target.id)
+      node?.scrollIntoView({ block: 'start' })
+      node?.focus({ preventScroll: true })
+    }
+  }, [draft, isPending, isError, rows])
   return (
-    <PageShell>
-      <PageHeader
-        title="Hypothesis scoreboard"
-        subtitle="Tracked questions and kill-tests. This is a log, not a diagnosis."
-      />
-      <div className="space-y-6">
-        <NOf1Card />
-        {isLoading ? (
-          <div className="flex justify-center py-12">
-            <Loader2 className="size-6 animate-spin text-muted-foreground" />
-          </div>
-        ) : isError ? (
-          <FetchError message="Failed to load the scoreboard." onRetry={() => refetch()} />
-        ) : !rows || rows.length === 0 ? (
-          <div className="flex flex-col items-center py-12 text-center">
-            <EmptyMark className="mb-3" />
-            <h2 className="mb-1 text-lg font-semibold">No hypotheses yet</h2>
-            <p className="mb-6 max-w-sm text-sm text-muted-foreground">
-              Add your first tracked question below. Killed questions stay on the board.
-            </p>
-            <HypothesisQuickAdd />
-          </div>
-        ) : (
-          <>
-            <HypothesisQuickAdd />
-            {SECTIONS.map((section) => {
-            const items = rows.filter((row) => row.status === section.status)
-            if (items.length === 0) return null
-            return (
-              <section key={section.status} className="space-y-2">
-                <h2 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                  {section.title}
-                </h2>
-                {items.map((row) => (
-                  <HypothesisCard
-                    key={row.id}
-                    hypothesis={row}
-                    onStatusChange={(status) => void onStatusChange(row, status)}
-                  />
-                ))}
+    <PageShell className="hypotheses-ink">
+      <Link href="/settings" className="question-link">
+        <ArrowLeft size={16} />
+        Back to settings
+      </Link>
+      <div className="scoreboard-grid">
+        <h1 tabIndex={-1} ref={heading}>
+          Hypothesis scoreboard
+        </h1>
+        <div>
+          {draft ? (
+            <HypothesisQuickAdd
+              original={draft === 'new' ? undefined : draft}
+              rows={rows}
+              close={() => setDraft(null)}
+            />
+          ) : isPending ? (
+            <p role="status">Loading questions…</p>
+          ) : isError ? (
+            <FetchError message="Couldn’t load your questions." onRetry={() => void refetch()} />
+          ) : (
+            <>
+              <section>
+                <p>Follow a question in Signals or write your own. Keep track of what would change your mind.</p>
+                <div className="question-actions">
+                  <Button className="question-primary" onClick={() => setDraft('new')}>
+                    <Plus size={16} />
+                    New question
+                  </Button>
+                  <Link className="question-link" href="/signals">
+                    Explore signals
+                    <ArrowUpRight size={16} />
+                  </Link>
+                </div>
+                {!rows.length && <p className="question-caption">You haven’t saved any questions yet.</p>}
               </section>
-            )
-          })}
-          </>
-        )}
+              {statuses.map(({ value, label }) => {
+                const items = rows.filter((q) => q.status === value)
+                return items.length ? (
+                  <section key={value}>
+                    <h2>{label}</h2>
+                    {items.map((row) => (
+                      <HypothesisCard key={row.id} hypothesis={row} open={() => setDraft(row)} />
+                    ))}
+                  </section>
+                ) : null
+              })}
+              <NOf1Card />
+            </>
+          )}
+        </div>
       </div>
     </PageShell>
   )

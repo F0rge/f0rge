@@ -70,6 +70,7 @@ export interface LabCreate {
 }
 
 export interface LabUpdate {
+  review_status?: ReviewStatus
   lab_date?: string
   name?: string
   type?: LabType

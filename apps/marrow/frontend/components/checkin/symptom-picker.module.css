@@ -1,0 +1,87 @@
+.list { min-width: 0; container-type: inline-size }
+.list > p { font-size: 14px; color: var(--sub); margin-bottom: 5px }
+.row { min-width: 0; overflow-wrap: anywhere }
+.row + .row, .event + .event { border-top: 1px solid var(--line) }
+.row button, .choose {
+  gap: 8px;
+  min-height: 44px;
+  height: auto;
+  border-radius: 12px;
+  font-size: 14px;
+  font-weight: 550;
+  letter-spacing: -.012em;
+}
+.row .heading, .event > button:first-child {
+  display: flex;
+  width: 100%;
+  justify-content: flex-start;
+  text-align: left;
+  white-space: normal;
+  padding: 5px 0;
+  gap: 11px;
+}
+.row .heading { min-height: 56px; font-size: 15px; font-weight: 520 }
+.heading strong { flex-shrink: 0; margin-left: auto; font-weight: 540; font-variant-numeric: tabular-nums }
+.check {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 19px;
+  height: 19px;
+  border-radius: 6px;
+  box-shadow: inset 0 0 0 1px var(--sub);
+}
+.heading[aria-pressed=true] .check { color: var(--active-text); background: var(--active); box-shadow: none }
+.detail { padding-bottom: 10px }
+.row .severity :global(.segments) { grid-template-columns: repeat(11, minmax(0, 1fr)); gap: 0 }
+.row .severity :global(.option) { font-variant-numeric: tabular-nums; min-height: 44px; font-size: 14px }
+.quick, .event, .actions, .confirm { display: flex; align-items: center; gap: 10px }
+.quick { gap: 20px; flex-wrap: wrap }
+.row .quick button, .row .more, .row .danger, .actions button[type=button] {
+  padding: 0;
+  color: var(--sub);
+  background: transparent;
+}
+.row .quick button:first-child, .choose { color: var(--blue) }
+.choose { display: inline-flex; align-items: center }
+.event > button:first-child { flex: 1; min-width: 0; font-weight: 480; font-variant-numeric: tabular-nums }
+.event > button:first-child svg { margin-left: auto; color: var(--sub) }
+.event span + span, .event button:last-child { color: var(--sub) }
+.event button:last-child { width: 44px }
+.editor {
+  margin: 12px 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.editor > div, .editor input { min-width: 0 }
+.editor label { font-size: 14px; color: var(--ink); margin-bottom: 5px }
+.editor input {
+  width: 100%;
+  min-height: 46px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  color: var(--ink);
+  font-size: 16px;
+}
+.actions, .editor [role=alert] { grid-column: 1 / -1 }
+.actions { justify-content: flex-end; gap: 18px }
+.actions button[type=submit], .confirm button { border-radius: 99px; padding-inline: 18px }
+.row .danger, .editor [role=alert] { color: var(--danger) }
+.editor [role=alert] { font-size: 14px }
+.confirm { flex-wrap: wrap; gap: 14px; padding: 0 0 12px }
+.confirm p { flex-basis: 100% }
+@media (hover: hover) {
+  .row .heading:hover, .row .more:hover, .event > button:first-child:hover {
+    color: var(--blue);
+    background-color: transparent;
+  }
+  .row .quick button:hover, .row .danger:hover, .choose:hover { text-decoration: underline }
+}
+@container (max-width: 474px) {
+  .row .severity :global(.segments) { grid-template-columns: repeat(6, minmax(0, 1fr)) }
+}
+@container (max-width: 310px) {
+  .editor { grid-template-columns: minmax(0, 1fr) }
+}

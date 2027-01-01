@@ -40,9 +40,9 @@ describe('card-order', () => {
       'food',
       'wellbeing',
       'gut',
+      'symptoms',
       'supplements',
       'medications',
-      'symptoms',
       'trackers',
     ])
   })
@@ -53,9 +53,9 @@ describe('card-order', () => {
       'food',
       'wellbeing',
       'gut',
+      'symptoms',
       'supplements',
       'medications',
-      'symptoms',
       'trackers',
     ]
     saveCardOrder(custom)

@@ -1,15 +1,9 @@
 'use client'
 
 import { useState } from 'react'
-import {
-  Select,
-  SelectContent,
-  SelectGroup,
-  SelectItem,
-  SelectLabel,
-  SelectTrigger,
-  SelectValue,
-} from '@f0rge/ui'
+import { formatLocalDate } from '@f0rge/ui'
+import { valid } from '@/lib/signals/calendar'
+import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from '@f0rge/ui'
 import { useSymptomCatalog } from '@/lib/api/hooks'
 import { SignalsDateRangeDialog } from './date-range-dialog'
 
@@ -25,19 +19,11 @@ interface Props {
   start: string
   end: string
   outcome: string
-  onStartChange: (v: string) => void
-  onEndChange: (v: string) => void
+  onRangeChange: (start: string, end: string) => void
   onOutcomeChange: (v: string) => void
 }
 
-export function SignalsHeaderControls({
-  start,
-  end,
-  outcome,
-  onStartChange,
-  onEndChange,
-  onOutcomeChange,
-}: Props) {
+export function SignalsHeaderControls({ start, end, outcome, onRangeChange, onOutcomeChange }: Props) {
   const [dateOpen, setDateOpen] = useState(false)
   const [draftStart, setDraftStart] = useState(start)
   const [draftEnd, setDraftEnd] = useState(end)
@@ -57,18 +43,16 @@ export function SignalsHeaderControls({
     setDateOpen(open)
   }
 
-  const rangeInvalid = draftStart > draftEnd
+  const rangeInvalid = !valid(draftEnd, formatLocalDate(new Date())) || !valid(draftStart, draftEnd)
 
   function applyDates() {
     if (rangeInvalid) return
-    onStartChange(draftStart)
-    onEndChange(draftEnd)
+    onRangeChange(draftStart, draftEnd)
     setDateOpen(false)
   }
 
   const allOutcomes = [...CORE_OUTCOMES, ...symptomOutcomes]
-  const selectedLabel =
-    allOutcomes.find((o) => o.value === outcome)?.label ?? outcome
+  const selectedLabel = allOutcomes.find((o) => o.value === outcome)?.label ?? outcome
 
   return (
     <div className="flex flex-wrap items-center gap-2">
@@ -91,7 +75,7 @@ export function SignalsHeaderControls({
           if (v !== null) onOutcomeChange(v)
         }}
       >
-        <SelectTrigger className="h-8 w-auto text-xs" aria-label="Outcome">
+        <SelectTrigger className="min-h-10 max-w-full rounded-full bg-muted px-4 text-sm" aria-label="Outcome">
           <SelectValue>{selectedLabel}</SelectValue>
         </SelectTrigger>
         <SelectContent>

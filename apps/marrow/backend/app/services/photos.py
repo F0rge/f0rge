@@ -148,16 +148,7 @@ class PhotoService:
         companions = await MealTagCRUD(self.db).companion_handles_by_photo_ids(
             [p.id for p in photos]
         )
-        # dish_name is set here rather than inside _photo_response because that
-        # helper also serves the upload path, whose Photo is constructed in
-        # Python: lazy="selectin" only fires at query time, so touching
-        # .analysis on it would be implicit async IO (MissingGreenlet). These
-        # photos come from a select(), so .analysis is already eager-loaded.
-        responses: list[PhotoResponse] = []
-        for p in photos:
-            resp = _photo_response(p, companions.get(p.id, []))
-            resp.dish_name = p.analysis.dish_name if p.analysis else None
-            responses.append(resp)
+        responses = [_photo_response(p, companions.get(p.id, [])) for p in photos]
         if filtering:
             # ponytail: in-Python tag filter + slice; move to SQL EXISTS if the
             # photo count ever makes this slow
@@ -194,10 +185,12 @@ class PhotoService:
             if unknown:
                 raise ValidationError(f"Unknown diet tag keys: {', '.join(unknown)}")
 
+        renamed_copies = []
         if "label" in fields:
             # ""/whitespace clears the label so the UI falls back to the AI dish_name.
             stripped = data.label.strip() if data.label is not None else None
             photo.label = stripped or None
+            renamed_copies = await self.meal_tags.delivery.stage_manual_rename(self.db, photo)
         if "meal_time" in fields:
             photo.meal_time = data.meal_time
         if data.hidden is not None:
@@ -214,6 +207,8 @@ class PhotoService:
             ]
 
         photo = await self.crud.commit_refresh(photo)
+        if renamed_copies:
+            await self.meal_tags.delivery.invalidate_delivered_entries(renamed_copies)
         await invalidate_user_insights_cache(photo.user_id, photo.entry.date)
         # No companions lookup: mutation clients invalidate and refetch, so the
         # PATCH response keeps the pre-#403 tagged_with_handles=[] shape.
@@ -307,13 +302,14 @@ class PhotoService:
                 async with unit_of_work(self.db):
                     await self.meal_crud.add_and_flush(meal)
                     photo.meal_id = meal.id
-                    self.crud.add(photo)
-                    await self.db.flush()
+                    await self.crud.add_placement(photo)
+                    delivered = []
                     if recipients:
                         await self.meal_tags.insert_tags_for_photo(photo, entry_date, recipients)
-                    if recipients:
-                        await self.meal_tags.delivery.process_photo_only_source_in_transaction(
-                            self.db, photo.id, user_id
+                        delivered = (
+                            await self.meal_tags.delivery.process_photo_only_source_in_transaction(
+                                self.db, photo.id, user_id
+                            )
                         )
             except Exception:
                 await asyncio.to_thread(delete_photo, filename, user_id=str(user_id))
@@ -321,6 +317,9 @@ class PhotoService:
                     delete_photo, thumb_filename(filename), user_id=str(user_id)
                 )
                 raise
+
+        if delivered:
+            await self.meal_tags.delivery.invalidate_delivered_entries(delivered)
 
         if analysis_will_run:
             from app.services.food_analysis_enqueue import enqueue_food_analysis
@@ -379,9 +378,19 @@ class PhotoService:
         entry_date = photo.entry.date
         user_id_str = str(user_id)
 
+        # Deleting the source clears the surviving copies' source_photo_id and
+        # removes the tag rows, so collect affected recipients before the delete.
+        copies = [
+            tag
+            for tag in await MealTagCRUD(self.db).list_for_source_photo(photo.id)
+            if tag.status == "delivered" and tag.delivered_photo_id is not None
+        ]
         # Commit DB delete before touching the filesystem. If the commit fails,
         # no files are removed and the DB row remains — consistent state.
-        await self.crud.delete_and_commit(photo)
+        async with unit_of_work(self.db):
+            await self.crud.delete_placement(photo)
+        if copies:
+            await self.meal_tags.delivery.invalidate_delivered_entries(copies)
         await invalidate_user_insights_cache(user_id, entry_date)
 
         # File cleanup happens after the successful commit.

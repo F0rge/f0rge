@@ -1,176 +1,93 @@
 'use client'
 
-import { useState } from 'react'
-import { Loader2, Plus, List, BarChart3, Upload } from 'lucide-react'
+import { Suspense, useState } from 'react'
+import { ChevronRight, Upload } from 'lucide-react'
+import { Button, FetchError, formatDisplayDate, formatLocalDate } from '@f0rge/ui'
 import { useTreatments } from '@/lib/api/hooks'
-import { TreatmentCard } from '@/components/treatments/treatment-card'
-import { TreatmentFormDialog } from '@/components/treatments/treatment-form-dialog'
-import { TreatmentUploadDialog } from '@/components/treatments/treatment-upload-dialog'
-import { DiscontinueDialog } from '@/components/treatments/discontinue-dialog'
-import { TreatmentTimeline } from '@/components/treatments/treatment-timeline'
-import { PageShell } from '@/components/layout/page-shell'
-import { PageHeader } from '@/components/layout/page-header'
-import { FetchError } from '@f0rge/ui'
-import { EmptyMark } from '@/components/shared/color-artifact'
 import type { Treatment } from '@/lib/api/types'
-import { cn } from '@f0rge/ui'
+import { PageShell } from '@/components/layout/page-shell'
+import { RecordHeader, RecordLayout } from '@/components/records/record-layout'
+import { RecordSkeleton } from '@/components/records/record-loading'
+import { useRecordRoute } from '@/components/records/use-record-route'
 import { groupTreatments } from '@/components/treatments/group-treatments'
+import { treatmentView } from '@/components/treatments/timeline'
+import { TreatmentForm } from '@/components/treatments/treatment-form'
+import { TreatmentDetail } from '@/components/treatments/treatment-detail'
+import { TreatmentUploadDialog } from '@/components/treatments/treatment-upload-dialog'
+import { TreatmentTimeline } from '@/components/treatments/treatment-timeline'
+import Loading from './loading'
+import '@/components/treatments/treatments.css'
+
+const views = [['timeline', 'Timeline'], ['current', 'Ongoing'], ['past', 'Past']] as const
+
+function Treatments() {
+  const { data: courses = [], isLoading, isError, refetch } = useTreatments()
+  const [upload, showUpload] = useState(false)
+  const { id, view, form, expanded, fromTimeline, start, navigate } = useRecordRoute()
+  const today = formatLocalDate(new Date())
+  const selected = views.find(([key]) => key === view)?.[0] ?? 'timeline'
+  const rows = courses.filter(t => treatmentView(t, today) === selected)
+  const chosen = rows.find(t => String(t.id) === id)
+  const active = chosen ?? rows[0]
+  const showAll = expanded || (!!chosen && rows.indexOf(chosen) >= 5)
+
+  function select(next: string, course?: Treatment, replace = false) {
+    const remember = course && (selected === 'timeline' || (fromTimeline && replace))
+    navigate({
+      recView: next, recId: course ? String(course.id) : null, recForm: null,
+      recFrom: remember ? 'timeline' : null,
+      recMore: expanded && (next === selected || remember || fromTimeline) ? 'yes' : null,
+    }, replace)
+  }
+
+  function saved(t: Treatment) {
+    select(treatmentView(t, today), t, true)
+  }
+
+  if (form === 'treatments' || (form === 'edit' && chosen)) {
+    return <TreatmentForm courses={courses} treatment={form === 'edit' ? chosen : undefined}
+      onCancel={() => navigate({ recForm: null }, true)}
+      onSave={saved} onDelete={() => select(selected, undefined, true)} />
+  }
+
+  const showMore = () => navigate({ recMore: 'yes' })
+  return <>
+    <RecordHeader title="Treatments" views={views} selected={selected} onChange={next => select(next)}>
+      <Button variant="ghost" className="rec-link" onClick={() => showUpload(true)}><Upload size={16} />Upload</Button>
+      <Button className="rec-primary" onClick={() => navigate({ recForm: 'treatments' })}>Add treatment</Button>
+    </RecordHeader>
+    {isError ? <FetchError message="Failed to load treatments." onRetry={() => refetch()} />
+      : isLoading ? <RecordSkeleton />
+        : !courses.length ? <p className="rec-status" role="status">No treatments yet. Add a course or upload a prescription.</p>
+          : selected === 'timeline' ? (
+            <TreatmentTimeline treatments={courses} today={today} start={start} setStart={recStart => navigate({ recStart, recMore: null })}
+              expanded={expanded} expand={showMore} onTreatmentClick={t => select(treatmentView(t, today), t)} />
+          ) : !active ? <p className="rec-status" role="status">No {selected === 'past' ? 'past' : 'ongoing'} treatments.</p>
+            : <RecordLayout open={!!chosen}
+              backLabel={fromTimeline ? 'Back to timeline' : 'Back to treatments'}
+              back={() => select(fromTimeline ? 'timeline' : selected)}
+              index={<>
+                {id && !chosen && <p className="rec-status" role="status">That treatment is no longer available here.</p>}
+                {groupTreatments(rows.slice(0, showAll ? undefined : 5)).map((group, i) => <div key={i}>
+                  {group.label && <h3 className="course-group">{group.label}</h3>}
+                  {group.treatments.map(t => <Button className="rec-row" key={t.id} variant="ghost"
+                    aria-current={t.id === active.id || undefined} onClick={() => select(selected, t)}>
+                    <span>{t.name}<small>{t.start_date > today ? 'Starts ' + formatDisplayDate(t.start_date) :
+                      t.end_date ? (t.end_date > today ? 'Ends ' : 'Ended ') + formatDisplayDate(t.end_date)
+                        : 'Since ' + formatDisplayDate(t.start_date)}</small></span><ChevronRight size={17} />
+                  </Button>)}
+                </div>)}
+                {!showAll && rows.length > 5 && <Button className="rec-secondary" variant="outline" onClick={showMore}>Show more</Button>}
+              </>}>
+              <TreatmentDetail key={active.id} today={today} treatment={active} onEnded={saved}
+                onEdit={() => navigate({ recForm: 'edit', recId: String(active.id) })} />
+            </RecordLayout>}
+    {upload && <TreatmentUploadDialog open onOpenChange={showUpload} />}
+  </>
+}
 
 export default function TreatmentsPage() {
-  const { data: treatments, isLoading, isError, refetch } = useTreatments()
-  const [view, setView] = useState<'list' | 'timeline'>('list')
-  const [dialogOpen, setDialogOpen] = useState(false)
-  const [uploadOpen, setUploadOpen] = useState(false)
-  const [editTreatment, setEditTreatment] = useState<Treatment | null>(null)
-  const [dialogKey, setDialogKey] = useState(0)
-  const [discontinueTarget, setDiscontinueTarget] = useState<Treatment | null>(null)
-  const [discontinueOpen, setDiscontinueOpen] = useState(false)
-  const [discontinueKey, setDiscontinueKey] = useState(0)
-
-  function openAdd() {
-    setEditTreatment(null)
-    setDialogKey((k) => k + 1)
-    setDialogOpen(true)
-  }
-
-  function openEdit(t: Treatment) {
-    setEditTreatment(t)
-    setDialogKey((k) => k + 1)
-    setDialogOpen(true)
-  }
-
-  function openDiscontinue(t: Treatment) {
-    setDiscontinueTarget(t)
-    setDiscontinueKey((k) => k + 1)
-    setDiscontinueOpen(true)
-  }
-
-  return (
-    <PageShell>
-      <PageHeader
-        layout="responsive"
-        data-tour="treatments-page"
-        title="Treatments"
-        actions={
-          <div className="flex items-center gap-1">
-            <div className="flex rounded-lg border border-border">
-              <button
-                type="button"
-                onClick={() => setView('list')}
-                className={cn(
-                  'flex items-center gap-1 rounded-l-lg px-2.5 py-1.5 text-xs font-medium transition-colors',
-                  view === 'list'
-                    ? 'bg-primary text-primary-foreground'
-                    : 'text-muted-foreground hover:text-foreground',
-                )}
-              >
-                <List className="size-3.5" />
-                List
-              </button>
-              <button
-                type="button"
-                onClick={() => setView('timeline')}
-                className={cn(
-                  'flex items-center gap-1 rounded-r-lg px-2.5 py-1.5 text-xs font-medium transition-colors',
-                  view === 'timeline'
-                    ? 'bg-primary text-primary-foreground'
-                    : 'text-muted-foreground hover:text-foreground',
-                )}
-              >
-                <BarChart3 className="size-3.5" />
-                Timeline
-              </button>
-            </div>
-            <button
-              type="button"
-              onClick={() => setUploadOpen(true)}
-              className="flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium text-primary transition-colors hover:bg-primary/10"
-            >
-              <Upload className="size-3.5" />
-              Upload
-            </button>
-            <button
-              type="button"
-              onClick={openAdd}
-              className="flex items-center gap-1 rounded-lg px-3 py-1.5 text-sm font-medium text-primary transition-colors hover:bg-primary/10"
-            >
-              <Plus className="size-4" />
-              Add
-            </button>
-          </div>
-        }
-      />
-
-      {isError ? (
-        <FetchError message="Failed to load treatments." onRetry={() => refetch()} />
-      ) : isLoading ? (
-        <div className="flex items-center justify-center py-12">
-          <Loader2 className="size-6 animate-spin text-muted-foreground" />
-        </div>
-      ) : !treatments || treatments.length === 0 ? (
-        <div className="flex flex-col items-center justify-center py-16 text-center">
-          <EmptyMark className="mb-4" />
-          <h2 className="mb-1 text-lg font-semibold">No treatments yet</h2>
-          <p className="mb-4 text-sm text-muted-foreground">
-            Track courses of antibiotics, antimicrobials, and other treatments.
-          </p>
-          <button
-            type="button"
-            onClick={openAdd}
-            className="rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90"
-          >
-            Add treatment
-          </button>
-        </div>
-      ) : view === 'list' ? (
-        <div className="space-y-5">
-          {groupTreatments(treatments).map((section) => (
-            <div key={section.label ?? '__ungrouped__'} className="space-y-2">
-              {section.label && (
-                <div className="flex items-center gap-2 px-1">
-                  <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                    {section.label}
-                  </span>
-                  <span className="text-xs text-muted-foreground/60">
-                    {section.treatments.length}
-                  </span>
-                </div>
-              )}
-              <div className="grid grid-cols-12 gap-2">
-                {section.treatments.map((t) => (
-                  <div key={t.id} className="col-span-12 lg:col-span-6">
-                    <TreatmentCard
-                      treatment={t}
-                      onClick={() => openEdit(t)}
-                      onDiscontinue={() => openDiscontinue(t)}
-                    />
-                  </div>
-                ))}
-              </div>
-            </div>
-          ))}
-        </div>
-      ) : (
-        <TreatmentTimeline treatments={treatments} onTreatmentClick={openEdit} />
-      )}
-
-      <TreatmentFormDialog
-        key={dialogKey}
-        open={dialogOpen}
-        onOpenChange={setDialogOpen}
-        treatment={editTreatment}
-      />
-
-      <TreatmentUploadDialog open={uploadOpen} onOpenChange={setUploadOpen} />
-
-      {discontinueTarget && (
-        <DiscontinueDialog
-          key={discontinueKey}
-          open={discontinueOpen}
-          onOpenChange={setDiscontinueOpen}
-          treatment={discontinueTarget}
-        />
-      )}
-    </PageShell>
-  )
+  return <Suspense fallback={<Loading />}>
+    <PageShell className="rec-page course-page"><Treatments /></PageShell>
+  </Suspense>
 }

@@ -820,3 +820,141 @@ async def test_photos_list_rejects_bad_params(
     assert (await client.get("/api/v1/photos?scope=mine")).status_code == 422
     assert (await client.get("/api/v1/photos?limit=0")).status_code == 422
     assert (await client.get("/api/v1/photos?limit=101")).status_code == 422
+
+
+@pytest.mark.usefixtures("memory_redis")
+@pytest.mark.parametrize("mode", ["approve", "auto"])
+async def test_only_delivered_tags_reset_the_recipients_meal_confirmation(
+    async_db: AsyncSession, storage: None, mode: str
+) -> None:
+    sender = await _signup_client(async_db, uuid.uuid4().hex[:6])
+    recipient = await _signup_client(async_db, uuid.uuid4().hex[:6])
+    await _connect_users(sender, recipient)
+    handle = (await recipient.get("/api/v1/auth/me")).json()["handle"]
+    settings_response = await recipient.put(
+        "/api/v1/settings/tagged-meal-mode", json={"tagged_meal_mode": mode}
+    )
+    assert settings_response.status_code == 200
+    day = f"/api/v1/entries/{DAY}"
+    for client in (sender, recipient):
+        await _ensure_entry(client)
+        confirmed = await client.put(day, json={"meals_complete": True, "flare": False})
+        assert confirmed.status_code == 200
+        assert (await client.get(day)).json()["meals_complete"] is True
+
+    photo_id = await _upload_tagged(sender, handles=[handle])
+    assert (await sender.get(day)).json()["meals_complete"] is None
+    if mode == "approve":
+        assert (await recipient.get(day)).json()["meals_complete"] is True
+        pending = (await recipient.get("/api/v1/social/meal-tags")).json()["incoming_pending"]
+        approved = await recipient.post(f"/api/v1/social/meal-tags/{pending[0]['id']}/approve")
+        assert approved.status_code == 204
+    delivered = (await recipient.get(day)).json()
+    assert delivered["photos"][0]["source_photo_id"] == photo_id
+    assert delivered["meals_complete"] is None and delivered["flare"] is False
+
+    # A background retry must leave a renewed confirmation alone.
+    assert (await recipient.put(day, json={"meals_complete": True})).status_code == 200
+    await deliver_tags_for_source_background(photo_id, await _user_id(sender))
+    assert (await recipient.get(day)).json()["meals_complete"] is True
+
+
+@pytest.mark.usefixtures("memory_redis")
+async def test_manual_rename_and_surviving_shared_analysis(
+    async_db: AsyncSession, storage: None
+) -> None:
+    owner = await _signup_client(async_db, uuid.uuid4().hex[:6])
+    guest = await _signup_client(async_db, uuid.uuid4().hex[:6])
+    await _connect_users(owner, guest)
+    handle = (await guest.get("/api/v1/auth/me")).json()["handle"]
+    day = f"/api/v1/entries/{DAY}"
+    created = await owner.post(
+        f"{day}/meals/manual",
+        json={"name": "Private first draft", "meal_time": f"{DAY}T11:00:00Z"},
+    )
+    source = f"/api/v1/photos/{created.json()['id']}"
+    renamed = await owner.patch(source, json={"label": "Lunch"})
+    assert renamed.json()["dish_name"] == "Lunch"
+    assert (await owner.get("/api/v1/meals/recent")).json()[0]["dish_name"] == "Lunch"
+    tagged = await owner.post(f"{source}/tags", json={"handles": [handle]})
+    assert tagged.status_code == 200
+    pending = (await guest.get("/api/v1/social/meal-tags")).json()["incoming_pending"][0]
+    assert pending["source_label"] == pending["source_dish_name"] == "Lunch"
+    notifications = (await guest.get("/api/v1/notifications")).json()
+    request = next(row for row in notifications if row["type"] == "meal_tag_request")
+    assert request["payload"]["dish_name"] == "Lunch"
+    assert "Private first draft" not in json.dumps(notifications)
+    assert (await owner.patch(source, json={"label": "Toast"})).status_code == 200
+    pending = (await guest.get("/api/v1/social/meal-tags")).json()["incoming_pending"][0]
+    assert pending["source_label"] == pending["source_dish_name"] == "Toast"
+    approved = await guest.post(f"/api/v1/social/meal-tags/{pending['id']}/approve")
+    assert approved.status_code == 204
+    copy = (await guest.get(day)).json()["photos"][0]
+    copy_url = f"/api/v1/photos/{copy['id']}"
+    assert copy["label"] == copy["dish_name"] == "Toast"
+    assert (await owner.patch(source, json={"label": "Salad"})).status_code == 200
+    async_db.expire_all()
+    saved = (await guest.get(day)).json()["photos"][0]
+    assert saved["label"] == saved["dish_name"] == "Salad"
+    assert (await guest.patch(copy_url, json={"label": "My lunch"})).status_code == 200
+    assert (await owner.get(f"{source}/analysis")).json()["dish_name"] == "Salad"
+    assert (await owner.patch(source, json={"label": "Soup"})).status_code == 200
+    async_db.expire_all()
+    saved = (await guest.get(day)).json()["photos"][0]
+    assert saved["label"] == "My lunch" and saved["dish_name"] == "Soup"
+
+    assert (await owner.delete(source)).status_code == 204
+    async_db.expire_all()
+    surviving = await guest.get(f"{copy_url}/analysis")
+    assert surviving.status_code == 200
+    assert surviving.json()["photo_id"] == copy["id"]
+    assert surviving.json()["dish_name"] == "Soup"
+    changed = await guest.put(
+        f"{copy_url}/analysis/dietary-confirm", json={"gluten_free_confirmed": True}
+    )
+    assert changed.status_code == 200 and changed.json()["photo_id"] == copy["id"]
+    assert (await guest.get(day)).json()["photos"][0]["source_photo_id"] is None
+    await apply_session_user_id(async_db, await _user_id(guest))
+    stored = await async_db.execute(
+        select(PhotoAnalysis.photo_id).where(PhotoAnalysis.id == surviving.json()["id"])
+    )
+    assert stored.scalar_one() is None
+    assert (await owner.get(f"{source}/analysis")).status_code == 404
+    assert (await owner.get(f"{copy_url}/analysis")).status_code == 404
+
+
+@pytest.mark.usefixtures("memory_redis")
+async def test_shared_ingredient_edit_evicts_all_participants_cached_entries(
+    async_db: AsyncSession, storage: None
+) -> None:
+    owner = await _signup_client(async_db, uuid.uuid4().hex[:6])
+    editor = await _signup_client(async_db, uuid.uuid4().hex[:6])
+    sibling = await _signup_client(async_db, uuid.uuid4().hex[:6])
+    handles = []
+    for guest in (editor, sibling):
+        await _connect_users(owner, guest)
+        handles.append((await guest.get("/api/v1/auth/me")).json()["handle"])
+        mode = await guest.put(
+            "/api/v1/settings/tagged-meal-mode", json={"tagged_meal_mode": "auto"}
+        )
+        assert mode.status_code == 200
+    milk = await owner.post(
+        "/api/v1/dietary-ingredients", json={"canonical_name": "milk", "contains_dairy": True}
+    )
+    assert milk.status_code == 201
+    day = f"/api/v1/entries/{DAY}"
+    created = await owner.post(
+        f"{day}/meals/manual",
+        json={"name": "Porridge", "meal_time": f"{DAY}T11:00:00Z", "ingredients": ["milk"]},
+    )
+    source = f"/api/v1/photos/{created.json()['id']}"
+    assert (await owner.post(f"{source}/tags", json={"handles": handles})).status_code == 200
+    ingredient = (await owner.get(f"{source}/analysis")).json()["ingredients"][0]
+    for client in (owner, editor, sibling):
+        assert (await client.get(day)).json()["photo_derived_flags"] == ["dairy"]
+
+    changed = await editor.put(f"/api/v1/ingredients/{ingredient['id']}", json={"name": "quinoa"})
+    assert changed.status_code == 200
+    async_db.expire_all()
+    for client in (owner, editor, sibling):
+        assert (await client.get(day)).json()["photo_derived_flags"] == []

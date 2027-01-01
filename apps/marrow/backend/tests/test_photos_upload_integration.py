@@ -210,7 +210,9 @@ async def test_commit_failure_removes_file_from_disk(
     Invariant under test: ``a file on disk implies a DB row exists``.
     """
     day = datetime.date(2026, 5, 16)
-    await _make_entry(async_db, day)
+    entry = await _make_entry(async_db, day)
+    entry.meals_complete = False
+    await async_db.commit()
 
     # Patch ``commit`` only AFTER setup so _make_entry's own commit succeeds.
     # Use a one-shot failure so post-exception cleanup (delete_photo) and
@@ -241,11 +243,36 @@ async def test_commit_failure_removes_file_from_disk(
     assert files_after == files_before, (
         f"Orphan files left behind after commit failure: {files_after - files_before}"
     )
-    # Note: we don't assert on the photos table state here. The session is
-    # SAVEPOINT-bound — ``db.add()`` is staged in the identity map regardless
-    # of whether the (mocked) commit raised. In production with a real engine
-    # the failed commit means no INSERT lands; that's a separate property and
-    # not what this regression test is guarding.
+    await async_db.refresh(entry)
+    assert entry.meals_complete is False
+    assert entry.photos == []
+
+
+async def test_failed_delete_preserves_the_meal_and_its_confirmation(
+    async_db: AsyncSession, real_storage: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    day = datetime.date(2026, 5, 16)
+    entry = await _make_entry(async_db, day)
+    service = PhotoService(async_db, FoodAnalysisOrchestrator(), MealTagService(async_db))
+    photo = await _upload(service, day)
+    entry.meals_complete = True
+    await async_db.commit()
+
+    async def fail_commit() -> None:
+        await async_db.flush()
+        assert (
+            await async_db.scalar(select(Entry.meals_complete).where(Entry.id == entry.id))
+        ) is None
+        raise RuntimeError("simulated commit failure")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(async_db, "commit", fail_commit)
+        with pytest.raises(RuntimeError, match="simulated commit failure"):
+            await service.delete(photo.id)
+    await async_db.refresh(entry)
+    assert entry.meals_complete is True
+    assert [item.id for item in entry.photos] == [photo.id]
+    assert os.path.exists(os.path.join(settings.photo_dir, photo.filename))
 
 
 # ---------------------------------------------------------------------------

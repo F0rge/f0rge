@@ -40,9 +40,7 @@ export function SignalsDateRangeDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogTrigger
-        render={
-          <Button variant="outline" size="sm" className="gap-1.5 text-xs" />
-        }
+        render={<Button variant="outline" size="sm" className="min-h-10 gap-1.5 rounded-full text-sm" />}
       >
         <CalendarIcon className="size-3.5" />
         {formatDisplayDate(start)} — {formatDisplayDate(end)}
@@ -67,7 +65,7 @@ export function SignalsDateRangeDialog({
             onChange={(e) => onDraftEnd(e.currentTarget.value)}
           />
           {rangeInvalid ? (
-            <p className="text-xs text-destructive">Start must be on or before end.</p>
+            <p className="text-xs text-destructive">Choose a valid date range ending today or earlier.</p>
           ) : null}
           <Button className="w-full" size="sm" onClick={onApply} disabled={rangeInvalid}>
             Apply

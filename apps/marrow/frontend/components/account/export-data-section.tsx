@@ -1,9 +1,10 @@
 'use client'
 
+import { Button } from '@f0rge/ui'
 import { useState } from 'react'
 import { Download } from 'lucide-react'
 import { apiGetRaw, handleMutationError } from '@f0rge/ui/api'
-import { SettingsCard } from '@/components/settings/settings-card'
+import { SettingsSection } from '@/components/settings/settings-section'
 
 export function ExportDataSection() {
   const [exporting, setExporting] = useState(false)
@@ -24,7 +25,6 @@ export function ExportDataSection() {
       document.body.removeChild(a)
       URL.revokeObjectURL(url)
     } catch (err) {
-      console.error('CSV export failed:', err)
       handleMutationError(err, 'Export failed')
     } finally {
       setExporting(false)
@@ -32,19 +32,19 @@ export function ExportDataSection() {
   }
 
   return (
-    <SettingsCard icon={Download} iconClassName="text-muted-foreground" title="Export Data">
+    <SettingsSection id="account-export" title="Export data">
       <p className="text-sm text-muted-foreground">
-        Download all check-in and health metric data as a CSV feature matrix for analysis.
+        Download your check-ins and health measurements as a CSV file.
       </p>
-      <button
+      <Button
         type="button"
         onClick={handleExportCsv}
         disabled={exporting}
-        className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-border px-4 py-2.5 text-sm font-medium transition-all hover:bg-muted disabled:opacity-50"
+        variant="outline"
       >
         <Download className={`size-4 ${exporting ? 'animate-pulse' : ''}`} />
-        {exporting ? 'Exporting...' : 'Download CSV'}
-      </button>
-    </SettingsCard>
+        {exporting ? 'Exporting…' : 'Download CSV'}
+      </Button>
+    </SettingsSection>
   )
 }

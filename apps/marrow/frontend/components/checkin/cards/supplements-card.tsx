@@ -8,13 +8,11 @@ import type { CheckinCardCollapseProps } from '@/components/checkin/checkin-card
 interface SupplementsCardProps extends CheckinCardCollapseProps {
   value: string
   onChange: (v: string) => void
-  onTouched: () => void
 }
 
 export function SupplementsCard({
   value,
   onChange,
-  onTouched,
   collapsed,
   onToggleCollapsed,
 }: SupplementsCardProps) {
@@ -30,10 +28,7 @@ export function SupplementsCard({
         <CardContent>
           <SupplementPicker
             value={value}
-            onChange={(v) => {
-              onTouched()
-              onChange(v)
-            }}
+            onChange={onChange}
           />
         </CardContent>
       )}

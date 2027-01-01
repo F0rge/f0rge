@@ -1,7 +1,7 @@
 'use client'
 
 import { useRef } from 'react'
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { type QueryClient, useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { apiGet, apiPost, apiPut, apiDelete, apiPostForm, handleMutationError } from '@f0rge/ui/api'
 import type {
   Treatment,
@@ -11,6 +11,12 @@ import type {
   TreatmentLogResult,
   TreatmentExtractionResult,
 } from '../types'
+
+function refreshTreatments(client: QueryClient) {
+  return Promise.all(['treatments', 'treatment', 'protocol', 'insights-treatment-response'].map(key =>
+    client.invalidateQueries({ queryKey: [key] }),
+  ))
+}
 
 export function useTreatments(activeOn?: string) {
   const params = activeOn ? `?active_on=${activeOn}` : ''
@@ -31,10 +37,8 @@ export function useTreatment(id: number | null) {
 export function useCreateTreatment() {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: (data: TreatmentCreate) => apiPost('/treatments', data),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['treatments'] })
-    },
+    mutationFn: (data: TreatmentCreate) => apiPost('/treatments', data) as Promise<Treatment>,
+    onSuccess: () => refreshTreatments(queryClient),
   })
 }
 
@@ -52,11 +56,8 @@ export function useUpdateTreatment() {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: ({ id, data }: { id: number; data: TreatmentUpdate }) =>
-      apiPut(`/treatments/${id}`, data),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['treatments'] })
-      queryClient.invalidateQueries({ queryKey: ['treatment'] })
-    },
+      apiPut(`/treatments/${id}`, data) as Promise<Treatment>,
+    onSuccess: () => refreshTreatments(queryClient),
   })
 }
 
@@ -64,10 +65,7 @@ export function useDeleteTreatment() {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: (id: number) => apiDelete(`/treatments/${id}`),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['treatments'] })
-      queryClient.invalidateQueries({ queryKey: ['treatment'] })
-    },
+    onSuccess: () => refreshTreatments(queryClient),
   })
 }
 

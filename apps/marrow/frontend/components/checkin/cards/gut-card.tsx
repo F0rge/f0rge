@@ -19,10 +19,14 @@ interface GutCardProps extends CheckinCardCollapseProps {
 }
 
 export function GutCard({
-  bloating, onBloatingChange,
-  stoolStatus, onStoolStatusChange,
-  bristolType, onBristolTypeChange,
-  stoolCompleteness, onStoolCompletenessChange,
+  bloating,
+  onBloatingChange,
+  stoolStatus,
+  onStoolStatusChange,
+  bristolType,
+  onBristolTypeChange,
+  stoolCompleteness,
+  onStoolCompletenessChange,
   collapsed,
   onToggleCollapsed,
 }: GutCardProps) {
@@ -35,45 +39,47 @@ export function GutCard({
         onToggleCollapsed={onToggleCollapsed}
       />
       {!collapsed && (
-      <CardContent className="space-y-5">
-        <ScaleInput
-          label="Bloating"
-          value={bloating}
-          onChange={(v) => onBloatingChange(v as number)}
-          options={[
-            { value: 0, label: 'None' },
-            { value: 1, label: 'Mild' },
-            { value: 2, label: 'Moderate' },
-            { value: 3, label: 'Severe' },
-          ]}
-        />
-        <div className="space-y-3">
+        <CardContent className="daily-fields">
           <ScaleInput
-            label="Stool"
-            value={stoolStatus}
-            onChange={(v) => onStoolStatusChange(v as StoolStatus)}
+            field="bloating"
+            label="Bloating"
+            value={bloating}
+            onChange={(v) => onBloatingChange(v as number)}
             options={[
-              { value: 'normal', label: 'Normal' },
-              { value: 'abnormal', label: 'Abnormal' },
-              { value: 'none', label: 'Skipped' },
+              { value: 0, label: 'None' },
+              { value: 1, label: 'Mild' },
+              { value: 2, label: 'Moderate' },
+              { value: 3, label: 'Severe' },
             ]}
           />
-          {stoolStatus === 'abnormal' && (
-            <BristolInput value={bristolType} onChange={onBristolTypeChange} />
-          )}
-          {stoolStatus !== null && stoolStatus !== 'none' && (
+          <div className="space-y-3">
             <ScaleInput
-              label="Completeness"
-              value={stoolCompleteness ?? ''}
-              onChange={(v) => onStoolCompletenessChange(v as 'complete' | 'incomplete')}
+              field="stool"
+              label="Stool"
+              value={stoolStatus}
+              onChange={(v) => onStoolStatusChange(v as StoolStatus)}
               options={[
-                { value: 'complete', label: 'Complete' },
-                { value: 'incomplete', label: 'Incomplete' },
+                { value: 'normal', label: 'Normal' },
+                { value: 'abnormal', label: 'Abnormal' },
+                { value: 'none', label: 'Skipped' },
               ]}
             />
-          )}
-        </div>
-      </CardContent>
+            {stoolStatus === 'abnormal' && (
+              <BristolInput value={bristolType} onChange={onBristolTypeChange} />
+            )}
+            {stoolStatus !== null && stoolStatus !== 'none' && (
+              <ScaleInput
+                label="Completeness"
+                value={stoolCompleteness ?? ''}
+                onChange={(v) => onStoolCompletenessChange(v as 'complete' | 'incomplete')}
+                options={[
+                  { value: 'complete', label: 'Complete' },
+                  { value: 'incomplete', label: 'Incomplete' },
+                ]}
+              />
+            )}
+          </div>
+        </CardContent>
       )}
     </Card>
   )

@@ -1,0 +1,5 @@
+Marrow date textures
+Reference artwork by Sujin K (@SujinBuilds)
+https://x.com/SujinBuilds/status/2137077635113254967
+
+The artwork is framed for the Daybook date panel. The Pixel strips move with the selected week's wellbeing ratings.

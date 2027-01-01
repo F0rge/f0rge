@@ -28,6 +28,7 @@ export function buildCheckinCardRenderers({
   state,
   onOpenPhotoFocus,
 }: BuildCheckinCardRenderersOptions): Record<CardId, () => ReactNode> {
+  const { current, update } = state
   const collapseProps = (id: CardId) => ({
     collapsed: state.isCardCollapsed(id),
     onToggleCollapsed: () => state.toggleCardCollapsed(id),
@@ -38,75 +39,81 @@ export function buildCheckinCardRenderers({
       <FoodCard
         date={date}
         existingEntry={existingEntry}
-        existingPhotos={state.existingPhotos}
-        dietRisk={state.dietRisk}
-        onDietToggle={state.handleDietToggle}
-        onPhotosChange={state.setExistingPhotos}
-        ensureEntryExists={state.autosave.forceFlush}
-        onEntryEnsured={state.markDirty}
+        existingPhotos={state.photos}
+        mealsComplete={current.meals_complete}
+        onMealAdded={state.mealAdded}
+        onMealsCompleteChange={(value) => update({ meals_complete: value })}
+        dietRisk={current.diet_risk}
+        onDietToggle={state.toggleDiet}
+        ensureEntryExists={state.ensureEntryExists}
         onOpenPhotoFocus={onOpenPhotoFocus}
         {...collapseProps('food')}
       />
     ),
     wellbeing: () => (
       <WellbeingCard
-        overall={state.overall}
-        onOverallChange={state.setOverallDirty}
-        sleepQuality={state.sleepQuality}
-        onSleepQualityChange={state.setSleepQualityDirty}
-        stress={state.stress}
-        onStressChange={state.setStressDirty}
+        date={date}
+        flare={current.flare}
+        onFlareChange={(value) => update({ flare: value })}
+        overall={current.overall}
+        onOverallChange={(value) => update({ overall: value })}
+        sleepQuality={current.sleep_quality}
+        onSleepQualityChange={(value) => update({ sleep_quality: value })}
+        stress={current.stress}
+        onStressChange={(value) => update({ stress: value })}
         fivePoint={state.fivePoint}
         {...collapseProps('wellbeing')}
       />
     ),
     gut: () => (
       <GutCard
-        bloating={state.bloating}
-        onBloatingChange={state.setBloatingDirty}
-        stoolStatus={state.stoolStatus}
-        onStoolStatusChange={state.setStoolStatusDirty}
-        bristolType={state.bristolType}
-        onBristolTypeChange={state.setBristolTypeDirty}
-        stoolCompleteness={state.stoolCompleteness}
-        onStoolCompletenessChange={state.setStoolCompletenessDirty}
+        bloating={current.bloating}
+        onBloatingChange={(value) => update({ bloating: value })}
+        stoolStatus={current.stool_status}
+        onStoolStatusChange={(value) => update({ stool_status: value })}
+        bristolType={current.bristol_type}
+        onBristolTypeChange={(value) => update({ bristol_type: value })}
+        stoolCompleteness={current.stool_completeness}
+        onStoolCompletenessChange={(value) => update({ stool_completeness: value })}
         {...collapseProps('gut')}
       />
     ),
     supplements: () => (
       <SupplementsCard
-        value={state.supplements}
-        onChange={state.handleSupplementChange}
-        onTouched={state.handleSupplementTouched}
+        value={current.supplements}
+        onChange={(supplements) => update({ supplements })}
         {...collapseProps('supplements')}
       />
     ),
     medications: () => (
       <MedicationsCard
-        value={state.medications}
-        onChange={state.setMedicationsDirty}
+        value={current.medications}
+        onChange={(value) => update({ medications: value })}
         {...collapseProps('medications')}
       />
     ),
     symptoms: () => (
       <SymptomsCard
-        value={state.symptomsJson}
-        onChange={state.setSymptomsJsonDirty}
-        events={state.symptomEvents}
-        onEventsChange={state.setSymptomEventsDirty}
+        date={date}
+        value={current.symptoms_json}
+        onChange={(value, events) =>
+          update({ symptoms_json: value, symptom_events: events ?? current.symptom_events })
+        }
+        events={current.symptom_events}
+        onEventsChange={(value) => update({ symptom_events: value })}
         {...collapseProps('symptoms')}
       />
     ),
     trackers: () => (
       <TrackersCard
-        alcoholUnits={state.alcoholUnits}
-        onAlcoholUnitsChange={state.setAlcoholUnitsDirty}
-        caffeineServings={state.caffeineServings}
-        onCaffeineServingsChange={state.setCaffeineServingsDirty}
-        sick={state.sick}
-        onSickChange={state.setSickDirty}
-        hotShower={state.hotShower}
-        onHotShowerChange={state.setHotShowerDirty}
+        alcoholUnits={current.alcohol_units}
+        onAlcoholUnitsChange={(value) => update({ alcohol_units: value })}
+        caffeineServings={current.caffeine_servings}
+        onCaffeineServingsChange={(value) => update({ caffeine_servings: value })}
+        sick={current.sick}
+        onSickChange={(value) => update({ sick: value })}
+        hotShower={current.hot_shower}
+        onHotShowerChange={(value) => update({ hot_shower: value })}
         date={date}
         {...collapseProps('trackers')}
       />
@@ -114,11 +121,9 @@ export function buildCheckinCardRenderers({
     notes: () => (
       <NotesCard
         entryKey={date}
-        value={state.notes}
-        onChange={state.setNotesValue}
-        onEditStart={state.markDirty}
-        onBlur={state.handleBlur}
-        registerDraftFlush={state.registerNotesDraftFlush}
+        value={current.notes}
+        onChange={(notes) => update({ notes })}
+        onBlur={(notes) => state.autosave.flush({ notes })}
         {...collapseProps('notes')}
       />
     ),

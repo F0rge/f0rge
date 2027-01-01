@@ -1,101 +1,56 @@
 import Link from 'next/link'
-import { ArrowLeft } from 'lucide-react'
-import { Card, CardContent } from '@f0rge/ui'
+import { labels, legacyLabels } from '@/lib/checkin/week'
+import { CustomizeDetail } from '@/components/customize/customize-detail'
 import { TierBanner } from '@/components/customize/tier-banner'
-import { TierPill } from '@/components/customize/tier-pill'
-import { PageShell } from '@/components/layout/page-shell'
-import { PageHeader } from '@/components/layout/page-header'
 
 export const metadata = { title: 'Core scales' }
 
-// Scale definitions — static, read-only by design.
-// Labels and values must match wellbeing-card.tsx and gut-card.tsx exactly.
-const WELLBEING_SCALES = [
-  { label: 'How was your day?',       values: 'Very Poor · Standard · Very Good' },
-  { label: 'Sleep quality (last night)', values: 'Poor · OK · Good' },
-  { label: 'Stress level',            values: 'Low · Medium · High' },
+const wellbeing = [
+  ['How was your day?', labels.overall.join(', ')],
+  ['Sleep quality (last night)', labels.sleep.join(', ')],
+  ['Stress level', labels.stress.join(', ')],
+]
+const gut = [
+  ['Bloating', labels.bloating.join(', ')],
+  ['Stool', 'Normal, Abnormal, Skipped'],
+  ['Bristol type', 'Types 1–7 when stool is abnormal'],
+  ['Completeness', 'Complete, Incomplete unless skipped'],
+]
+const previous = [
+  ['How was your day?', legacyLabels.overall.join(', ')],
+  ['Sleep quality (last night)', legacyLabels.sleep.join(', ')],
+  ['Stress level', legacyLabels.stress.join(', ')],
 ]
 
-const GUT_SCALES = [
-  { label: 'Bloating',            values: 'None · Mild · Moderate · Severe' },
-  { label: 'Stool',               values: 'Normal · Abnormal · Skipped (when Abnormal: Bristol type 1–7)' },
-]
-
-interface ScaleRowProps {
-  label: string
-  values: string
-}
-
-function ScaleRow({ label, values }: ScaleRowProps) {
+function Scales({ title, scales }: { title: string; scales: string[][] }) {
   return (
-    <div className="flex items-start justify-between py-2.5 border-t border-muted first:border-t-0">
-      <div>
-        <div className="text-sm font-medium">{label}</div>
-        <div className="mt-0.5 text-[10px] text-muted-foreground">{values}</div>
-      </div>
-    </div>
+    <section className="mt-6 border-t border-border pt-5">
+      <h2>{title}</h2>
+      <dl className="divide-y divide-border">
+        {scales.map(([label, values]) => (
+          <div className="flex flex-wrap justify-between gap-x-4 gap-y-1 py-3 text-sm" key={label}>
+            <dt className="font-medium">{label}</dt>
+            <dd className="text-muted-foreground">{values}</dd>
+          </div>
+        ))}
+      </dl>
+    </section>
   )
 }
 
 export default function CoreScalesPage() {
   return (
-    <PageShell>
-      <PageHeader
-        leading={
-          <Link
-            href="/customize"
-            className="inline-flex items-center gap-1 text-sm text-muted-foreground transition-colors hover:text-foreground"
-          >
-            <ArrowLeft className="size-4" />
-            Customize
-          </Link>
-        }
-        title="Core scales"
-        className="mb-4"
-        actions={<TierPill tier="core" />}
-      />
-
+    <CustomizeDetail page="core-scales">
       <TierBanner tier="core">
-        These scales are the backbone of your data — keeping them consistent is what
-        makes cross-month and lab-correlation analysis possible. You can show or hide
-        whole sections via Reorder &amp; visibility, but labels and levels are fixed.
+        These scales stay fixed so you can compare entries over time. You can hide an entire section in{' '}
+        <Link href="/customize/reorder" className="underline underline-offset-2">Reorder &amp; visibility</Link>.
       </TierBanner>
-
-      <div className="mt-5 grid grid-cols-1 gap-5 lg:grid-cols-2">
-        <div>
-          <p className="text-[11px] font-bold uppercase tracking-widest text-muted-foreground mb-2">
-            Wellbeing
-          </p>
-          <Card>
-            <CardContent className="py-1 px-4">
-              {WELLBEING_SCALES.map((s) => (
-                <ScaleRow key={s.label} label={s.label} values={s.values} />
-              ))}
-            </CardContent>
-          </Card>
-        </div>
-
-        <div>
-          <p className="text-[11px] font-bold uppercase tracking-widest text-muted-foreground mb-2">
-            Gut
-          </p>
-          <Card>
-            <CardContent className="py-1 px-4">
-              {GUT_SCALES.map((s) => (
-                <ScaleRow key={s.label} label={s.label} values={s.values} />
-              ))}
-            </CardContent>
-          </Card>
-        </div>
-      </div>
-
-      <p className="mt-4 text-xs text-muted-foreground">
-        To change which sections are visible on your daily check-in, use{' '}
-        <Link href="/customize/reorder" className="underline hover:text-foreground">
-          Reorder &amp; visibility
-        </Link>
-        .
-      </p>
-    </PageShell>
+      <Scales title="Wellbeing" scales={wellbeing} />
+      <Scales title="Gut" scales={gut} />
+      <details className="mt-6 border-t border-border pt-5">
+        <summary className="cursor-pointer font-medium">Earlier entries with three choices</summary>
+        <Scales title="Original wellbeing scales" scales={previous} />
+      </details>
+    </CustomizeDetail>
   )
 }

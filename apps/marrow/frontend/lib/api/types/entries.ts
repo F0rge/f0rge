@@ -74,6 +74,8 @@ export interface Entry {
   stress: number | null // 1-5, or null if not rated
   diet_risk: string
   supplements: string // comma-separated supplement IDs
+  flare?: boolean | null
+  meals_complete?: boolean | null
   sick: boolean
   hot_shower: boolean
   notes: string | null
@@ -98,8 +100,8 @@ export interface EntryCreate {
   period_of_day?: string
   overall?: number | null
   bloating?: number | null
-  stool_status?: StoolStatus
-  bristol_type?: number
+  stool_status?: StoolStatus | null
+  bristol_type?: number | null
   stool_completeness?: 'complete' | 'incomplete' | null
   joint_pain?: number
   neuro?: number
@@ -107,6 +109,8 @@ export interface EntryCreate {
   stress?: number | null
   diet_risk: string
   supplements: string
+  flare?: boolean | null
+  meals_complete?: boolean | null
   sick: boolean
   hot_shower?: boolean
   notes?: string

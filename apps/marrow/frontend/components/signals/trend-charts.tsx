@@ -1,31 +1,30 @@
 import { Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import type { SignalsTrendSeries } from '@/lib/api/types/signals'
-import { chartStroke } from '@/lib/ui/status'
+import { shortDay } from '@/lib/signals/calendar'
 import { SignalsChartTooltip, chartAxisTick } from './chart-tooltip'
 
+function point({ cx, cy }: { cx?: number; cy?: number }) {
+  if (cx == null || cy == null) return <g />
+  return <rect x={cx - 2.5} y={cy - 2.5} width={5} height={5} fill="var(--blue)" stroke="var(--panel)" />
+}
+
 export function TrendSparkline({ points }: { points: SignalsTrendSeries['points'] }) {
-  const data = points
-    .filter((p) => p.value !== null)
-    .slice(-30)
-    .map((p) => ({ date: p.date, v: p.value }))
-
-  if (data.length < 2) {
+  const data = points.slice(-30)
+  if (!data.some((p) => p.value !== null))
     return (
-      <div className="flex h-10 items-center justify-center text-xs text-muted-foreground">
-        not enough data
-      </div>
+      <div className="flex h-12 items-center text-sm text-muted-foreground">No readings in the last 30 days</div>
     )
-  }
-
   return (
-    <ResponsiveContainer width="100%" height={40}>
-      <LineChart data={data}>
+    <ResponsiveContainer width="100%" height={50}>
+      <LineChart data={data} accessibilityLayer={false}>
         <Line
-          type="monotone"
-          dataKey="v"
-          stroke={chartStroke[1]}
-          strokeWidth={1.5}
-          dot={false}
+          type="linear"
+          dataKey="value"
+          stroke="var(--blue)"
+          strokeWidth={1.6}
+          dot={point}
+          connectNulls={false}
+          isAnimationActive={false}
         />
       </LineChart>
     </ResponsiveContainer>
@@ -33,36 +32,33 @@ export function TrendSparkline({ points }: { points: SignalsTrendSeries['points'
 }
 
 export function TrendFullChart({ series }: { series: SignalsTrendSeries }) {
-  const data = series.points
-    .filter((p) => p.value !== null || p.rolling_avg_7 !== null)
-    .map((p) => ({
-      date: p.date.slice(5),
-      value: p.value,
-      avg7: p.rolling_avg_7,
-    }))
-
+  const data = series.points.map((p) => ({ ...p, date: shortDay(p.date) }))
   return (
-    <ResponsiveContainer width="100%" height={200}>
-      <LineChart data={data} margin={{ top: 4, right: 4, left: 0, bottom: 0 }}>
-        <XAxis dataKey="date" tick={chartAxisTick} interval="preserveStartEnd" />
-        <YAxis tick={chartAxisTick} />
+    <ResponsiveContainer width="100%" height={215}>
+      <LineChart data={data} margin={{ top: 8, right: 12, left: 0, bottom: 0 }}>
+        <XAxis dataKey="date" tick={chartAxisTick} interval="preserveStartEnd" minTickGap={20} />
+        <YAxis tick={chartAxisTick} width={42} />
         <Tooltip content={<SignalsChartTooltip />} />
         <Line
-          type="monotone"
+          type="linear"
           dataKey="value"
-          stroke={chartStroke[1]}
-          strokeWidth={1.5}
-          dot={false}
+          stroke="var(--blue)"
+          strokeWidth={1.8}
+          dot={point}
+          connectNulls={false}
+          isAnimationActive={false}
           name="Value"
         />
         <Line
-          type="monotone"
-          dataKey="avg7"
-          stroke={chartStroke.muted}
+          type="linear"
+          dataKey="rolling_avg_7"
+          stroke="var(--sub)"
           strokeWidth={1.5}
           dot={false}
-          strokeDasharray="4 2"
-          name="7-day avg"
+          connectNulls={false}
+          strokeDasharray="4 3"
+          isAnimationActive={false}
+          name="7-day average"
         />
       </LineChart>
     </ResponsiveContainer>

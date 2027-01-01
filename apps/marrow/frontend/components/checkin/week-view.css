@@ -1,0 +1,390 @@
+.book-week .back-day,
+.readings-head a,
+.book-week .all-sections {
+  display: inline-flex;
+  align-items: center;
+  color: var(--sub);
+  font-size: 14px;
+  font-weight: 550;
+  gap: 8px;
+  min-height: 42px;
+}
+.book-week .back-day {
+  margin-bottom: 13px;
+}
+.book-week :is(a, button.all-sections):hover {
+  color: var(--blue);
+}
+.book-week .week-title,
+.book-week .week-day-title,
+.book-week .readings-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.book-week .week-title {
+  margin-bottom: 36px;
+}
+.week-title .overview-arrows a {
+  gap: 9px;
+  font-size: 14px;
+  padding: 0 12px;
+  font-weight: 550;
+}
+.book-week .week-title h1 {
+  font-size: clamp(38px, 4.2vw, 58px);
+  font-weight: 520;
+  letter-spacing: -0.055em;
+}
+.week-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.52fr) minmax(345px, 1fr);
+  gap: clamp(28px, 3.6vw, 62px);
+  align-items: start;
+}
+.week-inspector {
+  padding-top: 7px;
+  min-width: 0;
+}
+.book-week .metric-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.book-week .metric-options button {
+  font-size: 14px;
+  min-height: 38px;
+  white-space: nowrap;
+  border-radius: 9px;
+  padding: 0 15px;
+  color: var(--sub);
+  font-weight: 520;
+}
+.book-week .metric-options button[aria-pressed='true'] {
+  color: var(--ink);
+  background: var(--soft);
+}
+.book-week .overview-paper {
+  background: none;
+  color: inherit;
+  padding: 0 0 0 68px;
+  margin-top: 32px;
+  --sub: var(--muted-foreground);
+  --line: var(--border);
+  --soft: var(--muted);
+  --blue: #2047e6;
+  --ink: var(--foreground);
+}
+.dark .book-week .overview-paper {
+  --blue: #a7bdff;
+}
+.book-week .overview-plot {
+  --plot-h: 253px;
+}
+.book-week .overview-ink,
+.book-week .overview-tail b {
+  color: var(--blue);
+}
+.book-week .overview-ink .wk-dot {
+  background: var(--blue);
+  box-shadow: 0 0 0 2px var(--paper);
+  width: 9px;
+  height: 9px;
+}
+.book-week .overview-ink .wk-dot.picked {
+  background: var(--ink);
+  box-shadow:
+    0 0 0 2px var(--paper),
+    0 0 0 3px var(--ink);
+  width: 12px;
+  height: 12px;
+}
+.book-week .overview-ink .axis-label {
+  position: absolute;
+  right: calc(100% + 13px);
+  transform: translateY(-50%);
+  color: var(--sub);
+  font-size: 12px;
+}
+.book-week .overview-ink .wk-empty {
+  background: var(--paper);
+}
+.book-week .overview-paper .strip button {
+  color: var(--sub);
+  height: auto;
+  padding: calc(var(--plot-h) + 10px) 0 0;
+  gap: 0;
+}
+.book-week .overview-paper .strip button:is(:hover, :focus-visible) {
+  background: color-mix(in srgb, var(--ink) 4%, transparent);
+}
+.book-week .strip button > span,
+.book-week .strip button > strong {
+  width: 38px;
+  height: 24px;
+  color: inherit;
+  font-weight: 500;
+  line-height: 24px;
+  border-radius: 8px 8px 0 0;
+}
+.book-week .strip button > strong {
+  border-radius: 0 0 8px 8px;
+}
+.book-week .strip .picked :is(span, strong) {
+  background: var(--soft);
+  color: var(--ink);
+}
+.book-week .overview-tail {
+  position: absolute;
+  right: 0;
+  top: -34px;
+  margin: 0;
+  padding: 0;
+  border: none;
+}
+.book-week .overview-tail:has(span) {
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.book-week .readings {
+  margin-top: 33px;
+  padding-top: 21px;
+  border-top: 1px solid var(--line);
+}
+.book-week :is(.readings-head, .week-day-title) h2 {
+  font: 460 28px/1.26 var(--title);
+  letter-spacing: -0.04em;
+}
+.reading-table {
+  margin-top: 14px;
+}
+.reading-line {
+  display: grid;
+  grid-template-columns: 110px repeat(7, minmax(0, 1fr));
+  align-items: center;
+  font-size: 14px;
+}
+.reading-days {
+  font-size: 12px;
+  color: var(--sub);
+  text-align: center;
+}
+.reading-days span {
+  padding: 7px 0;
+  border-radius: 9px 9px 0 0;
+}
+.book-week .reading-line button {
+  height: 40px;
+  padding: 0;
+  min-width: 0;
+  border-radius: 0;
+}
+.book-week .reading-line .current,
+.book-week .reading-line button:hover {
+  background: var(--soft);
+  color: var(--ink);
+}
+.book-week .reading-line:last-child button {
+  border-radius: 0 0 9px 9px;
+}
+.rating-meter {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.rating-meter i {
+  display: block;
+  width: 4px;
+  height: 14px;
+  background: var(--line);
+  border-radius: 1px;
+}
+.rating-meter i.on {
+  background: var(--blue);
+}
+.current .rating-meter i.on {
+  background: var(--ink);
+}
+.book-week .week-editor {
+  background: var(--soft);
+  border-radius: 19px;
+  padding: 24px 25px;
+  min-width: 0;
+  scroll-margin-top: 16px;
+}
+.week-day-title {
+  margin-bottom: 23px;
+}
+.week-day-title .save-status {
+  font-size: 12px;
+}
+.week-editor .rating legend {
+  font-size: 14px;
+  margin-bottom: 9px;
+}
+.week-editor .rating .option {
+  font-size: 13px;
+  min-height: 39px;
+  border-radius: 7px;
+}
+.week-editor .rating .segments {
+  gap: 1px;
+  border-radius: 9px;
+  padding: 3px;
+  background: var(--paper);
+}
+.week-fast {
+  display: grid;
+  gap: 21px;
+}
+.week-links {
+  border-top: 1px solid var(--line);
+  margin-top: 26px;
+  padding-top: 10px;
+}
+.book-week .week-links :is(button, a) {
+  display: flex;
+  width: 100%;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  min-height: 46px;
+  font-size: 15px;
+  padding: 0;
+  font-weight: 520;
+}
+.book-week .week-links :is(button, a):hover {
+  color: var(--blue);
+  background: none;
+}
+.week-links button span {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: right;
+  font-size: 13px;
+  color: var(--sub);
+  font-weight: 440;
+}
+.week-editor .entry-part {
+  --soft: var(--background);
+  padding-top: 17px;
+}
+@media (max-width: 1100px) {
+  .book-week .metric-options button {
+    font-size: 13px;
+    padding: 0 10px;
+  }
+  .book-week .week-editor {
+    padding: 21px 18px;
+  }
+  .reading-line {
+    grid-template-columns: 92px repeat(7, minmax(0, 1fr));
+    font-size: 13px;
+  }
+}
+@media (max-width: 960px) {
+  .week-grid {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 24px;
+  }
+  .week-inspector {
+    display: contents;
+  }
+  .week-editor {
+    order: 2;
+  }
+  .book-week .readings {
+    order: 3;
+    margin-top: 8px;
+  }
+  .book-week .week-title {
+    margin-bottom: 22px;
+  }
+  .book-week .overview-paper {
+    margin: 0;
+  }
+  .book-week .overview-plot {
+    --plot-h: 206px;
+  }
+}
+@media (max-width: 760px) {
+  .book-week .week-title h1 {
+    font-size: 33px;
+  }
+  .book-week .week-title {
+    margin-bottom: 15px;
+    gap: 2px;
+  }
+  .week-title .overview-arrows a {
+    font-size: 13px;
+    padding: 0 5px;
+  }
+  .week-title .overview-arrows a svg {
+    display: none;
+  }
+  .week-grid {
+    gap: 17px;
+  }
+  .book-week .metric-options {
+    gap: 2px;
+    justify-content: space-between;
+  }
+  .book-week .metric-options button {
+    font-size: 13px;
+    padding: 0 6px;
+  }
+  .book-week .overview-paper {
+    padding-left: 54px;
+  }
+  .book-week .overview-ink .axis-label {
+    font-size: 11px;
+    right: calc(100% + 6px);
+  }
+  .book-week .overview-plot {
+    --plot-h: 170px;
+  }
+  .book-week .week-editor {
+    padding: 20px 14px;
+  }
+  .book-week .week-editor .rating .option {
+    font-size: 12px;
+  }
+  .reading-line {
+    grid-template-columns: 78px repeat(7, minmax(0, 1fr));
+    font-size: 12px;
+  }
+  .rating-meter {
+    gap: 1px;
+  }
+  .rating-meter i {
+    width: 3px;
+  }
+  .book-week .strip button > span,
+  .book-week .strip button > strong {
+    width: 100%;
+    max-width: 38px;
+  }
+  .book-week :is(.readings-head, .week-day-title) h2 {
+    font-size: 24px;
+  }
+}
+@media (max-width: 365px) {
+  .book-week .metric-options button {
+    padding: 0 3px;
+    font-size: 12px;
+  }
+  .book-week .reading-days {
+    font-size: 10px;
+  }
+  .book-week .week-editor .rating .option {
+    font-size: 11px;
+  }
+}

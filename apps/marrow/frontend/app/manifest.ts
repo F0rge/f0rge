@@ -7,8 +7,8 @@ export default function manifest(): MetadataRoute.Manifest {
     description: 'Daily symptom check-in and health tracking.',
     start_url: '/checkin',
     display: 'standalone',
-    theme_color: '#000000',
-    background_color: '#F2F1EF',
+    theme_color: '#FBFAF6',
+    background_color: '#FBFAF6',
     icons: [
       {
         src: '/icons/icon-32.png',
@@ -24,6 +24,12 @@ export default function manifest(): MetadataRoute.Manifest {
         src: '/icons/icon-512.png',
         sizes: '512x512',
         type: 'image/png',
+      },
+      {
+        src: '/icons/maskable-512.png',
+        sizes: '512x512',
+        type: 'image/png',
+        purpose: 'maskable',
       },
     ],
   }

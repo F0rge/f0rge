@@ -51,11 +51,11 @@ function Sparkline({ xs }: { xs: number[] }) {
         points={coords.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(' ')}
         fill="none"
         strokeWidth="1.5"
-        strokeLinecap="round"
+        strokeLinecap="square"
         strokeLinejoin="round"
         className="stroke-muted-foreground"
       />
-      <circle cx={lastX} cy={lastY} r="2" style={{ fill: 'var(--chart-1)' }} />
+      <rect x={lastX - 2} y={lastY - 2} width={4} height={4} style={{ fill: 'var(--chart-1)' }} />
     </svg>
   )
 }
@@ -81,7 +81,7 @@ function Delta({ delta, downIsGood }: { delta: number; downIsGood: boolean }) {
           ? 'no change vs last week'
           : `${down ? 'down' : 'up'} ${magnitude} vs last week, ${improving ? 'improving' : 'worsening'}`
       }
-      className={cn('mt-1.5 flex items-center gap-0.5 text-[10px] font-semibold tabular-nums', tone)}
+      className={cn('mt-1.5 flex items-center gap-0.5 text-xs font-semibold tabular-nums', tone)}
     >
       {flat ? (
         '—'
@@ -129,18 +129,18 @@ export function MetricCards() {
   if (cards.length === 0) return null
 
   return (
-    <section aria-label="Metric trends" className="flex gap-2 overflow-x-auto pb-1">
+    <section aria-label="Metric trends" className="grid grid-cols-2 gap-3">
       {cards.map((c) => (
         <div
           key={c.key}
-          className="w-[118px] flex-none rounded-xl bg-card p-3 ring-1 ring-foreground/10"
+          className="min-w-0 border-t border-border pt-3"
         >
-          <p className="truncate text-[10.5px] font-semibold uppercase tracking-wider text-muted-foreground">
+          <p className="text-sm font-medium text-muted-foreground">
             {c.label}
           </p>
           <p className="mt-1 flex items-baseline gap-1">
             <span className="text-[19px] font-bold leading-none tabular-nums">{c.value}</span>
-            <span className="text-[10px] text-muted-foreground">{c.unit}</span>
+            <span className="text-xs text-muted-foreground">{c.unit}</span>
           </p>
           {c.delta !== null && <Delta delta={c.delta} downIsGood={c.downIsGood} />}
           {c.spark.length >= MIN_SPARK_POINTS && <Sparkline xs={c.spark} />}

@@ -4,10 +4,13 @@ import uuid
 
 from fastapi import Cookie, Header, HTTPException, Request, status
 from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
-from starlette.responses import Response
+from starlette.responses import JSONResponse, Response
 
 from f0rge_db.auth_context import user_id_ctx
 from app.services.auth import JWT_COOKIE_NAME, decode_access_token
+
+_ACCOUNT_HEADER = "X-Marrow-Account"
+_AUTH_PREFIX = "/api/v1/auth/"
 
 
 def _bearer_token(authorization: str | None) -> str | None:
@@ -40,15 +43,33 @@ class AuthContextMiddleware(BaseHTTPMiddleware):
         request: Request,
         call_next: RequestResponseEndpoint,
     ) -> Response:
-        token_ctx = user_id_ctx.set(None)
+        user_id = _resolve_user_id(
+            request.cookies.get(JWT_COOKIE_NAME),
+            request.headers.get("Authorization"),
+        )
+        token_ctx = user_id_ctx.set(user_id)
         try:
-            user_id_ctx.set(
-                _resolve_user_id(
-                    request.cookies.get(JWT_COOKIE_NAME),
-                    request.headers.get("Authorization"),
+            if user_id is None:
+                return await call_next(request)
+
+            # A different tab can replace the cookie while a draft is open. The
+            # optional header is a precondition only, never a source of identity.
+            path = request.scope["path"]
+            expected = request.headers.getlist(_ACCOUNT_HEADER)
+            if expected and expected != [str(user_id)] and not path.startswith(_AUTH_PREFIX):
+                return JSONResponse(
+                    status_code=status.HTTP_409_CONFLICT,
+                    content={"detail": "Account changed. Reload Marrow."},
                 )
-            )
-            return await call_next(request)
+
+            response = await call_next(request)
+            if (
+                request.method == "GET"
+                and path == f"{_AUTH_PREFIX}me"
+                and response.status_code == status.HTTP_200_OK
+            ):
+                response.headers[_ACCOUNT_HEADER] = str(user_id)
+            return response
         finally:
             user_id_ctx.reset(token_ctx)
 

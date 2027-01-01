@@ -1,101 +1,10 @@
 'use client'
 
-import { useQueries } from '@tanstack/react-query'
-import { Camera } from 'lucide-react'
-import { apiGet, ApiError } from '@f0rge/ui/api'
-import type { Entry, PhotoSignal, DietTagCatalogItem, PhotoAnalysis } from '@/lib/api/types'
-
-import {
-  dietFlagIngredientCount,
-  dietFlagIngredientLabel,
-  dietFlagPillCount,
-} from './diet-flag-pill-count'
-
-function buildSourceLine(signal: PhotoSignal, catalog: DietTagCatalogItem[]): string {
-  return signal.flags
-    .map((flag) => {
-      const ingredients = signal.sources[flag]
-      if (!ingredients || ingredients.length === 0) return null
-      const catalogItem = catalog.find((o) => o.key === flag)
-      return `${catalogItem?.label ?? flag}: ${ingredients.join(', ')}`
-    })
-    .filter(Boolean)
-    .join(' · ')
-}
-
-interface LockedChipProps {
-  label: string
-  score: number
-  title: string
-}
-
-function LockedChip({ label, score, title }: LockedChipProps) {
-  return (
-    <span
-      title={title}
-      className="inline-flex items-center gap-2 min-h-[48px] rounded-full border border-primary bg-primary px-3 py-2.5 text-sm font-medium text-primary-foreground shadow-sm cursor-not-allowed"
-    >
-      <span className="inline-flex size-[18px] shrink-0 items-center justify-center rounded-full bg-primary-foreground/20">
-        <Camera className="size-2.5" />
-      </span>
-      {label}
-      <span className="inline-flex min-w-[22px] h-[22px] items-center justify-center rounded-full px-1.5 text-xs font-bold bg-primary-foreground/20 tabular-nums">
-        {score}
-      </span>
-    </span>
-  )
-}
-
-interface PhotoDerivedRowProps {
-  signal: PhotoSignal
-  photoCount: number
-  catalog: DietTagCatalogItem[]
-}
-
-function PhotoDerivedRow({ signal, photoCount, catalog }: PhotoDerivedRowProps) {
-  const sourceLine = buildSourceLine(signal, catalog)
-  const ingredientCount = dietFlagIngredientCount(signal)
-
-  return (
-    <div className="space-y-2">
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-          <Camera className="size-3.5" />
-          From photos (locked)
-        </div>
-        <span className="text-xs text-muted-foreground">
-          {photoCount} {photoCount === 1 ? 'photo' : 'photos'} &middot; {dietFlagIngredientLabel(ingredientCount)}
-        </span>
-      </div>
-      {signal.flags.length > 0 ? (
-        <>
-          <div className="flex flex-wrap gap-2">
-            {signal.flags.map((flag) => {
-              const catalogItem = catalog.find((o) => o.key === flag)
-              const score = dietFlagPillCount(flag, signal)
-              const sources = signal.sources[flag] ?? []
-              const flagLabel = catalogItem?.label ?? flag
-              const scoreDescription = `${score} ingredient${score === 1 ? '' : 's'}`
-              return (
-                <LockedChip
-                  key={flag}
-                  label={flagLabel}
-                  score={score}
-                  title={`${scoreDescription}${sources.length > 0 ? `: ${sources.join(', ')}` : ''}`}
-                />
-              )
-            })}
-          </div>
-          {sourceLine && (
-            <p className="text-[0.7rem] leading-[1.4] text-muted-foreground">{sourceLine}</p>
-          )}
-        </>
-      ) : (
-        <p className="text-xs text-muted-foreground">Photos confirmed — no risk flags detected.</p>
-      )}
-    </div>
-  )
-}
+import { Button } from '@f0rge/ui'
+import { Check, ChevronDown } from 'lucide-react'
+import type { Entry, DietTagCatalogItem } from '@/lib/api/types'
+import { dietFlagIngredientCount, dietFlagIngredientLabel, dietFlagPillCount } from './diet-flag-pill-count'
+import styles from '../../meal-logging.module.css'
 
 export interface DietRiskSectionProps {
   existingEntry?: Entry | null
@@ -107,114 +16,53 @@ export interface DietRiskSectionProps {
 }
 
 export function DietRiskSection({
-  existingEntry,
-  existingPhotos,
-  dietRisk,
-  onToggle,
-  catalog,
-  catalogLoading,
+  existingEntry, existingPhotos, dietRisk, onToggle, catalog, catalogLoading,
 }: DietRiskSectionProps) {
-  const hasPhotos = existingPhotos.length > 0
-  const analysisQueries = useQueries({
-    queries: existingPhotos.map((photo) => ({
-      queryKey: ['photo-analysis', photo.id],
-      queryFn: async (): Promise<PhotoAnalysis | null> => {
-        try {
-          return await apiGet(`/photos/${photo.id}/analysis`)
-        } catch (err) {
-          if (err instanceof ApiError && err.status === 404) {
-            return null
-          }
-          throw err
-        }
-      },
-      refetchInterval: (query: { state: { data?: PhotoAnalysis | null } }) => {
-        const status = query.state.data?.status
-        if (status === 'pending' || status === 'analyzing') {
-          return 2000
-        }
-        return false
-      },
-    })),
-  })
-  const analyses = analysisQueries.map((query) => query.data)
-  const anyStillAnalyzing = analyses.some(
-    (analysis) => analysis?.status === 'pending' || analysis?.status === 'analyzing',
-  )
-  const anyAwaitingConfirm = analyses.some(
-    (analysis) => analysis?.status === 'needs_review' || analysis?.status === 'complete',
-  )
-  const signal: PhotoSignal = existingEntry?.photo_signal ?? {
-    flags: [],
-    scores: { histamine_load: 0, fodmap_count: 0, gluten_count: 0, dairy_count: 0 },
-    sources: {},
-  }
-  const signalIsLive = signal.flags.length > 0 || signal.scores.histamine_load > 0
-  const manualOptions = catalog.filter((o) => !signal.flags.includes(o.key))
-  const selectedFlags = dietRisk ? dietRisk.split(',').filter(Boolean) : []
+  const signal = existingEntry?.photo_signal
+  const allPhotos = existingPhotos.every((photo) => photo.has_image ?? photo.filename !== null)
+  const unit = allPhotos ? 'photo' : 'meal'
+  const derived = signal?.flags ?? []
+  const manual = dietRisk.split(',').filter(Boolean)
+  const label = (key: string) => catalog.find((tag) => tag.key === key)?.label ?? key
+  const tags = Array.from(new Set([...derived, ...manual]))
+  const options = catalog.filter((item) => !derived.includes(item.key) || manual.includes(item.key))
+  if (catalogLoading) return <div role="status" className={styles.loading}>Loading diet tags…</div>
+  if (!tags.length && !options.length) return null
 
   return (
-    <div className="space-y-3">
-      <label className="text-sm font-semibold">Diet risk</label>
-      {hasPhotos ? (
-        signalIsLive ? (
-          <PhotoDerivedRow signal={signal} photoCount={existingPhotos.length} catalog={catalog} />
-        ) : (
-          <div className="rounded-xl border border-dashed border-border bg-background p-3">
-            <div className="flex items-center gap-1.5 text-muted-foreground">
-              <Camera className="size-3.5" />
-              <span className="text-xs">
-                {anyStillAnalyzing
-                  ? 'Photos still analyzing — flags will update once confirmed.'
-                  : anyAwaitingConfirm
-                    ? 'Review photo ingredients above — diet flags will update once confirmed.'
-                    : 'Diet flags appear after analysis confirms.'}
-              </span>
-            </div>
-          </div>
-        )
-      ) : (
-        <div className="rounded-xl border border-dashed border-border bg-background p-3">
-          <div className="flex items-center gap-1.5 text-muted-foreground">
-            <Camera className="size-3.5" />
-            <span className="text-xs">No food photos for today — anything below is fully manual.</span>
+    <details className={styles.disclosure}>
+      <summary>Diet tags <small>{tags.map(label).join(', ') || 'Add tags'}</small><ChevronDown size={16} /></summary>
+      {signal && derived.length > 0 && (
+        <div className={styles.origins}>
+          <p>
+            {existingPhotos.length} {unit}{existingPhotos.length === 1 ? '' : 's'}
+            {', '}{dietFlagIngredientLabel(dietFlagIngredientCount(signal))}
+          </p>
+          {derived.map((key) => {
+            const count = dietFlagPillCount(key, signal)
+            const sources = signal.sources[key]?.join(', ')
+            return (
+              <div key={key} title={`${count} ingredient${count === 1 ? '' : 's'}: ${sources ?? ''}`}>
+                <span>{label(key)}{sources && ': ' + sources}</span>
+                <span>{count} {count === 1 ? 'ingredient' : 'ingredients'}</span>
+              </div>
+            )
+          })}
+        </div>
+      )}
+      {options.length > 0 && (
+        <div className={styles.group} role="group" aria-label="Additional tags for the day">
+          {derived.length > 0 && <p>Additional tags for the day</p>}
+          <div className={styles.pills}>
+            {options.map((item) => (
+              <Button key={item.key} variant="ghost" type="button" aria-pressed={manual.includes(item.key)}
+                onClick={() => onToggle(item.key)}>
+                <Check size={15} aria-hidden />{item.label}
+              </Button>
+            ))}
           </div>
         </div>
       )}
-      {signalIsLive && <div className="h-px bg-border" />}
-      <div className="space-y-2">
-        <p className="text-xs text-muted-foreground">
-          {hasPhotos ? 'Add anything else you ate or drank' : 'Add anything you ate or drank'}
-        </p>
-        {catalogLoading ? (
-          <div className="grid grid-cols-2 gap-2">
-            {Array.from({ length: 4 }).map((_, i) => (
-              <div key={i} className="h-12 animate-pulse rounded-xl bg-muted" />
-            ))}
-          </div>
-        ) : manualOptions.length > 0 && (
-          <div className="grid grid-cols-2 gap-2">
-            {manualOptions.map((opt) => {
-              const selected = selectedFlags.includes(opt.key)
-              return (
-                <button
-                  key={opt.key}
-                  type="button"
-                  onClick={() => onToggle(opt.key)}
-                  className={[
-                    'em-press min-h-[48px] rounded-full border px-2 py-2.5 text-sm font-medium',
-                    selected
-                      ? 'border-primary bg-primary text-primary-foreground shadow-sm'
-                      : 'border-border bg-background text-muted-foreground hover:border-foreground/30 hover:text-foreground',
-                  ].join(' ')}
-                >
-                  {opt.label}
-                </button>
-              )
-            })}
-          </div>
-        )}
-      </div>
-    </div>
+    </details>
   )
 }

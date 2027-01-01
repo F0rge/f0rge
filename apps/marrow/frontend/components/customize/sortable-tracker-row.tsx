@@ -11,7 +11,7 @@
 
 import { useSortable } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
-import { GripVertical, Pencil, Trash2 } from 'lucide-react'
+import { GripVertical, Pencil, Archive } from 'lucide-react'
 import { Button } from '@f0rge/ui'
 import { RowItem } from '@/components/customize/row-item'
 import { ICON_COMPONENT_MAP } from '@/components/checkin/cards/components/IconPicker'
@@ -36,12 +36,12 @@ export function SortableTrackerRow({ tracker, onEdit, onArchive }: SortableTrack
   const IconComponent = tracker.icon ? ICON_COMPONENT_MAP[tracker.icon] : null
 
   return (
-    <div ref={setNodeRef} style={style} className={isDragging ? 'opacity-30' : undefined}>
+    <div ref={setNodeRef} style={style} className={isDragging ? 'customize-item opacity-30' : 'customize-item'}>
       <RowItem
         dragHandle={
           <button
             type="button"
-            aria-label="Drag to reorder"
+            aria-label={`Drag to reorder ${tracker.name}`}
             className="touch-none cursor-grab active:cursor-grabbing text-muted-foreground/40 hover:text-muted-foreground"
             {...listeners}
             {...attributes}
@@ -55,8 +55,8 @@ export function SortableTrackerRow({ tracker, onEdit, onArchive }: SortableTrack
         tier="custom"
         label={tracker.name}
         meta={
-          <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-            {tracker.kind}
+          <span className="text-sm text-muted-foreground">
+            {tracker.kind === 'counter' ? 'Counter' : 'Yes or no'}
             {tracker.unit ? ` · ${tracker.unit}` : ''}
           </span>
         }
@@ -78,7 +78,7 @@ export function SortableTrackerRow({ tracker, onEdit, onArchive }: SortableTrack
               aria-label={`Archive ${tracker.name}`}
               onClick={() => onArchive(tracker)}
             >
-              <Trash2 className="size-3.5" />
+              <Archive className="size-3.5" />
             </Button>
           </>
         }
@@ -107,8 +107,8 @@ export function GhostRow({ tracker }: GhostRowProps) {
       tier="custom"
       label={tracker.name}
       meta={
-        <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-          {tracker.kind}
+        <span className="text-sm text-muted-foreground">
+          {tracker.kind === 'counter' ? 'Counter' : 'Yes or no'}
           {tracker.unit ? ` · ${tracker.unit}` : ''}
         </span>
       }

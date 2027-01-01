@@ -20,11 +20,13 @@ import { END_REASON_OPTIONS } from './end-reason'
 interface DiscontinueDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
+  onSaved: (course: Treatment) => void
   treatment: Treatment
 }
 
-export function DiscontinueDialog({ open, onOpenChange, treatment }: DiscontinueDialogProps) {
-  const isCorrection = !!treatment.end_date
+export function DiscontinueDialog({ open, onOpenChange, treatment, onSaved }: DiscontinueDialogProps) {
+  const today = formatLocalDate(new Date())
+  const isCorrection = !!treatment.end_date && treatment.end_date <= today
   const updateMutation = useUpdateTreatment()
 
   const form = useForm({
@@ -40,16 +42,17 @@ export function DiscontinueDialog({ open, onOpenChange, treatment }: Discontinue
 
   const handleConfirm = form.onSubmit(async (values) => {
     try {
-      await updateMutation.mutateAsync({
+      const result = await updateMutation.mutateAsync({
         id: treatment.id,
         data: {
-          end_date: treatment.end_date ?? formatLocalDate(new Date()),
+          end_date: isCorrection ? treatment.end_date : today,
           end_reason: values.reason,
           end_note: values.note.trim() || null,
         },
       })
       toast.success(isCorrection ? 'Reason updated' : 'Treatment discontinued')
       onOpenChange(false)
+      onSaved(result)
     } catch (err) {
       handleMutationError(err, 'Failed to discontinue treatment')
     }
@@ -69,6 +72,7 @@ export function DiscontinueDialog({ open, onOpenChange, treatment }: Discontinue
 
         <form onSubmit={handleConfirm} className="space-y-4">
           <Select
+            comboboxProps={{ withinPortal: false }}
             key={form.key('reason')}
             label="Reason"
             placeholder="Select a reason"
@@ -86,8 +90,8 @@ export function DiscontinueDialog({ open, onOpenChange, treatment }: Discontinue
           />
 
           <DialogFooter>
-            <Button type="submit" disabled={updateMutation.isPending}>
-              {updateMutation.isPending ? 'Saving...' : 'Discontinue'}
+            <Button className="min-h-11 rounded-full px-5" type="submit" disabled={updateMutation.isPending}>
+              {updateMutation.isPending ? 'Saving...' : isCorrection ? 'Save reason' : 'Discontinue'}
             </Button>
           </DialogFooter>
         </form>

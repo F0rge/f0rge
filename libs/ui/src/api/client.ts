@@ -4,6 +4,7 @@ interface ApiConfig {
   base: string
   publicPaths: string[]
   loginPath: string
+  requestHeaders?: Readonly<Record<string, string>>
 }
 
 // ponytail: module-level config, not a client class — one API per app is the
@@ -17,6 +18,11 @@ let config: ApiConfig = {
 /** Override the API defaults. Apps whose behavior matches the defaults need not call this. */
 export function configureApi(overrides: Partial<ApiConfig>) {
   config = { ...config, ...overrides }
+}
+
+/** Extra headers are scoped to this app's API, including its page-exit requests. */
+export function apiRequestHeaders() {
+  return config.requestHeaders ?? {}
 }
 
 function isPublicAuthPath() {
@@ -60,6 +66,7 @@ async function handleResponse(res: Response) {
 export async function apiGetRaw(path: string): Promise<Response> {
   const res = await fetch(`${config.base}${path}`, {
     method: 'GET',
+    headers: apiRequestHeaders(),
     credentials: 'include',
   })
   if (res.status === 401) {
@@ -79,6 +86,7 @@ export async function apiGetRaw(path: string): Promise<Response> {
 export async function apiGet(path: string) {
   const res = await fetch(`${config.base}${path}`, {
     method: 'GET',
+    headers: apiRequestHeaders(),
     credentials: 'include',
   })
   return handleResponse(res)
@@ -88,7 +96,7 @@ export async function apiPost(path: string, body: unknown) {
   const res = await fetch(`${config.base}${path}`, {
     method: 'POST',
     credentials: 'include',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { ...apiRequestHeaders(), 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   })
   return handleResponse(res)
@@ -98,7 +106,7 @@ export async function apiPut(path: string, body: unknown) {
   const res = await fetch(`${config.base}${path}`, {
     method: 'PUT',
     credentials: 'include',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { ...apiRequestHeaders(), 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   })
   return handleResponse(res)
@@ -108,7 +116,7 @@ export async function apiPatch(path: string, body: unknown) {
   const res = await fetch(`${config.base}${path}`, {
     method: 'PATCH',
     credentials: 'include',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { ...apiRequestHeaders(), 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   })
   return handleResponse(res)
@@ -117,9 +125,10 @@ export async function apiPatch(path: string, body: unknown) {
 export async function apiDelete(path: string, body?: unknown) {
   const res = await fetch(`${config.base}${path}`, {
     method: 'DELETE',
+    headers: apiRequestHeaders(),
     credentials: 'include',
     ...(body !== undefined
-      ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }
+      ? { headers: { ...apiRequestHeaders(), 'Content-Type': 'application/json' }, body: JSON.stringify(body) }
       : {}),
   })
   return handleResponse(res)
@@ -129,6 +138,7 @@ export async function apiPostForm(path: string, formData: FormData) {
   const res = await fetch(`${config.base}${path}`, {
     method: 'POST',
     credentials: 'include',
+    headers: apiRequestHeaders(),
     body: formData,
   })
   return handleResponse(res)

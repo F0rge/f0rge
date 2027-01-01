@@ -1,83 +1,72 @@
 'use client'
 
-import { Stepper } from '@f0rge/ui'
-import { Archive, Circle } from 'lucide-react'
+import { Button, Stepper, cn } from '@f0rge/ui'
+import { Archive } from 'lucide-react'
 import { ICON_COMPONENT_MAP } from './IconPicker'
 import type { Tracker } from '@/lib/api/types'
+import styles from './TrackerRow.module.css'
 
 interface TrackerRowProps {
   tracker: Tracker
-  value: number
+  value: number | null
   onChange: (v: number) => void
+  max?: number
   onArchive?: () => void
-  /** When true, renders the row as archived (muted, line-through, Restore button) */
   archived?: boolean
   onRestore?: () => void
 }
 
-function TrackerIcon({ icon }: { icon: string | null }) {
-  if (!icon) {
-    return (
-      <div className="size-9 rounded-lg bg-muted flex items-center justify-center shrink-0">
-        <Circle className="size-5 text-muted-foreground" />
-      </div>
-    )
-  }
-
-  const LucideComp = ICON_COMPONENT_MAP[icon.toLowerCase()]
-  if (LucideComp) {
-    return (
-      <div className="size-9 rounded-lg bg-muted flex items-center justify-center shrink-0">
-        <LucideComp className="size-5 text-foreground" />
-      </div>
-    )
-  }
-
-  // Fallback: emoji / freeform text — still in a tile
+function TrackerName({ tracker }: { tracker: Tracker }) {
+  const icon = tracker.icon?.toLowerCase()
+  const Icon = icon && Object.hasOwn(ICON_COMPONENT_MAP, icon) ? ICON_COMPONENT_MAP[icon] : null
+  const unit = tracker.unit?.trim()
+  const showUnit = unit && !tracker.name.toLowerCase().includes(unit.toLowerCase())
   return (
-    <div className="size-9 rounded-lg bg-muted flex items-center justify-center shrink-0">
-      <span className="text-base leading-none" aria-hidden="true">
-        {icon}
+    <span className={styles.label}>
+      {Icon ? <Icon aria-hidden size={16} /> : tracker.icon && <span aria-hidden>{tracker.icon}</span>}
+      <span>
+        {tracker.name}
+        {showUnit && <small> ({unit})</small>}
       </span>
-    </div>
+    </span>
   )
 }
 
-// Compact inline Yes/No control
-function CompactBinary({
-  value,
-  onChange,
-  label,
-}: {
-  value: boolean
-  onChange: (v: boolean) => void
-  label: string
-}) {
+function Counter({ tracker, value, onChange, max = 99 }: TrackerRowProps) {
+  const missing = value === null
   return (
-    <div className="flex items-center rounded-md border border-border overflow-hidden shrink-0">
-      <button
-        type="button"
-        onClick={() => onChange(true)}
-        aria-pressed={value}
-        aria-label={`${label}: Yes`}
-        className={`px-3 py-1.5 text-xs font-medium transition-colors ${
-          value ? 'bg-primary text-primary-foreground' : 'hover:bg-muted'
-        }`}
-      >
-        Yes
-      </button>
-      <div className="w-px h-5 bg-border" aria-hidden="true" />
-      <button
-        type="button"
-        onClick={() => onChange(false)}
-        aria-pressed={!value}
-        aria-label={`${label}: No`}
-        className={`px-3 py-1.5 text-xs font-medium transition-colors ${
-          !value ? 'bg-primary text-primary-foreground' : 'hover:bg-muted'
-        }`}
-      >
-        No
-      </button>
+    <div
+      role="group"
+      aria-label={tracker.name + (missing ? ', not recorded' : ', ' + value)}
+      className={cn(styles.counter, missing && styles.unset)}
+    >
+      {missing && (
+        <Button
+          className={styles.zero}
+          type="button"
+          variant="ghost"
+          aria-label={'Record zero for ' + tracker.name}
+          onClick={(event) => {
+            // The zero action disappears after saving. Keep keyboard focus on the same row.
+            if (event.detail === 0) {
+              event.currentTarget.nextElementSibling
+                ?.querySelector<HTMLButtonElement>('button:last-child')
+                ?.focus({ preventScroll: true })
+            }
+            onChange(0)
+          }}
+        >
+          Record zero
+        </Button>
+      )}
+      <Stepper
+        size="compact"
+        min={0}
+        max={max}
+        label={tracker.name}
+        value={value ?? 0}
+        onChange={(next) => onChange(Math.min(max, Math.max(0, next)))}
+      />
     </div>
   )
 }
@@ -86,73 +75,59 @@ export function TrackerRow({
   tracker,
   value,
   onChange,
+  max,
   onArchive,
   archived = false,
   onRestore,
 }: TrackerRowProps) {
   if (archived) {
     return (
-      <li className="flex items-center gap-3 px-4 py-2.5 opacity-60">
-        <TrackerIcon icon={tracker.icon} />
-        <div className="flex-1 min-w-0">
-          <div className="text-sm font-medium leading-tight text-muted-foreground line-through">
-            {tracker.name}
-          </div>
-          {tracker.unit && (
-            <div className="text-xs text-muted-foreground">{tracker.unit}</div>
-          )}
-        </div>
+      <li className={styles.row}>
+        <span className="text-muted-foreground line-through">
+          <TrackerName tracker={tracker} />
+        </span>
         {onRestore && (
-          <button
-            type="button"
-            onClick={onRestore}
-            className="text-xs font-medium text-foreground hover:underline shrink-0"
-          >
+          <Button type="button" variant="ghost" onClick={onRestore}>
             Restore
-          </button>
+          </Button>
         )}
       </li>
     )
   }
 
   return (
-    <li className="group flex items-center gap-3 px-4 py-3">
-      <TrackerIcon icon={tracker.icon} />
-      <div className="flex-1 min-w-0">
-        <div className="text-sm font-medium leading-tight">{tracker.name}</div>
-        {tracker.unit && (
-          <div className="text-xs text-muted-foreground">{tracker.unit}</div>
-        )}
-      </div>
-
+    <li className={cn(styles.row, tracker.kind === 'binary' && 'confirm-day')}>
+      <TrackerName tracker={tracker} />
       {tracker.kind === 'binary' ? (
-        <CompactBinary
-          value={value === 1}
-          onChange={(v) => onChange(v ? 1 : 0)}
-          label={tracker.name}
-        />
+        <div role="group" aria-label={tracker.name}>
+          {['No', 'Yes'].map((answer, index) => (
+            <Button
+              key={answer}
+              type="button"
+              variant="ghost"
+              aria-pressed={value === index}
+              aria-label={tracker.name + ': ' + answer}
+              onClick={() => {
+                if (value !== index) onChange(index)
+              }}
+            >
+              {answer}
+            </Button>
+          ))}
+        </div>
       ) : (
-        <Stepper
-          size="compact"
-          min={0}
-          max={99}
-          value={value}
-          onChange={onChange}
-          label={tracker.name}
-        />
+        <Counter {...{ tracker, value, onChange, max }} />
       )}
-
       {onArchive && (
-        <button
+        <Button
           type="button"
+          variant="ghost"
+          size="icon"
           onClick={onArchive}
-          aria-label={`Archive ${tracker.name}`}
-          className="shrink-0 rounded p-1 text-muted-foreground/60 transition-opacity
-            opacity-100 lg:opacity-0 lg:group-hover:opacity-100 focus-visible:opacity-100
-            hover:text-destructive"
+          aria-label={'Archive ' + tracker.name}
         >
-          <Archive className="size-4" />
-        </button>
+          <Archive size={16} />
+        </Button>
       )}
     </li>
   )

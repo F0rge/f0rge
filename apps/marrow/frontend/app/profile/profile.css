@@ -1,0 +1,110 @@
+.personal-page .personal-back, .personal-page .personal-link {
+  display: inline-flex;
+  align-items: center;
+  justify-self: start;
+  flex-shrink: 0;
+  gap: 8px;
+  padding: 0;
+  min-height: 44px;
+  font-size: 14px;
+  font-weight: 550;
+  color: var(--sub);
+}
+.personal-page :is(.personal-link, .personal-back):hover, .personal-body a:hover { color: var(--blue) }
+.personal-title {
+  display: flex;
+  align-items: center;
+  gap: 22px;
+  margin: 12px 0 34px;
+  overflow-wrap: anywhere;
+}
+.personal-title h1 {
+  font: 460 clamp(34px, 4vw, 54px)/1.12 var(--title);
+  letter-spacing: -.035em;
+}
+.personal-title > img { flex: none; width: 74px; height: 74px; object-fit: cover; border-radius: 50% }
+.personal-body {
+  display: grid;
+  grid-template-columns: minmax(0, .64fr) minmax(0, 1.36fr);
+  grid-template-rows: auto 1fr;
+  gap: 26px clamp(36px, 6vw, 82px);
+  align-items: start;
+}
+.personal-body > nav a {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 56px;
+  border-bottom: 1px solid var(--line);
+  font-size: 15px;
+  font-weight: 520;
+}
+.personal-body > nav a:first-child { border-top: 1px solid var(--line) }
+.personal-body > nav a svg { color: var(--sub) }
+.personal-overview { color: var(--sub); font-size: 14px; min-width: 0 }
+.personal-overview summary {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  min-height: 44px;
+  margin-top: 16px;
+  border-top: 1px solid var(--line);
+  font-weight: 550;
+  color: var(--ink);
+}
+.personal-overview summary span { color: var(--sub); margin-left: auto; font-size: 13px; font-weight: 450 }
+.personal-overview details[open] summary > svg { transform: rotate(180deg) }
+.personal-meals {
+  display: grid;
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  gap: 20px;
+  align-items: start;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+.personal-meals h2 { font: 460 32px/1.12 var(--title); letter-spacing: -.035em }
+.personal-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 22px 14px }
+.personal-grid .personal-meal {
+  min-width: 0;
+  height: auto;
+  padding: 0;
+  border: none;
+  border-radius: 14px;
+  background: none;
+  flex-direction: column;
+  justify-content: flex-start;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 15px;
+  font-weight: 570;
+  line-height: 1.35;
+  white-space: normal;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.personal-grid .personal-meal:hover { color: var(--blue); background: transparent }
+.personal-thumb {
+  position: relative;
+  display: block;
+  width: 100%;
+  aspect-ratio: 1.32;
+  overflow: hidden;
+  border-radius: 14px;
+  background-color: var(--soft);
+}
+.personal-grid small { display: block; color: var(--sub); font-size: 13px; margin-top: 5px; font-weight: 450 }
+@media (max-width: 960px) {
+  .personal-grid { grid-template-columns: repeat(2, minmax(0, 1fr)) }
+}
+@media (max-width: 760px) {
+  .personal-title { margin: 8px 0 24px; gap: 12px }
+  .personal-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto; gap: 26px }
+  .personal-meals { grid-column: 1; grid-row: auto; gap: 14px }
+  .personal-meals h2 { font-size: 25px }
+  .personal-grid .personal-meal { font-size: 14px }
+  .personal-grid small { font-size: 12px }
+}

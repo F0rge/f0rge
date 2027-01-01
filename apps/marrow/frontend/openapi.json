@@ -1768,6 +1768,75 @@
         }
       }
     },
+    "/api/v1/entries/{date}/meals/manual": {
+      "post": {
+        "tags": [
+          "meals"
+        ],
+        "summary": "Log Manual Meal",
+        "operationId": "log_manual_meal_api_v1_entries__date__meals_manual_post",
+        "parameters": [
+          {
+            "name": "date",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "title": "Date"
+            }
+          },
+          {
+            "name": "ht_session",
+            "in": "cookie",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Ht Session"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MealManualCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PhotoResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/entries/{date}/meals/clone": {
       "post": {
         "tags": [
@@ -10073,7 +10142,7 @@
               }
             ],
             "title": "Schema Version",
-            "default": 4
+            "default": 5
           },
           "entry_time": {
             "anyOf": [
@@ -10222,6 +10291,28 @@
           "sick": {
             "type": "boolean",
             "title": "Sick"
+          },
+          "flare": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Flare"
+          },
+          "meals_complete": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Meals Complete"
           },
           "hot_shower": {
             "anyOf": [
@@ -10464,6 +10555,28 @@
           "sick": {
             "type": "boolean",
             "title": "Sick"
+          },
+          "flare": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Flare"
+          },
+          "meals_complete": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Meals Complete"
           },
           "hot_shower": {
             "type": "boolean",
@@ -10803,6 +10916,30 @@
               }
             ],
             "title": "Sick"
+          },
+          "flare": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Flare",
+            "description": "Whether a flare occurred. Omit to keep the answer, null to clear it."
+          },
+          "meals_complete": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Meals Complete",
+            "description": "Whether all meals were logged. Omit to keep the answer, null to clear it."
           },
           "hot_shower": {
             "anyOf": [
@@ -13825,6 +13962,40 @@
           "platform_meal_id"
         ],
         "title": "MealFromLibraryCreate"
+      },
+      "MealManualCreate": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "pattern": "^[^\\x00]+$",
+            "title": "Name"
+          },
+          "meal_time": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Meal Time"
+          },
+          "ingredients": {
+            "items": {
+              "type": "string",
+              "maxLength": 200,
+              "minLength": 1,
+              "pattern": "^[^\\x00]+$"
+            },
+            "type": "array",
+            "maxItems": 40,
+            "title": "Ingredients"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name",
+          "meal_time"
+        ],
+        "title": "MealManualCreate"
       },
       "MealTagListResponse": {
         "properties": {
